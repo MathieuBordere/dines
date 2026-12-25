@@ -8,6 +8,9 @@ const PREFIX: [u8; 19] = [
     0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
 ];
 
+/// The first two bytes, the 0 after the padding, and the shortest padding that the standard allows.
+const LEAST_AROUND: usize = 3 + 8;
+
 /// The whole padded message is built and compared, so nothing in the signature has to be parsed.
 fn padded(digest: &[u8], size: usize) -> Vec<u8> {
     let mut message = Vec::with_capacity(size);
@@ -28,6 +31,9 @@ pub fn verify(modulus: &[u8], exponent: &[u8], digest: &[u8], signature: &[u8]) 
     if size < 64 || modulus[0] == 0 || modulus[size - 1] & 1 == 0 || signature.len() != size {
         return false;
     }
+    if digest.len() != 32 || size < LEAST_AROUND + PREFIX.len() + digest.len() {
+        return false;
+    }
     let count = size.div_ceil(8);
     let signature = crate::words(signature, count);
     let modulus = Modulus::new(crate::words(modulus, count));
@@ -36,7 +42,8 @@ pub fn verify(modulus: &[u8], exponent: &[u8], digest: &[u8], signature: &[u8]) 
     }
     let exponent = crate::words(exponent, exponent.len().div_ceil(8));
     let bits = count_bits(&exponent);
-    if bits == 0 {
+    // The standard requires an odd exponent of at least 3. With 1, anyone can sign.
+    if bits < 2 || !bit(&exponent, 0) {
         return false;
     }
 

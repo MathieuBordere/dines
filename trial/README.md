@@ -20,7 +20,7 @@ Drafts for step 1 of [the plan](../docs/PLAN.md). They were written before Rattl
 | Rules of SHA-256 | AnTT computes 3 known digests from them | right |
 | `curve` | AnTT with its Mathlib | accepted, with 2 axioms |
 | Logic of `sha256` | as Rust, against 301 digests | all right |
-| Logic of `speed` and `number` | as Rust, against 258 RSA-4096 and 280 P-384 tests | all right |
+| Logic of `speed` and `number` | as Rust, against 258 RSA-4096 and 280 P-384 tests, and 2 of our own | all right |
 | Logic of `echo` | as Rust on ARM with stand-ins for the system calls, under the frozen tests' clock | passed |
 
 "As Rust" means that a script removed the contracts, and Rust compiled the rest.
@@ -43,6 +43,8 @@ The same algorithms in Rust on the home server (Ryzen 5 8500G), per check:
 |---|---|---|
 | RSA-4096 | 0.15 to 0.18 ms | 0.24 ms |
 | P-384 | 0.9 ms | 1.1 ms |
+
+The RSA keys here have the usual exponent, 65537. A key's owner can pick one as long as the modulus, which makes a check hundreds of times slower, so exponents need a limit too.
 
 The contract allows 1 second of processor time per question, however many signatures the servers send. So the resolver has to limit its checks per question. With 60 checks in half a second, one may take 8 ms: Rattle may be about 7 times slower than Rust. The limit itself is still to be chosen.
 

@@ -11,7 +11,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,8 +20,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const timeout = 10 * time.Second
@@ -44,7 +45,7 @@ func main() {
 func run(clock, program string) error {
 	addresses := []string{"127.0.0.1:5300", "[::1]:5300"}
 	args := append([]string{program}, addresses...)
-	offset := ""
+	var offset *int64
 	if clock != "" {
 		dir, err := os.MkdirTemp("", "echotest")
 		if err != nil {
@@ -54,11 +55,11 @@ func run(clock, program string) error {
 		if err := os.Chmod(dir, 0o755); err != nil {
 			return err
 		}
-		offset = filepath.Join(dir, "offset")
-		if err := os.WriteFile(offset, make([]byte, 8), 0o644); err != nil {
+		file := filepath.Join(dir, "offset")
+		if offset, err = mapOffset(file); err != nil {
 			return err
 		}
-		args = append([]string{clock, offset}, args...)
+		args = append([]string{clock, file}, args...)
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	var warnings bytes.Buffer
@@ -91,10 +92,7 @@ func run(clock, program string) error {
 		}
 	}
 	if clock != "" {
-		data := binary.NativeEndian.AppendUint64(nil, uint64(48*time.Hour))
-		if err := os.WriteFile(offset, data, 0o644); err != nil {
-			return err
-		}
+		atomic.StoreInt64(offset, int64(48*time.Hour))
 		if err := expect(lines, "the calendar jumped by 172"); err != nil {
 			return err
 		}
@@ -120,6 +118,24 @@ func run(clock, program string) error {
 		return fmt.Errorf("it wrote %q", warnings.String())
 	}
 	return nil
+}
+
+// mapOffset creates the file with the clock's offset and maps it into memory.
+// The clock maps it too, and would crash if the file were ever shorter.
+func mapOffset(file string) (*int64, error) {
+	f, err := os.Create(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if err := f.Truncate(8); err != nil {
+		return nil, err
+	}
+	memory, err := syscall.Mmap(int(f.Fd()), 0, 8, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		return nil, err
+	}
+	return (*int64)(unsafe.Pointer(&memory[0])), nil
 }
 
 // expect waits for a line that starts with prefix.

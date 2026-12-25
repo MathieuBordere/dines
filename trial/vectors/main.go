@@ -1,5 +1,5 @@
 // Vectors downloads signature tests of Project Wycheproof and prints them in
-// the form that the speed program reads.
+// the form that the speed program reads. It adds two RSA tests of its own.
 package main
 
 import (
@@ -71,9 +71,21 @@ func main() {
 			}
 		}
 	}
+	ownTests(out)
 	if err := out.Flush(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// ownTests prints an exponent of 1, with which the padded digest is its own
+// signature, and a digest that is too long for the key.
+func ownTests(out io.Writer) {
+	modulus := strings.Repeat("ff", 512)
+	digest := strings.Repeat("ab", sha256.Size)
+	prefix := "3031300d060960864801650304020105000420"
+	padding := strings.Repeat("ff", 512-3-len(prefix)/2-sha256.Size)
+	fmt.Fprintln(out, "rsa", modulus, "01", digest, "0001"+padding+"00"+prefix+digest, "invalid")
+	fmt.Fprintln(out, "rsa", modulus[:128], "03", strings.Repeat("ab", sha512.Size), strings.Repeat("01", 64), "invalid")
 }
 
 func download(url, checksum string) ([]byte, error) {
