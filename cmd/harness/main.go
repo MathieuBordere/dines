@@ -71,6 +71,9 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	if err := checkHidden(*scenarios); err != nil {
+		fatal(err)
+	}
 	tests, err := load(*scenarios)
 	if err != nil {
 		fatal(err)
@@ -161,6 +164,25 @@ func checkProgram(command []string) error {
 	defer f.Close()
 	if slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP }) {
 		return fmt.Errorf("%s is not statically linked", command[0])
+	}
+	return nil
+}
+
+// checkHidden makes sure that the resolver, which runs as another user, cannot
+// read the answers.
+func checkHidden(scenarios string) error {
+	harness, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{harness, scenarios} {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if os.Getuid() == 0 && info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("the resolver could read %s: %v", path, info.Mode())
+		}
 	}
 	return nil
 }

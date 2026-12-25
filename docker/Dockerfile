@@ -14,7 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends knot-resolver i
 COPY --from=unbound /out/usr/sbin/unbound /usr/sbin/unbound
 COPY --from=unbound /out/clock /usr/local/bin/clock
 COPY reference /usr/local/bin/
-# The resolver runs as another user, which must not see the answers.
-COPY --chmod=700 harness /usr/local/bin/
-COPY --chmod=700 scenarios /scenarios
+COPY harness /usr/local/bin/
+COPY scenarios /scenarios
+# The resolver runs as another user, which must not see the answers. Some versions
+# of Docker ignore COPY --chmod for the folder itself.
+RUN chmod -R go= /usr/local/bin/harness /scenarios
 ENTRYPOINT ["harness", "-scenarios", "/scenarios"]

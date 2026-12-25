@@ -60,7 +60,9 @@ The resolver under test can't cheat by accident or design: it runs as another us
 
 ## Freezing
 
-- Tests, test data and harness get a commit, a tag and a checksum file.
-- CI fails if a checksum changes or a test is skipped.
+- The contract, this plan, the tests, their data and the harness are frozen in the commit with the tag `tests-frozen`. `FROZEN.sha256` holds their checksums.
+- `./frozen.sh` fails if a frozen file changed, went missing or was added. CI runs it on every push, and also compares the checksums with the tag.
+- The harness runs every test unless `-run` selects some, and refuses to start if a scenario is missing.
+- If a frozen test looks wrong, work stops until the owner decides. A change needs the owner's approval, a new checksum file and a new tag.
 - In the cases, keys, dates, ports, attack data and the addresses of the main names differ in each run, so answers can't be hard-coded. Scenarios are fixed scripts.
 - A final comparison against Unbound on real domains runs outside the frozen suite.
