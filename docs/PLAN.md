@@ -90,6 +90,7 @@ About **26 hours** of Claude's working time, and between 12 and 46. That include
 - **Least certain:** resolving and DNSSEC, since the trial proved only arithmetic and loops, and no rules over many steps. Then the rest of the crypto: nothing was tried yet for arithmetic modulo a prime.
 - **Checkpoint:** packets come first. If they take over 5 hours, or over 10 lines of proof for each line of code, the owner decides again.
 - **Packets, measured:** 53 minutes with three reviews, for 851 lines of code and 4,032 of specifications and proofs. The other parts may be harder, so their estimates stay.
+- **Cache, measured:** 75 minutes with four reviews, for 1,070 lines of code and 4,172 of specifications and proofs.
 - **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
 ## Limits and risks
