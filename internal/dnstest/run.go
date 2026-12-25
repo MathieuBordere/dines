@@ -70,7 +70,12 @@ type Internet struct {
 
 // NewInternet returns the simulated servers of s.
 func (s *Scenario) NewInternet() *Internet {
-	return &Internet{Sleep: time.Sleep, scenario: s, addresses: s.Addresses(), fired: map[*Entry]bool{}}
+	n := &Internet{Sleep: time.Sleep, scenario: s, addresses: s.Addresses(), fired: map[*Entry]bool{}}
+	if len(s.Steps) > 0 {
+		// Resolvers may fetch the keys and servers of the root when they start.
+		n.step = s.Steps[0].ID
+	}
+	return n
 }
 
 // Log returns every query received so far.
@@ -196,7 +201,7 @@ func (n *Internet) unscripted(server netip.Addr, q *Msg) ([]byte, string) {
 	if q.Question[0].Name != Root || q.Question[0].Type != TypeNS || !slices.Contains(roots, server) {
 		return servfail(q), "SERVFAIL, nothing scripted"
 	}
-	m := Reply(q)
+	m := Reply(q) // Authoritative, as RFC 8109 requires.
 	for i, a := range roots {
 		name := MustName(fmt.Sprintf("root%d.", i))
 		typ := TypeA
@@ -248,6 +253,10 @@ func (e *Entry) reply(q *Msg) ([]byte, string) {
 		return e.Raw, where
 	}
 	m := e.Msg
+	if m.final() {
+		// Many scripts leave out this flag, which a resolver may insist on.
+		m.Flags |= FlagAA
+	}
 	m.EDNS = nil
 	if q.EDNS != nil {
 		m.EDNS = &EDNS{Size: 1232, DO: q.EDNS.DO}
@@ -264,6 +273,21 @@ func (e *Entry) reply(q *Msg) ([]byte, string) {
 		m.Question = q.Question
 	}
 	return m.Pack(), where
+}
+
+// final tells whether a reply settles the question, instead of referring to
+// other servers.
+func (m *Msg) final() bool {
+	if len(m.Question) != 1 || m.Rcode != RcodeNoError && m.Rcode != RcodeNXDomain {
+		return false
+	}
+	if len(m.Answer) > 0 {
+		return slices.ContainsFunc(m.Answer, func(rr RR) bool { return rr.Name.Equal(m.Question[0].Name) })
+	}
+	has := func(typ uint16) bool {
+		return slices.ContainsFunc(m.Authority, func(rr RR) bool { return rr.Type == typ })
+	}
+	return has(TypeSOA) || !has(TypeNS)
 }
 
 // Run plays the script against the resolver, which must use n as its network.

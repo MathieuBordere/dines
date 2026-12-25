@@ -134,6 +134,10 @@ func (z *Zone) Answer(q *Msg) *Msg {
 	for _, rr := range z.Records {
 		if rr.Type == TypeDNAME && rr.Name.Contains(name) && !rr.Name.Equal(name) {
 			alias := name[:len(name)-len(rr.Name)] + Name(rr.Data)
+			if len(alias) > 255 {
+				m.Rcode, m.Answer = RcodeYXDomain, z.signed([]RR{rr})
+				return m
+			}
 			m.Answer = append(z.signed([]RR{rr}), RR{Name: name, Type: TypeCNAME, Class: ClassIN, TTL: rr.TTL, Data: []byte(alias)})
 			return m
 		}

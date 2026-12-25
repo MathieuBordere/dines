@@ -30,6 +30,7 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 
 - Clients outside the `allow` networks get no answer at all, not even REFUSED.
 - Messages that are replies are never answered.
+- An answer repeats the name in the question with the same upper and lower case.
 - Questions that are not plain lookups (several questions, other opcodes or classes, zone transfers, type OPT) get an error or silence, and cause no queries.
 - `localhost` and names below it resolve to 127.0.0.1. `invalid`, `onion` and the reverse zones of private IPv4 networks don't exist. None of these cause queries.
 - `test`, `example` and their subdomains are looked up like any other name, because the tests use them.
@@ -42,7 +43,9 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 - Addresses given as `root-server` are exempt.
 - With minimisation on, a server only sees one label more than the zone it serves. Any question type is fine for that (RFC 9156).
 - Query IDs and source ports are unpredictable, also after a restart. Ports span at least 10,000 numbers.
-- Alias loops are answered with SERVFAIL.
+- Alias loops, also through DNAME, are answered with SERVFAIL. A DNAME that makes a name longer than 255 bytes gives YXDOMAIN or SERVFAIL.
+- A server that failed before is tried again when the others of its zone fail.
+- If the signatures from one server are wrong, another server of the zone is asked before giving up.
 
 ## DNSSEC
 
@@ -55,7 +58,7 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 - Domains whose DS records all use other algorithms or digests, such as DSA, count as unsigned. One supported DS record is enough to require valid signatures.
 - Signatures are rejected as soon as they expire.
 - NSEC3 proofs that cost too much may be rejected or count as insecure, but never as secure.
-- Validated NSEC and NSEC3 records, including those of wildcards, also answer other questions that they cover (RFC 8198).
+- Validated NSEC and NSEC3 records also answer other questions that they cover (RFC 8198). That includes positive answers: a cached wildcard, also one with an alias, answers for a name that a cached proof shows to be missing (section 5.3).
 
 ## Cache
 
@@ -93,5 +96,7 @@ Revoked and zone-signing keys, and a root that can't be reached, are not reporte
 
 - A client gets an answer within 15 seconds, if only SERVFAIL.
 - One question causes at most 150 outgoing queries: at most 80 if every label of the name has its own referral, and at most 50 if one zone holds all labels.
-- One question costs at most 1 second of processor time. Ten questions that lead to costly NSEC3 proofs together cost no more than that either.
+- 300 open questions about a silent or slow domain do not delay others: those are answered within 2 seconds.
+- 20,000 questions that the cache can answer, 50 at a time, take at most 15 seconds.
+- One question costs at most 1 second of processor time, however many keys and signatures the servers send, also if all key tags differ. Ten questions that lead to costly NSEC3 proofs together cost no more than that either.
 - After warming up, 60 MB of answers may add at most 32 MB of memory with a cache of 8 MB. Memory that is free may take 15 seconds to go back to the system.

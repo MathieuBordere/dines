@@ -70,18 +70,38 @@ func addAddress(a netip.Addr) (func(), error) {
 
 // listenMulticast receives what is sent to a multicast group.
 func listenMulticast(ctx context.Context, n dnstest.Network, a netip.Addr) (func(), error) {
-	if out, err := exec.Command("ip", "route", "replace", host(a), "dev", "lo").CombinedOutput(); err != nil {
+	route := []string{"route", "replace", host(a), "dev", "lo"}
+	if a.Is6() {
+		route = []string{"-6", "route", "replace", "local", host(a), "dev", "lo", "table", "local"}
+	}
+	if out, err := exec.Command("ip", route...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, out)
 	}
 	// The net package binds multicast sockets to all addresses, where they get in
 	// the way of the other servers.
-	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	family := syscall.AF_INET
+	if a.Is6() {
+		family = syscall.AF_INET6
+	}
+	fd, err := syscall.Socket(family, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
 	f := os.NewFile(uintptr(fd), "multicast")
 	defer f.Close()
-	if err := errors.Join(
+	if a.Is6() {
+		lo, err := net.InterfaceByName("lo")
+		if err != nil {
+			return nil, err
+		}
+		err = errors.Join(
+			syscall.Bind(fd, &syscall.SockaddrInet6{Port: 53, Addr: a.As16()}),
+			syscall.SetsockoptIPv6Mreq(fd, syscall.IPPROTO_IPV6, syscall.IPV6_JOIN_GROUP, &syscall.IPv6Mreq{Multiaddr: a.As16(), Interface: uint32(lo.Index)}),
+		)
+		if err != nil {
+			return nil, err
+		}
+	} else if err := errors.Join(
 		syscall.Bind(fd, &syscall.SockaddrInet4{Port: 53, Addr: a.As4()}),
 		syscall.SetsockoptIPMreq(fd, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, &syscall.IPMreq{Multiaddr: a.As4(), Interface: [4]byte{127, 0, 0, 1}}),
 	); err != nil {

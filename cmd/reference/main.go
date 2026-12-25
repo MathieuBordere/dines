@@ -143,6 +143,7 @@ var faultSettings = map[string]string{
 	"keep-nothing":           "stub-zone:\n\tname: \"evil.net\"\n\tstub-addr: 45.66.0.1\n\tstub-no-cache: yes\n",
 	"keep-missing-for-days":  "\tcache-max-negative-ttl: 2000000\n\tcache-max-ttl: 2000000\n",
 	"keep-bogus-for-days":    "\tval-bogus-ttl: 2000000\n",
+	"no-second-try":          "\tval-max-restart: 0\n",
 	"accept-bogus":           "\tval-permissive-mode: yes\n",
 	"thousand-ports":         "\toutgoing-port-avoid: 0-65535\n\toutgoing-port-permit: 30000-30999\n",
 	"few-ports":              "\toutgoing-port-avoid: 0-65535\n\toutgoing-port-permit: 20000-20063\n\toutgoing-range: 32\n\tnum-queries-per-thread: 16\n",

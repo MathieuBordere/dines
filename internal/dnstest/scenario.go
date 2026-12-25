@@ -173,7 +173,8 @@ func ParseScenario(r io.Reader) (*Scenario, error) {
 }
 
 func (p *parser) scenario() (*Scenario, error) {
-	s := &Scenario{}
+	// Most scripts have no reply to partial names, or only for one type.
+	s := &Scenario{Config: ScenarioConfig{NoMinimisation: true}}
 	if err := p.config(&s.Config); err != nil {
 		return nil, err
 	}

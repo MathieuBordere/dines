@@ -1,9 +1,11 @@
 package dnstest
 
 import (
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -95,16 +97,37 @@ var TransportCases = []Case{
 		}
 	}},
 	{Name: "signed replies over TCP are validated", Both: true, Run: func(s *Session) {
-		honest := s.honest(signedAddr)
+		const texts = 100 // Needs many TCP segments.
+		records := append(s.signedRecords, "bad.signed.com. A "+forged)
+		for i := range texts {
+			records = append(records, fmt.Sprintf("big.signed.com. TXT \"%d %s\"", i, strings.Repeat("x", 240)))
+		}
+		s.setSigned(records...)
+		s.corrupt(signedAddr, func(m *Msg) {
+			if m.Question[0].Name.Equal(MustName("bad.signed.com.")) {
+				breakSignatures(m)
+			}
+		})
+		inner := s.Get(signedAddr)
 		s.Set(signedAddr, func(network string, q *Msg) []byte {
 			if network == "udp" {
 				m := Reply(q)
 				m.Flags |= FlagTC
 				return m.Pack()
 			}
-			return honest(network, q)
+			return inner(network, q)
 		})
 		s.expectHonest()
+		s.expectRcode("bad.signed.com.", "A", RcodeServFail)
+		q := question("big.signed.com.", TypeTXT)
+		q.EDNS.DO = true
+		m, err := s.do("tcp", q)
+		if err != nil {
+			s.Fatalf("large answer: %v", err)
+		}
+		if n := len(withType(m.Answer, TypeTXT)); n != texts || m.Flags&FlagAD == 0 {
+			s.Errorf("expected %d authenticated records, got %d with flags [%s]", texts, n, FlagString(m.Flags))
+		}
 	}},
 	{Name: "timeouts survive a clock that steps back", Run: func(s *Session) {
 		s.Set(evilAddr, func(string, *Msg) []byte { return nil })
@@ -220,4 +243,8 @@ func mustUnpack(b []byte) *Msg {
 		panic(err)
 	}
 	return m
+}
+
+func withType(rrs []RR, typ uint16) []RR {
+	return slices.DeleteFunc(slices.Clone(rrs), func(rr RR) bool { return rr.Type != typ })
 }

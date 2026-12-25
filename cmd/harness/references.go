@@ -22,12 +22,11 @@ var references = []struct {
 // test demands the habits of one resolver.
 var exceptions = map[string]map[string]string{
 	"Unbound": {
-		"scenario/nsec_aggr_cache":                               "does not deny names from cached wildcard proofs (RFC 8198)",
-		"scenario/nsec3_aggr_cache":                              "does not deny names from cached NSEC3 proofs (RFC 8198)",
-		"scenario/black_ent":                                     "gives up after bad signatures from some servers, before it finds the good one",
-		"scenario/iter_dname_insec":                              "returns an endless alias loop as a success",
+		"scenario/nsec_aggr_cache":                               "does not answer from cached wildcards (RFC 8198, section 5.3)",
+		"scenario/nsec3_aggr_cache":                              "does not answer from cached NSEC3 proofs and wildcards (RFC 8198)",
 		"scenario/val_minimal_expiredsignature":                  "accepts signatures for up to a day after they expire",
 		"cache/signatures-limit-the-lifetime":                    "returns a TTL that outlives the signature",
+		"resolve/the-first-of-two-root-servers-is-dead":          "often takes longer than 15 seconds",
 		"resolve/the-second-of-two-root-servers-is-dead":         "often takes longer than 15 seconds",
 		"attack/reply-with-another-ID":                           "often takes longer than 15 seconds",
 		"attack/silent-servers":                                  "often takes longer than 15 seconds",

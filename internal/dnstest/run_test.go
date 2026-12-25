@@ -184,6 +184,42 @@ RANGE_END
 	})
 }
 
+func TestServersAnswerBeforeTheFirstStep(t *testing.T) {
+	text := strings.NewReplacer("RANGE_BEGIN 0", "RANGE_BEGIN 1", "STEP 0", "STEP 1").Replace(script)
+	n := parse(t, text).NewInternet()
+	q := Msg{ID: 5, Question: []Question{{MustName("www.example."), TypeA, ClassIN}}}
+	reply, err := n.Exchange(t.Context(), "udp", netip.MustParseAddrPort("192.0.2.1:53"), q.Pack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := mustUnpack(reply); m.Rcode != RcodeNoError || m.Flags&FlagAA == 0 {
+		t.Errorf("got %s", m)
+	}
+}
+
+func TestFinalReplies(t *testing.T) {
+	question := []Question{{MustName("www.example."), TypeA, ClassIN}}
+	ns, soa := MustRR("example. NS ns.example."), MustRR("example. SOA . . 0 0 0 0 0")
+	for name, c := range map[string]struct {
+		m    Msg
+		want bool
+	}{
+		"answer":             {Msg{Answer: []RR{MustRR("WWW.example. A 192.0.2.1")}, Authority: []RR{ns}}, true},
+		"alias":              {Msg{Answer: []RR{MustRR("www.example. CNAME a.example."), MustRR("a.example. A 192.0.2.1")}}, true},
+		"missing type":       {Msg{Authority: []RR{soa}}, true},
+		"missing name":       {Msg{Rcode: RcodeNXDomain, Authority: []RR{soa, ns}}, true},
+		"nothing":            {Msg{}, true},
+		"referral":           {Msg{Authority: []RR{ns}}, false},
+		"referral as answer": {Msg{Answer: []RR{ns}}, false},
+		"failure":            {Msg{Rcode: RcodeServFail}, false},
+	} {
+		c.m.Question = question
+		if got := c.m.final(); got != c.want {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+}
+
 func TestParseScenarioRejects(t *testing.T) {
 	for name, edit := range map[string][2]string{
 		"unknown match rule":  {"MATCH all", "MATCH evrything"},

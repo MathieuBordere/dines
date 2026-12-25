@@ -26,7 +26,7 @@ import (
 )
 
 // scenarioCount guards against scenarios going missing.
-const scenarioCount = 146
+const scenarioCount = 132
 
 type programs []string
 

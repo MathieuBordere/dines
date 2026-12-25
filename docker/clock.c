@@ -196,7 +196,7 @@ static void install_filter(void)
 	struct sock_filter code[] = {
 		LOAD(arch),
 		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ARCH, 1, 0),
-		RETURN(SECCOMP_RET_ALLOW),
+		RETURN(SECCOMP_RET_ERRNO | ENOSYS), /* Calls of another architecture would escape the filter. */
 		LOAD(nr),
 		IF(SYS_gettimeofday, RETURN(SECCOMP_RET_TRACE)),
 #ifdef SYS_time
@@ -206,15 +206,18 @@ static void install_filter(void)
 		IF(SYS_timerfd_create, RETURN(SECCOMP_RET_TRACE)),
 		IF(SYS_timer_create, RETURN(SECCOMP_RET_TRACE)),
 		/* Futexes are far too common to stop at all of them. */
-		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_futex, 0, 8),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_futex, 0, 11),
 		LOAD(args[1]),
-		BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, FUTEX_CLOCK_REALTIME, 1, 0),
+		BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, FUTEX_CLOCK_REALTIME, 3, 0),
+		BPF_STMT(BPF_ALU | BPF_AND | BPF_K, FUTEX_CMD_MASK),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, FUTEX_LOCK_PI, 1, 0), /* Always follows the calendar. */
 		RETURN(SECCOMP_RET_ALLOW),
 		LOAD(args[3]), /* The address of the deadline, in two halves. */
 		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2),
 		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[3]) + 4),
-		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 3, 0),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0),
 		RETURN(SECCOMP_RET_TRACE),
+		RETURN(SECCOMP_RET_ALLOW),
 		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clock_gettime, 1, 0),
 		RETURN(SECCOMP_RET_ALLOW),
 		LOAD(args[0]),

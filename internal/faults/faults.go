@@ -27,6 +27,14 @@ var All = []Fault{
 	{"no-dname", "unbound", "resolve/a-signed-DNAME-is-followed"},
 	{"believe-alias", "unbound", "resolve/an-alias-that-does-not-fit-its-DNAME-is-not-followed"},
 	{"hide-failures", "unbound", "resolve/alias-loops-fail"},
+	{"hide-failures", "knot", "resolve/DNAME-loops-fail"},
+	{"hide-failures", "unbound", "resolve/a-DNAME-that-makes-a-name-too-long-fails"},
+	{"no-second-try", "unbound", "resolve/wrong-signatures-in-answers-are-replaced-by-another-server"},
+	{"no-second-try", "unbound", "resolve/wrong-signatures-of-keys-are-replaced-by-another-server"},
+	{"no-second-try", "unbound", "resolve/wrong-signatures-in-denials-are-replaced-by-another-server"},
+	{"never-authentic", "unbound", "resolve/aliases-between-signed-and-unsigned-domains"},
+	{"always-authentic", "unbound", "resolve/aliases-between-signed-and-unsigned-domains"},
+	{"never-authentic", "unbound", "resolve/the-root-has-no-DS-record"},
 
 	{"never-authentic", "unbound", "algorithm/RSASHA1-signatures"},
 	{"accept-bogus", "unbound", "algorithm/RSASHA1-signatures"},
@@ -140,6 +148,7 @@ var All = []Fault{
 	{"slow-failures", "knot", "transport/broken-TCP-replies-fail-quickly"},
 	{"slow-failures", "knot", "transport/timeouts-survive-a-clock-that-steps-back"},
 	{"never-authentic", "unbound", "transport/signed-replies-over-TCP-are-validated"},
+	{"accept-bogus", "unbound", "transport/signed-replies-over-TCP-are-validated"},
 
 	{"one-at-a-time", "unbound", "load/a-silent-domain-does-not-hold-up-others"},
 	{"one-at-a-time", "unbound", "load/a-slow-domain-does-not-hold-up-others"},

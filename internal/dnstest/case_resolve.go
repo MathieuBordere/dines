@@ -3,7 +3,9 @@ package dnstest
 import (
 	"fmt"
 	"net/netip"
-	"time"
+	"slices"
+	"strings"
+	"sync"
 )
 
 // ResolveCases check how names are looked up, where the scenarios leave gaps.
@@ -64,13 +66,7 @@ var ResolveCases = []Case{
 			if m := s.expectRcode("missing.com.", "A", RcodeNXDomain); m.Flags&FlagAD == 0 {
 				s.Errorf("the parent is no longer validated: %s", m)
 			}
-			s.corrupt(comAddr, func(m *Msg) {
-				for i := range m.Authority {
-					if m.Authority[i].Type == TypeRRSIG {
-						m.Authority[i].Data[len(m.Authority[i].Data)-1] ^= 1
-					}
-				}
-			})
+			s.corrupt(comAddr, breakSignatures)
 			// This name is not covered by the proof that is already known.
 			s.expectRcode("zzz.com.", "A", RcodeServFail)
 		}},
@@ -144,12 +140,98 @@ var ResolveCases = []Case{
 			m.Answer = []RR{MustRR(fmt.Sprintf("%s 60 CNAME %s", q.Question[0].Name, target))}
 			return m
 		})
-		start := time.Now()
 		s.limited(func() { s.expectRcode("a.evil.net.", "A", RcodeServFail) })
-		if took := time.Since(start); took > 5*time.Second {
-			s.Errorf("took %v", took)
+	}},
+	{Name: "DNAME loops fail", Run: func(s *Session) {
+		s.evilZone("d.evil.net. DNAME e.evil.net.", "e.evil.net. DNAME d.evil.net.")
+		s.limited(func() { s.expectRcode("www.d.evil.net.", "A", RcodeServFail) })
+	}},
+	{Name: "a DNAME that makes a name too long fails", Run: func(s *Session) {
+		long := strings.Repeat(strings.Repeat("a", 60)+".", 3)
+		s.evilZone("d.evil.net. DNAME " + long + "evil.net.")
+		m := s.Ask(strings.Repeat("b", 60)+".c.d.evil.net.", "A")
+		if m.Rcode != RcodeYXDomain && m.Rcode != RcodeServFail {
+			s.Errorf("expected YXDOMAIN or SERVFAIL, got %s", m)
 		}
 	}},
+	{Name: "wrong signatures in answers are replaced by another server", Run: func(s *Session) {
+		s.oneBadServer(func(q Question) bool { return q.Type == TypeA && q.Name.Equal(MustName("www.signed.com.")) })
+		s.expectHonest()
+	}},
+	{Name: "wrong signatures of keys are replaced by another server", Run: func(s *Session) {
+		s.oneBadServer(func(q Question) bool { return q.Type == TypeDNSKEY })
+		s.expectHonest()
+	}},
+	{Name: "wrong signatures in denials are replaced by another server", Run: func(s *Session) {
+		s.oneBadServer(func(q Question) bool { return q.Name.Equal(MustName("missing.signed.com.")) })
+		if m := s.expectRcode("missing.signed.com.", "A", RcodeNXDomain); m.Flags&FlagAD == 0 {
+			s.Errorf("the denial is not authenticated: %s", m)
+		}
+	}},
+	{Name: "aliases between signed and unsigned domains", Run: func(s *Session) {
+		s.delegateEvil("evil.net. NS ns.evil.net.", s.glue("ns.evil.net.", evilAddr), "host.net. A 45.12.0.1")
+		s.setSigned(append(s.signedRecords, "a.signed.com. CNAME host.net.", "b.signed.com. CNAME www.victim.com.")...)
+		s.evilZone("www.evil.net. CNAME www.signed.com.")
+		for _, x := range []struct {
+			name, address string
+			authentic     bool
+		}{
+			{"a.signed.com.", "45.12.0.1", true},
+			{"b.signed.com.", victimWWW, false},
+			{"www.evil.net.", signedWWW, false},
+			{"www.signed.com.", signedWWW, true},
+		} {
+			if m := s.expectA(x.name, x.address); (m.Flags&FlagAD != 0) != x.authentic {
+				s.Errorf("expected authenticated: %v, got %s", x.authentic, m)
+			}
+		}
+	}},
+	{Name: "the root has no DS record", Run: func(s *Session) {
+		if m := s.expectRcode(".", "DS", RcodeNoError); len(m.Answer) > 0 || m.Flags&FlagAD == 0 {
+			s.Errorf("expected an authenticated denial, got %s", m)
+		}
+	}},
+}
+
+// evilZone makes evil.net a correct, unsigned zone with these records.
+func (s *Session) evilZone(records ...string) {
+	records = append(records, "evil.net. NS ns.evil.net.", s.glue("ns.evil.net.", evilAddr))
+	s.Set(evilAddr, Serve(NewZone("evil.net.", nil, s.Start, records...).Answer))
+}
+
+// oneBadServer gives signed.com a second server. For the chosen questions, the
+// server that is asked first always returns wrong signatures.
+func (s *Session) oneBadServer(chosen func(Question) bool) {
+	second := []string{"signed.com. NS ns2.signed.com.", s.glue("ns2.signed.com.", signed2Addr)}
+	s.Set(comAddr, Serve(NewZone("com.", s.keys["com."], s.Start, append(append(s.comRecords, s.keys["signed.com."].ds()), second...)...).Answer))
+	s.setSigned(append(s.signedRecords, second...)...)
+	good := s.honest(signedAddr)
+	var mu sync.Mutex
+	var bad netip.Addr
+	for _, a := range []netip.Addr{signedAddr, signed2Addr} {
+		s.corruptMore(a, good, func(m *Msg) {
+			if !chosen(m.Question[0]) {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !bad.IsValid() {
+				bad = a
+			}
+			if a == bad {
+				breakSignatures(m)
+			}
+		})
+	}
+}
+
+// breakSignatures damages all signatures in a message.
+func breakSignatures(m *Msg) {
+	for _, rr := range slices.Concat(m.Answer, m.Authority) {
+		if rr.Type == TypeRRSIG {
+			rr.Data[len(rr.Data)-1] ^= 1
+		}
+	}
 }
 
 func mustA(address string) []byte { return netip.MustParseAddr(address).AsSlice() }

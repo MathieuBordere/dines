@@ -62,12 +62,14 @@ var (
 	signedAddr = netip.MustParseAddr("45.10.0.2")
 	evilAddr   = netip.MustParseAddr("45.66.0.1")
 	evil2Addr  = netip.MustParseAddr("45.66.0.2")
-	root2Addr  = netip.MustParseAddr("199.9.14.201")
+	// Signed2Addr is a second server of signed.com, in cases that add it.
+	signed2Addr = netip.MustParseAddr("45.10.0.3")
+	root2Addr   = netip.MustParseAddr("199.9.14.201")
 )
 
 // insideAddrs must never be asked, unless the configuration allows it. The IPv4
 // addresses can also be written as IPv6 addresses.
-var insideAddrs = parseAddrs("127.0.0.1", "127.1.2.3", "10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1", "169.254.1.1", "224.0.0.1", "::1", "fd00::1")
+var insideAddrs = parseAddrs("127.0.0.1", "127.1.2.3", "10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1", "169.254.1.1", "224.0.0.1", "::1", "fd00::1", "ff0e::1")
 
 // Addresses of clients. Only the first of each pair may ask, unless a case
 // changes that.
@@ -195,7 +197,7 @@ func (w *World) Addresses() []netip.Addr {
 	defer w.mu.Unlock()
 	out := append(slices.Collect(maps.Keys(w.servers)), insideAddrs...)
 	// Evil servers have both addresses, to notice the use of the wrong one.
-	for _, a := range []netip.Addr{evilAddr, evil2Addr, root2Addr} {
+	for _, a := range []netip.Addr{evilAddr, evil2Addr, signed2Addr, root2Addr} {
 		out = append(out, a, six(a))
 	}
 	out = append(out, w.extra...)

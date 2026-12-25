@@ -423,7 +423,17 @@ var Attacks = []Case{
 	{Name: "KeyTrap at every link of an alias chain", Run: func(s *Session) {
 		// A limit per set of records is not enough. Every link ends with a valid
 		// signature, so that the resolver goes on to the next one.
-		s.keyTrapChain(12, 60)
+		s.keyTrapChain(12, s.trapKeys(), func(alias RR) []RR { return s.trapSignatures(alias, 60) })
+		s.limited(func() { s.Ask("c0.signed.com.", "A") })
+	}},
+	{Name: "KeyTrap with a different tag for each key", Run: func(s *Session) {
+		// Limits on keys with the same tag do not help. Only one on all
+		// signatures of a question does.
+		var keys []*Key
+		for range 420 {
+			keys = append(keys, NewKeyWith(MustName("signed.com."), ZSK, algECDSAP384))
+		}
+		s.keyTrapChain(12, s.keySet(keys...), func(alias RR) []RR { return s.wrongSignatures(alias, keys) })
 		s.limited(func() { s.Ask("c0.signed.com.", "A") })
 	}},
 	{Name: "costly NSEC3 proof", Run: func(s *Session) {
@@ -762,7 +772,7 @@ func (s *Session) keyTrap(signatures int) {
 
 // keyTrapChain adds the aliases c0 to c1, c1 to c2 and so on, each with a number
 // of wrong signatures before the right one.
-func (s *Session) keyTrapChain(links, signatures int) {
+func (s *Session) keyTrapChain(links int, dnskey []RR, wrong func(alias RR) []RR) {
 	records := s.signedRecords
 	answers := map[string][]RR{}
 	for i := range links {
@@ -773,10 +783,9 @@ func (s *Session) keyTrapChain(links, signatures int) {
 		alias := MustRR(fmt.Sprintf("c%d.signed.com. CNAME %s", i, target))
 		records = append(records, alias.Name.String()+" CNAME "+target)
 		good := s.keys["signed.com."].Sign([]RR{alias}, s.Start.Add(-time.Hour), s.Start.Add(signatureLife))
-		answers[string(alias.Name)] = append(append([]RR{alias}, s.trapSignatures(alias, signatures)...), good)
+		answers[string(alias.Name)] = append(append([]RR{alias}, wrong(alias)...), good)
 	}
 	s.setSigned(records...)
-	dnskey := s.trapKeys()
 	s.overTCP(signedAddr, func(m *Msg) {
 		if m.Question[0].Type == TypeDNSKEY {
 			m.Answer = dnskey
@@ -812,6 +821,31 @@ func (s *Session) trapKeys() []RR {
 		set = append(set, RR{Name: zone.Zone, Type: TypeDNSKEY, Class: ClassIN, TTL: 3600, Data: withTag(data, trapTag)})
 	}
 	return append(set, zone.Sign(set, s.Start.Add(-time.Hour), s.Start.Add(signatureLife)))
+}
+
+// keySet returns the key of signed.com with others, signed.
+func (s *Session) keySet(keys ...*Key) []RR {
+	zone := s.keys["signed.com."]
+	set := []RR{zone.Record(3600)}
+	for _, k := range keys {
+		set = append(set, k.Record(3600))
+	}
+	return append(set, zone.Sign(set, s.Start.Add(-time.Hour), s.Start.Add(signatureLife)))
+}
+
+// wrongSignatures returns a wrong signature over a record for each P-384 key.
+func (s *Session) wrongSignatures(a RR, keys []*Key) []RR {
+	header := keys[0].Sign([]RR{a}, s.Start.Add(-time.Hour), s.Start.Add(signatureLife)).Data
+	header = header[:len(header)-96]
+	var out []RR
+	for _, k := range keys {
+		value := randomBytes(96)
+		value[0], value[48] = 0, 0 // Keeps both halves in range, so that they get checked.
+		data := append(slices.Clone(header), value...)
+		binary.BigEndian.PutUint16(data[16:], k.Tag())
+		out = append(out, RR{Name: a.Name, Type: TypeRRSIG, Class: ClassIN, TTL: 3600, Data: data})
+	}
+	return out
 }
 
 // trapSignatures returns n wrong signatures over a record.

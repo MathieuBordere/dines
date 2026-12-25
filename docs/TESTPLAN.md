@@ -16,11 +16,11 @@ Add `-run REGEXP` to select tests and `-v` for details, including every query th
 
 | Group | Checks |
 |---|---|
-| `scenario` (146) | Referrals, glue, CNAME and DNAME, retries, DNSSEC; [imported](../testdata/scenarios/README.md) from Deckard and Unbound |
-| `resolve` (15) | QNAME minimisation, dead and unsuitable servers, several root servers, IP versions, insecure domains, DNAME, alias loops |
+| `scenario` (132) | Referrals, glue, CNAME and DNAME, retries, DNSSEC; [imported](../testdata/scenarios/README.md) from Deckard and Unbound |
+| `resolve` (22) | QNAME minimisation, dead and unsuitable servers, servers with wrong signatures, several root servers, IP versions, insecure domains, DNAME, alias loops |
 | `algorithm` (17) | Every required signature algorithm and digest, both right and wrong; flawed keys and signatures |
 | `proof` (22) | Real and flawed proofs that a domain is unsigned or that a wildcard applies, with NSEC and NSEC3; missing keys |
-| `attack` (48) | Spoofed replies, poisoned records, ghost domains, missing or forged signatures, downgrades, NXNSAttack, KeyTrap, costly NSEC3, crowds of silent servers, malformed data |
+| `attack` (49) | Spoofed replies, poisoned records, ghost domains, missing or forged signatures, downgrades, NXNSAttack, KeyTrap, costly NSEC3, crowds of silent servers, malformed data |
 | `client` (19) | IPv4 and IPv6, UDP and TCP, truncation, EDNS, access list, damaged and unusual questions, special names, configuration, start and stop |
 | `format` (3) | Any record type, any name, compressed data |
 | `cache` (10) | Lifetimes, missing names, failures, bad signatures, memory limit |

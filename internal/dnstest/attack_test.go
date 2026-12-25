@@ -199,7 +199,7 @@ func (g *gullible) work(answer []RR) {
 		signatures = append(signatures, g.cache[cacheKey(rr.Name, TypeRRSIG)]...)
 	}
 	for _, rr := range signatures {
-		if rr.Type != TypeRRSIG || rr.Data[2] != 8 {
+		if rr.Type != TypeRRSIG || rr.Data[2] != algRSASHA256 && rr.Data[2] != algECDSAP384 {
 			continue
 		}
 		q := Msg{Question: []Question{{Name("\x06signed\x03com\x00"), TypeDNSKEY, ClassIN}}}
@@ -209,7 +209,13 @@ func (g *gullible) work(answer []RR) {
 		}
 		tag := binary.BigEndian.Uint16(rr.Data[16:])
 		for _, k := range m.Answer {
-			if k.Type != TypeDNSKEY || KeyTag(k.Data) != tag {
+			if k.Type != TypeDNSKEY || KeyTag(k.Data) != tag || k.Data[3] != rr.Data[2] {
+				continue
+			}
+			if k.Data[3] == algECDSAP384 {
+				if verify(g.cache[cacheKey(rr.Name, TypeCNAME)], rr, k) || processorTime() > end {
+					return
+				}
 				continue
 			}
 			pub := &rsa.PublicKey{E: int(binary.BigEndian.Uint32(k.Data[5:])), N: new(big.Int).SetBytes(k.Data[9:])}
@@ -298,6 +304,7 @@ func TestAttacksCatchGullibleResolver(t *testing.T) {
 		"endless referrals": "followed the referrals",
 		"KeyTrap":           "processor time",
 		"KeyTrap at every link of an alias chain":         "processor time",
+		"KeyTrap with a different tag for each key":       "processor time",
 		"costly NSEC3 proof":                              "processor time",
 		"NSEC3 proof with many salts":                     "processor time",
 		"referral to a crowd of silent addresses":         "queries, expected at most",

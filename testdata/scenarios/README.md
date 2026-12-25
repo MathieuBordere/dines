@@ -2,7 +2,7 @@
 
 | Directory | Scenarios | Source |
 |---|---|---|
-| `deckard/` | 144 | [Deckard](https://gitlab.nic.cz/knot/deckard), commit `e51f539570a2ccfd9d32e01281ade6fdbc76d185`, `sets/resolver`, unchanged |
+| `deckard/` | 130 | [Deckard](https://gitlab.nic.cz/knot/deckard), commit `e51f539570a2ccfd9d32e01281ade6fdbc76d185`, `sets/resolver`, unchanged |
 | `unbound/` | 1 | [Unbound](https://github.com/NLnetLabs/unbound), commit `e1a99ed`, `testdata`, unchanged |
 | `own/` | 1 | Written for this project |
 
@@ -11,9 +11,15 @@ if it follows from the RFCs or the contract, not from the habits of one resolver
 see the [test plan](../../docs/TESTPLAN.md). Unbound 1.26.3 and Knot Resolver
 5.7.5 are the references.
 
-The harness adds one thing: if a scenario has no answer for the name servers of
-the root, its root servers still give one. Resolvers may ask for these before
-anything else (RFC 8109).
+The harness changes three things, because the scripts are written for a few
+resolvers and leave out what others may need:
+
+- If a scenario has no answer for the name servers of the root, its root servers
+  still give one. Resolvers may ask for these before anything else (RFC 8109).
+  For the same reason, the servers of the first step answer from the start.
+- Final answers always have the AA flag; most scripts forget it.
+- All scenarios run with `qname-minimisation no`, because most have no reply to
+  partial names. The cases in `resolve` check minimisation.
 
 ## DSA
 
@@ -36,6 +42,11 @@ its expected answers hold either way.
 | `iter_multiple_A` | Forbids looking up the target of an alias again. |
 | `iter_unexpectedrrtype` | Demands one of two valid answers. Replaced by `resolve/records-of-another-type-are-not-passed-on`. |
 | `iter_lame_nosoa`, `iter_lame_noaa` | The first demands one of two answers that it calls acceptable itself; the second does not check which server is asked. Replaced by `resolve/a-server-that-is-not-responsible-is-skipped`. |
+| `black_data`, `black_dnskey`, `black_ds`, `black_ent`, `black_prime` | Even the good server sends some records with a wrong signature, so a resolver may reject its replies. Replaced by the `resolve/wrong-signatures-…` cases. |
+| `iter_dname_insec` | Demands records in a SERVFAIL answer. Replaced by the DNAME cases in `resolve`. |
+| `val_root_ds`, `nsec3_wildcard_no_data_response`, `world_cz_vutbr_www`, `world_mx_nic_www` | Have no signed reply for the name servers of the root, although a resolver may ask for them first and validate the reply. Replaced by `resolve/the-root-has-no-DS-record` and `resolve/aliases-between-signed-and-unsigned-domains`; `val_nsec3_b1_nameerror` covers the NSEC3 proof. |
+| `val_ta_sentinel_insecure` | Has no referral, so a resolver must guess where the unsigned domain begins. Unsigned domains are covered by many others. |
+| `iter_hint_lame`, `iter_reclame_one`, `iter_reclame_two` | Are about servers that never set the AA flag. Whether to trust those is up to the resolver. |
 | `val_positive_nosigs` | Signed with DSA. Replaced by `attack/signatures-stripped`. |
 | `val_secds_nosig` | Signed with DSA. Replaced by `attack/signatures-stripped`. |
 | `val_faildnskey` | Signed with DSA. Replaced by `proof/keys-that-cannot-be-fetched`. |

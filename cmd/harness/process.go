@@ -143,6 +143,9 @@ func (p *process) openClock() error {
 }
 
 func (p *process) sleep(d time.Duration) {
+	// The program may read the clock once for a batch of packets. This lets it
+	// finish the batch, so that the next question is not part of it.
+	time.Sleep(50 * time.Millisecond)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.offset += d
