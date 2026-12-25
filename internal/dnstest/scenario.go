@@ -29,6 +29,7 @@ type ScenarioConfig struct {
 	Start           time.Time // Zero when the scenario does not depend on the date.
 	NoMinimisation  bool
 	NoIPv4, NoIPv6  bool
+	NoPrivate       bool     // Servers at private addresses must be avoided.
 	Unsupported     []string // Settings with no counterpart in the resolver.
 }
 

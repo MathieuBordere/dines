@@ -150,7 +150,7 @@ func TestRandomKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 20 {
-		priv := &stddsa.PrivateKey{PublicKey: stddsa.PublicKey{Parameters: params}}
+		priv := &stddsa.PrivateKey{Parameters: params}
 		if err := stddsa.GenerateKey(priv, rand.Reader); err != nil {
 			t.Fatal(err)
 		}

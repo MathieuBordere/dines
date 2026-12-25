@@ -43,7 +43,11 @@ func (x Exchange) String() string {
 	if len(x.Query.Question) > 0 {
 		q = x.Query.Question[0].Name.String() + " " + TypeString(x.Query.Question[0].Type)
 	}
-	return fmt.Sprintf("step %d %s %s %s -> %s", x.Step, x.Network, x.Server, q, x.Result)
+	step := ""
+	if x.Step > 0 {
+		step = fmt.Sprintf("step %d ", x.Step)
+	}
+	return fmt.Sprintf("%s%s %s %s -> %s", step, x.Network, x.Server, q, x.Result)
 }
 
 // Internet simulates the name servers of a scenario. It has the method set of
@@ -269,10 +273,11 @@ func (s *Scenario) Run(ctx context.Context, n *Internet, resolve Subject) error 
 	return nil
 }
 
+func (n *Internet) trace() string { return trace(n.Log()) }
+
 // trace lists the most recent outgoing queries, to explain a failure.
-func (n *Internet) trace() string {
+func trace(log []Exchange) string {
 	const most = 40
-	log := n.Log()
 	var b strings.Builder
 	b.WriteString("\noutgoing queries:")
 	if skipped := len(log) - most; skipped > 0 {

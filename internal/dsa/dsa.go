@@ -45,7 +45,7 @@ func ParsePublicKey(b []byte) (*PublicKey, error) {
 		return v
 	}
 	q, p, g, y := next(qSize), next(size), next(size), next(size)
-	k.key = dsa.PublicKey{Parameters: dsa.Parameters{P: p, Q: q, G: g}, Y: y}
+	k.key = dsa.PublicKey{P: p, Q: q, G: g, Y: y}
 
 	if q.BitLen() != 8*qSize || p.BitLen() != 8*size || p.Bit(0) == 0 {
 		return nil, errValue

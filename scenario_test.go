@@ -71,6 +71,7 @@ func runScenario(t *testing.T, s *dnstest.Scenario) {
 		TrustAnchors:             s.Config.TrustAnchors,
 		InsecureDomains:          s.Config.InsecureDomains,
 		DisableQNAMEMinimisation: s.Config.NoMinimisation,
+		AllowPrivateServers:      true,
 		AllowDSA:                 slices.ContainsFunc(s.Config.TrustAnchors, usesDSA),
 		AllowedClients:           []netip.Prefix{netip.PrefixFrom(client, 32)},
 		Transport:                internet,

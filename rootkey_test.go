@@ -170,24 +170,24 @@ func TestUnknownRootKeyWarnsDaily(t *testing.T) {
 		z.set(current, current, zsk)
 		log := startKeyTest(t, z, current)
 
-		time.Sleep(10 * day)
+		synctest.Sleep(10 * day)
 		if got := log.take(); len(got) > 0 {
 			t.Fatalf("warned without a reason: %+v", got)
 		}
 
 		// The new key may stay unnoticed while the old keys are cached.
 		z.set(current, current, zsk, next)
-		time.Sleep(3 * day)
+		synctest.Sleep(3 * day)
 		if len(log.take()) == 0 {
 			t.Fatal("no warning within three days")
 		}
-		time.Sleep(30 * day)
+		synctest.Sleep(30 * day)
 		expectDaily(t, log.take(), 30, unknownRootKey, slog.LevelWarn, next.Tag())
 
 		z.set(current, current, zsk)
-		time.Sleep(3 * day)
+		synctest.Sleep(3 * day)
 		log.take()
-		time.Sleep(10 * day)
+		synctest.Sleep(10 * day)
 		if got := log.take(); len(got) > 0 {
 			t.Errorf("still warning after the key was withdrawn: %+v", got)
 		}
@@ -201,11 +201,11 @@ func TestKnownRootKeysDoNotWarn(t *testing.T) {
 		z := &rootZone{}
 		z.set(current, current, next, revoked, rootKey(dnstest.ZSK))
 		log := startKeyTest(t, z, current, next)
-		time.Sleep(10 * day)
+		synctest.Sleep(10 * day)
 
 		// The changeover itself is uneventful when both keys are configured.
 		z.set(next, next, rootKey(dnstest.ZSK))
-		time.Sleep(10 * day)
+		synctest.Sleep(10 * day)
 		if got := log.take(); len(got) > 0 {
 			t.Errorf("unexpected records: %+v", got)
 		}
@@ -218,11 +218,11 @@ func TestInvalidRootKeysLogErrorDaily(t *testing.T) {
 		z := &rootZone{}
 		z.set(other, other)
 		log := startKeyTest(t, z, known)
-		time.Sleep(3 * day)
+		synctest.Sleep(3 * day)
 		if len(log.take()) == 0 {
 			t.Fatal("no error within three days")
 		}
-		time.Sleep(30 * day)
+		synctest.Sleep(30 * day)
 		// Unverified keys could be forged, so none is presented as the new one.
 		expectDaily(t, log.take(), 30, invalidRootKey, slog.LevelError, 0)
 	})
@@ -235,14 +235,14 @@ func TestUnreachableRootIsNotAKeyProblem(t *testing.T) {
 		z.set(current, current)
 		z.setDown(true)
 		log := startKeyTest(t, z, current)
-		time.Sleep(5 * day)
+		synctest.Sleep(5 * day)
 		if got := log.take(); len(got) > 0 {
 			t.Errorf("unexpected records: %+v", got)
 		}
 
 		z.set(current, current, next)
 		z.setDown(false)
-		time.Sleep(3 * day)
+		synctest.Sleep(3 * day)
 		if len(log.take()) == 0 {
 			t.Error("no warning after the root came back")
 		}

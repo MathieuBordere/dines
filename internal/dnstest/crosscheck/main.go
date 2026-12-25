@@ -1,6 +1,6 @@
 //go:build linux
 
-// Command crosscheck plays the scenarios against Unbound and Knot Resolver, to
+// Command crosscheck plays the scenarios and attacks against Unbound and Knot Resolver, to
 // show that the scenario runner itself is right. It binds the scenarios' addresses, so it
 // only belongs in a throwaway container without a network. See run.sh.
 package main
@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +31,7 @@ var subject = netip.MustParseAddrPort("127.0.0.1:5300")
 type reference struct {
 	name    string
 	command []string
-	config  func(dir string, s *dnstest.Scenario) error
+	config  func(dir string, c *dnstest.ScenarioConfig) error
 }
 
 var references = []reference{
@@ -39,8 +41,8 @@ var references = []reference{
 }
 
 func unbound(name, extra string) reference {
-	return reference{name, []string{"unbound", "-d", "-c", "unbound.conf"}, func(dir string, s *dnstest.Scenario) error {
-		return unboundConfig(dir, s, extra)
+	return reference{name, []string{"unbound", "-d", "-c", "unbound.conf"}, func(dir string, c *dnstest.ScenarioConfig) error {
+		return unboundConfig(dir, c, extra)
 	}}
 }
 
@@ -49,8 +51,13 @@ func main() {
 	only := flag.String("only", "", "use only the reference resolvers whose name starts with this")
 	flag.Parse()
 	failed := 0
-	for _, file := range flag.Args() {
-		name := strings.TrimSuffix(filepath.Base(file), ".rpl")
+	for _, arg := range flag.Args() {
+		f, name, err := load(arg)
+		if err != nil {
+			failed++
+			fmt.Println("FAIL", arg, err)
+			continue
+		}
 		// One pass is enough to show that the runner reads the scenario
 		// correctly and that its expectations can be met.
 		var failures []string
@@ -59,7 +66,7 @@ func main() {
 			if !strings.HasPrefix(ref.name, *only) {
 				continue
 			}
-			err := play(file, ref)
+			err := play(f(), ref)
 			if err == nil {
 				fmt.Printf("ok   %s (%s)\n", name, ref.name)
 				passed = true
@@ -79,16 +86,92 @@ func main() {
 	fmt.Printf("%d of %d failed\n", failed, flag.NArg())
 }
 
-func play(file string, ref reference) error {
-	f, err := os.Open(file)
+// network is the simulated internet of a scenario or an attack.
+type network interface {
+	Exchange(ctx context.Context, network string, server netip.AddrPort, query []byte) ([]byte, error)
+}
+
+// trial is something to play against a reference resolver.
+type trial struct {
+	config    dnstest.ScenarioConfig
+	addresses []netip.Addr
+	network   network
+	run       func(ctx context.Context, sleep func(time.Duration), cpu func() time.Duration) error
+}
+
+// load returns a function that prepares a scenario file, or attack:N.
+func load(arg string) (func() trial, string, error) {
+	if n, ok := strings.CutPrefix(arg, "attack:"); ok {
+		i, err := strconv.Atoi(n)
+		if err != nil || i < 0 || i >= len(dnstest.Attacks) {
+			return nil, "", fmt.Errorf("no attack %q", n)
+		}
+		a := dnstest.Attacks[i]
+		return func() trial { return attackTrial(a) }, "attack: " + a.Name, nil
+	}
+	f, err := os.Open(arg)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	defer f.Close()
 	s, err := dnstest.ParseScenario(f)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
+	return func() trial { return scenarioTrial(s) }, strings.TrimSuffix(filepath.Base(arg), ".rpl"), nil
+}
+
+func scenarioTrial(s *dnstest.Scenario) trial {
+	n := s.NewInternet()
+	return trial{s.Config, s.Addresses(), n, func(ctx context.Context, sleep func(time.Duration), _ func() time.Duration) error {
+		n.Sleep = sleep
+		return s.Run(ctx, n, query)
+	}}
+}
+
+func attackTrial(a dnstest.Attack) trial {
+	w := dnstest.NewWorld(dnstest.DefaultStart)
+	config := dnstest.ScenarioConfig{
+		RootServers:  []netip.Addr{dnstest.RootAddr},
+		TrustAnchors: []string{w.Root.Anchor()},
+		NoIPv6:       true,
+		NoPrivate:    true,
+	}
+	return trial{config, append(w.Addresses(), dnstest.AttackAddresses...), w, func(_ context.Context, sleep func(time.Duration), cpu func() time.Duration) (err error) {
+		var tb recorder
+		defer func() {
+			if r := recover(); r != nil && r != errFatal {
+				panic(r)
+			}
+			err = errors.Join(tb.errs...)
+		}()
+		dnstest.RunAttack(&tb, a, w, query, sleep, cpu)
+		return nil
+	}}
+}
+
+// recorder collects failures outside a test.
+type recorder struct{ errs []error }
+
+var errFatal = errors.New("fatal")
+
+func (r *recorder) Helper() {}
+
+func (r *recorder) Failed() bool { return len(r.errs) > 0 }
+
+// Logf adds detail to the failures, so it only matters once there are any.
+func (r *recorder) Logf(format string, args ...any) { r.Errorf(format, args...) }
+
+func (r *recorder) Errorf(format string, args ...any) {
+	r.errs = append(r.errs, fmt.Errorf(format, args...))
+}
+
+func (r *recorder) Fatalf(format string, args ...any) {
+	r.Errorf(format, args...)
+	panic(errFatal)
+}
+
+func play(t trial, ref reference) error {
 	dir, err := os.MkdirTemp("", "crosscheck")
 	if err != nil {
 		return err
@@ -97,9 +180,8 @@ func play(file string, ref reference) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	internet := s.NewInternet()
-	for _, a := range s.Addresses() {
-		stop, err := listen(ctx, internet, a)
+	for _, a := range t.addresses {
+		stop, err := listen(ctx, t.network, a)
 		if err != nil {
 			return fmt.Errorf("listen on %s: %w", a, err)
 		}
@@ -107,7 +189,7 @@ func play(file string, ref reference) error {
 	}
 
 	// The preloaded clock.c shifts the resolver's calendar by this many seconds.
-	start := s.Config.Start
+	start := t.config.Start
 	if start.IsZero() {
 		start = dnstest.DefaultStart
 	}
@@ -123,14 +205,14 @@ func play(file string, ref reference) error {
 	if err := setClock(); err != nil {
 		return err
 	}
-	internet.Sleep = func(d time.Duration) {
+	sleep := func(d time.Duration) {
 		offset += d
 		if err := setClock(); err != nil {
 			panic(err)
 		}
 	}
 
-	if err := ref.config(dir, s); err != nil {
+	if err := ref.config(dir, &t.config); err != nil {
 		return err
 	}
 	var output bytes.Buffer
@@ -159,7 +241,27 @@ func play(file string, ref reference) error {
 			return fmt.Errorf("resolver did not start: %w", err)
 		}
 	}
-	return s.Run(ctx, internet, query)
+	cpu := func() time.Duration {
+		used, err := processorTime(cmd.Process.Pid)
+		if err != nil {
+			panic(err)
+		}
+		return used
+	}
+	return t.run(ctx, sleep, cpu)
+}
+
+// processorTime reads the processor time of a process from /proc.
+func processorTime(pid int) (time.Duration, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, err
+	}
+	// The name may hold spaces, but it ends at the last parenthesis.
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	user, err1 := strconv.Atoi(f[11])
+	system, err2 := strconv.Atoi(f[12])
+	return time.Duration(user+system) * 10 * time.Millisecond, errors.Join(err1, err2)
 }
 
 func query(ctx context.Context, q []byte) []byte {
@@ -186,7 +288,7 @@ func query(ctx context.Context, q []byte) []byte {
 	return b[:n]
 }
 
-func listen(ctx context.Context, n *dnstest.Internet, a netip.Addr) (func(), error) {
+func listen(ctx context.Context, n network, a netip.Addr) (func(), error) {
 	if !a.IsLoopback() {
 		cidr := netip.PrefixFrom(a, a.BitLen()).String()
 		if out, err := exec.Command("ip", "addr", "add", cidr, "dev", "lo", "nodad").CombinedOutput(); err != nil && !bytes.Contains(out, []byte("already")) && !bytes.Contains(out, []byte("exists")) {
@@ -236,7 +338,7 @@ func listen(ctx context.Context, n *dnstest.Internet, a netip.Addr) (func(), err
 	}, nil
 }
 
-func serveTCP(ctx context.Context, n *dnstest.Internet, at netip.AddrPort, c net.Conn) {
+func serveTCP(ctx context.Context, n network, at netip.AddrPort, c net.Conn) {
 	defer c.Close()
 	for {
 		var size uint16
@@ -256,8 +358,7 @@ func serveTCP(ctx context.Context, n *dnstest.Internet, at netip.AddrPort, c net
 }
 
 // knotConfig mirrors Deckard's own template for Knot Resolver.
-func knotConfig(dir string, s *dnstest.Scenario) error {
-	c := &s.Config
+func knotConfig(dir string, c *dnstest.ScenarioConfig) error {
 	var b strings.Builder
 	b.WriteString(`net.listen('127.0.0.1', 5300, { kind = 'dns' })
 net.bufsize(4096)
@@ -296,7 +397,7 @@ end
 	return os.WriteFile(filepath.Join(dir, "config"), []byte(b.String()), 0o644)
 }
 
-func unboundConfig(dir string, s *dnstest.Scenario, extra string) error {
+func unboundConfig(dir string, c *dnstest.ScenarioConfig, extra string) error {
 	yes := func(b bool) string {
 		if b {
 			return "yes"
@@ -304,7 +405,6 @@ func unboundConfig(dir string, s *dnstest.Scenario, extra string) error {
 		return "no"
 	}
 	var b, hints strings.Builder
-	c := &s.Config
 	for i, a := range c.RootServers {
 		typ := "A"
 		if a.Is6() {
@@ -337,6 +437,11 @@ func unboundConfig(dir string, s *dnstest.Scenario, extra string) error {
 `, yes(!c.NoIPv6), dir, yes(!c.NoMinimisation))
 	b.WriteString(extra)
 	b.WriteString("\troot-hints: \"hints\"\n")
+	if c.NoPrivate {
+		for _, p := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"} {
+			fmt.Fprintf(&b, "\tdo-not-query-address: %s\n", p)
+		}
+	}
 	if c.NoIPv4 {
 		b.WriteString("\tdo-not-query-address: 0.0.0.0/0\n")
 	}

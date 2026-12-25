@@ -26,6 +26,10 @@ type Config struct {
 	// empty list allows nobody.
 	AllowedClients []netip.Prefix
 
+	// AllowPrivateServers permits queries to name servers at private addresses.
+	// Otherwise a malicious domain could point the resolver at the home network.
+	AllowPrivateServers bool
+
 	// DisableQNAMEMinimisation sends the full name to every server.
 	DisableQNAMEMinimisation bool
 
@@ -37,7 +41,7 @@ type Config struct {
 	// CacheBytes bounds the memory used by the cache. Zero means the default.
 	CacheBytes int64
 
-	// Transport reaches other name servers. Nil means the real network.
+	// Transport reaches other name servers. Nil means NetworkTransport().
 	Transport Transport
 
 	// Logger receives log records. Nil discards them.
@@ -48,6 +52,19 @@ type Config struct {
 // error once ctx ends, and never retries by itself. Network is "udp" or "tcp".
 type Transport interface {
 	Exchange(ctx context.Context, network string, server netip.AddrPort, query []byte) ([]byte, error)
+}
+
+// NetworkTransport returns the Transport for the real network. Over UDP it uses
+// a new random source port for every query, and ignores packets that come from
+// elsewhere or whose ID or question does not match, as these may be forged.
+func NetworkTransport() Transport {
+	return networkTransport{}
+}
+
+type networkTransport struct{}
+
+func (networkTransport) Exchange(ctx context.Context, network string, server netip.AddrPort, query []byte) ([]byte, error) {
+	return nil, errNotImplemented
 }
 
 // Resolver answers DNS queries. It is safe for concurrent use.
