@@ -1,0 +1,140 @@
+-- Entries as bytes, and back. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Store use
+    Entry, HasAt, IsSized, decode, encode, encode_all, first_entry, key_size, start, value_size
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
+from native.List use drop, drop-drop, length, length-append, length-drop, take, take-append-drop, take-append_of_le
+from std.Bool use false
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub AllSized : List Entry → Type 0
+AllSized list = (n : ℕ) (it : Entry) → HasAt list n it → IsSized it
+
+pub take_all : {A : Type 0} (front back : List A) → take (length front) (front ++ back) ≡ front
+take_all [] _ = refl
+take_all (x ∷ rest) back = ap (λ l. x ∷ l) (take_all rest back)
+
+pub drop_all : {A : Type 0} (front back : List A) → drop (length front) (front ++ back) ≡ back
+drop_all [] _ = refl
+drop_all (_ ∷ rest) back = drop_all rest back
+
+pub encode_size : (it : Entry) → length (encode it) ≡ 6 + length it.key + length it.value
+unfolding encode
+encode_size it = omega (length-append it.key it.value)
+
+-- What the parts of an entry are, with more bytes after it.
+mod _ (it : Entry) (more : List ℕ) (sized : IsSized it) where
+  unfolding encode key_size value_size first_entry
+
+  pub key_size_of : key_size (encode it ++ more) ≡ length it.key
+  key_size_of =
+      let same : of_big_endian (big_endian 2 (length it.key)) ≡ length it.key = omega sized.0 in
+      same
+
+  pub value_size_of : value_size (encode it ++ more) ≡ length it.value
+  value_size_of =
+      let same : of_big_endian (big_endian 4 (length it.value)) ≡ length it.value = omega sized.1 in
+      same
+
+  after_head : drop 6 (encode it ++ more) ≡ it.key ++ (it.value ++ more)
+  after_head = append_assoc it.key it.value more
+
+  pub key_of : take (length it.key) (drop 6 (encode it ++ more)) ≡ it.key
+  key_of = ap (take (length it.key)) after_head ∙ take_all it.key (it.value ++ more)
+
+  after_key : drop (6 + length it.key) (encode it ++ more) ≡ it.value ++ more
+  after_key =
+      sym (drop-drop (length it.key) 6 (encode it ++ more))
+      ∙ ap (drop (length it.key)) after_head ∙ drop_all it.key (it.value ++ more)
+
+  pub value_of : take (length it.value) (drop (6 + length it.key) (encode it ++ more)) ≡ it.value
+  value_of = ap (take (length it.value)) after_key ∙ take_all it.value more
+
+  first_of : first_entry (encode it ++ more) ≡ it
+  first_of = λ i. record {
+    key = (ap (λ n. take n (drop 6 (encode it ++ more))) key_size_of ∙ key_of) i;
+    value = (ap (λ n. take n (drop (6 + key_size (encode it ++ more)) (encode it ++ more))) value_size_of
+      ∙ ap (λ n. take (length it.value) (drop (6 + n) (encode it ++ more))) key_size_of ∙ value_of) i;
+  }
+
+  after_first : drop (6 + key_size (encode it ++ more) + value_size (encode it ++ more)) (encode it ++ more) ≡ more
+  after_first =
+      ap (λ n. drop (6 + n + value_size (encode it ++ more)) (encode it ++ more)) key_size_of
+      ∙ ap (λ n. drop (6 + length it.key + n) (encode it ++ more)) value_size_of
+      ∙ ap (λ n. drop n (encode it ++ more)) (sym (encode_size it))
+      ∙ drop_all (encode it) more
+
+pub decode_all : (list : List Entry) (fuel : ℕ) → AllSized list → length (encode_all list) ≤ fuel
+    → decode fuel (encode_all list) ≡ list
+unfolding decode encode_all if◌then◌else◌
+decode_all [] zero _ _ = refl
+decode_all [] (suc _) _ _ = refl
+decode_all (first ∷ others) zero _ enough =
+    absurd (omega (length-append (encode first) (encode_all others), encode_size first, enough))
+decode_all (first ∷ others) (suc fuel) sized enough =
+    let size = length-append (encode first) (encode_all others) in
+    let long : length (encode first ++ encode_all others) <? 6 ≡ false = grind only (size, encode_size first) in
+    let one = sized 0 first refl in
+    let rest = decode_all others fuel (λ n it is. sized (suc n) it is) (omega (size, encode_size first, enough)) in
+    rw long
+      (λ i. first_of first (encode_all others) one i ∷ (ap (decode fuel) (after_first first (encode_all others) one) ∙ rest) i)
+
+pub encode_append : (one two : List Entry) → encode_all (one ++ two) ≡ encode_all one ++ encode_all two
+unfolding encode_all
+encode_append [] _ = refl
+encode_append (first ∷ others) two =
+    ap (λ l. encode first ++ l) (encode_append others two)
+    ∙ sym (append_assoc (encode first) (encode_all others) (encode_all two))
+
+pub encode_one : (it : Entry) → encode_all [ it ] ≡ encode it
+unfolding encode_all
+encode_one it = append-nil (encode it)
+
+-- ---- Where entries start
+
+pub start_next : (first : Entry) (others : List Entry) (n : ℕ)
+    → start (first ∷ others) (suc n) ≡ length (encode first) + start others n
+unfolding encode_all
+start_next first others n = length-append (encode first) (encode_all (take n others))
+
+pub at_start : (list : List Entry) (n : ℕ) (it : Entry) → HasAt list n it
+    → drop (start list n) (encode_all list) ≡ encode it ++ encode_all (drop (suc n) list)
+unfolding encode_all
+at_start [] _ _ is = absurd (cc only is)
+at_start (first ∷ others) zero it is = let same : first ≡ it = cc only is in ap (λ e. encode e ++ encode_all others) same
+at_start (first ∷ others) (suc n) it is =
+    ap (λ p. drop p (encode first ++ encode_all others)) (start_next first others n)
+    ∙ sym (drop-drop (start others n) (length (encode first)) (encode first ++ encode_all others))
+    ∙ ap (drop (start others n)) (drop_all (encode first) (encode_all others))
+    ∙ at_start others n it is
+
+pub start_inside : (list : List Entry) (n : ℕ) (it : Entry) → HasAt list n it
+    → start list n + length (encode it) ≤ length (encode_all list)
+start_inside list n it is =
+    let split = ap length (sym (encode_append (take n list) (drop n list)) ∙ ap encode_all (take-append-drop n list)) in
+    let size = length-append (encode_all (take n list)) (encode_all (drop n list)) in
+    let rest = ap length (at_start list n it is) in
+    let sizes = length-append (encode it) (encode_all (drop (suc n) list)) in
+    let left = length-drop (start list n) (encode_all list) in
+    omega (split, size, rest, sizes, left, encode_size it)
+
+-- An entry that comes later starts later.
+pub start_rises : (list : List Entry) (n m : ℕ) (it : Entry) → n < m → HasAt list n it → start list n + 6 ≤ start list m
+unfolding encode_all
+start_rises [] _ _ _ _ is = absurd (cc only is)
+start_rises (_ ∷ _) _ zero _ before _ = absurd (omega before)
+start_rises (first ∷ others) zero (suc m) _ _ _ = omega (start_next first others m, encode_size first, nothing_before)
+  where
+    nothing_before : start (first ∷ others) 0 ≡ 0
+    nothing_before = refl
+start_rises (first ∷ others) (suc n) (suc m) it before is =
+    omega (start_next first others n, start_next first others m, start_rises others n m it (omega before) is)
+
+pub start_same : (list more : List Entry) (n : ℕ) → n ≤ length list → start (list ++ more) n ≡ start list n
+start_same list more n inside = ap (λ l. length (encode_all l)) (take-append_of_le n list more inside)
+
+pub start_end : (list more : List Entry) → start (list ++ more) (length list) ≡ length (encode_all list)
+start_end list more = ap (λ l. length (encode_all l)) (take_all list more)

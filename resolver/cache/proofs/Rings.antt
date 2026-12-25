@@ -1,9 +1,10 @@
 -- What a block holds after writing to it. Nothing here mentions the program.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cache.specs.Ring use content, place
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
-from native.List use drop, elements, ext_get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length,
+from native.List use
+    drop, elements, ext_get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length,
     length-append, length-drop, length-take, lengths, take, take-take
 from std.Bool use false, true
 from std.List use List, [], ◌++◌

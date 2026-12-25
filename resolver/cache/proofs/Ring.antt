@@ -2,12 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod Ring {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.cache.crate.needs {𝓁} as needs
 from Prim.Native.Nat use min, ◌+◌, ◌-◌, ◌≤◌
-from Rattle.cache.crate.proofs.Rings use content_size, nothing, place_after, place_before, appended, copied, skipped, two, two_size, written
+from Rattle.cache.crate.proofs.Rings use
+    content_size, nothing, place_after, place_before, appended, copied, skipped, two, two_size, written
 from Rattle.cache.specs.Ring use content, place
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from native.List use drop, drop-take, length, take
 from std.Logic use inl, inr
-from std.List use [], ◌++◌
+from std.List use ◌++◌
 from Rattle.core.specs.Sequences.Slice use between
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 

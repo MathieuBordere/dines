@@ -1,0 +1,84 @@
+//! Runs a list of steps on a `Store`, for `storetest`.
+//!
+//! The input has the store's size in 4 bytes, and then steps: a letter, a key after its size in 4 bytes, and for `A`
+//! a value after its size in 4 bytes. `A` adds an entry, `F` finds a key, and `B` finds the last key that is at most
+//! this one. The output has a byte for each step, 1 if it found or added something, and then what it found, each
+//! after its size in 4 bytes.
+
+#![targets("x86_64-linux")]
+
+use cache::Store;
+use std::io::{self, Read, Write};
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() {
+        eprintln!("storeshow: can't read the input");
+        std::process::exit(1);
+    }
+    let Some((size, steps)) = number(&input) else { damaged() };
+    let mut store = Store::new(size);
+    let mut output = Vec::new();
+    let mut left = steps;
+    while let Some((step, rest)) = left.split_first() {
+        let Some((key, rest)) = piece(rest) else { damaged() };
+        left = rest;
+        if *step == b'A' {
+            let Some((value, rest)) = piece(rest) else { damaged() };
+            left = rest;
+            output.push(store.add(key, value) as u8);
+        } else if *step == b'F' {
+            match store.find(key) {
+                Some(value) => {
+                    output.push(1);
+                    put(&value, &mut output);
+                }
+                None => output.push(0),
+            }
+        } else {
+            match store.find_before(key) {
+                Some((key, value)) => {
+                    output.push(1);
+                    put(&key, &mut output);
+                    put(&value, &mut output);
+                }
+                None => output.push(0),
+            }
+        }
+    }
+    if io::stdout().write_all(&output).is_err() {
+        eprintln!("storeshow: can't write the output");
+        std::process::exit(1);
+    }
+}
+
+#[unconfined]
+fn damaged() -> ! {
+    eprintln!("storeshow: the input stops in the middle of a step");
+    std::process::exit(1)
+}
+
+/// A number in 4 bytes, and what follows it.
+fn number(input: &[u8]) -> Option<(usize, &[u8])> {
+    if input.len() < 4 {
+        return None;
+    }
+    let number = u32::from_be_bytes([input[0], input[1], input[2], input[3]]);
+    Some((number as usize, &input[4..]))
+}
+
+/// Bytes after their size, and what follows them.
+fn piece(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (size, rest) = number(input)?;
+    if rest.len() < size {
+        return None;
+    }
+    Some((&rest[..size], &rest[size..]))
+}
+
+fn put(bytes: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(&bytes.len().to_be_bytes()[4..]);
+    out.extend_from_slice(bytes);
+}

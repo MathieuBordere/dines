@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.given use store-impl-Store-add-given, store-impl-Store-search-given
+from Rattle.cache.specs.Store use HasAt, HasDropped, Indexes, Less, Slot, by_key, entries
+from native.List use length
+from std.List use List
+from std.Path use ◌≡◌
+
+abbrev pub store-impl-Store-search {𝓁} : store-impl-Store-search-given {𝓁, _}
+store-impl-Store-search = record {
+  loop-low = λ now.
+      (now.low ≤ now.high) × (now.high ≤ length now.fields_of-self.index)
+      × ((slots : List Slot) → Indexes now.args.self.now slots
+        → ((i : ℕ) (x : Slot) → i < now.low → HasAt slots i x → by_key x.key now.args.key.now ≡ Less)
+          × ((i : ℕ) (x : Slot) → now.high ≤ i → HasAt slots i x → ¬ (by_key x.key now.args.key.now ≡ Less)));
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub store-impl-Store-add {𝓁} : store-impl-Store-add-given {𝓁, _}
+store-impl-Store-add = record {
+  full = λ now. HasDropped now.args.self.old now.self.old now.args.key.now now.args.value.now;
+  full-measure = λ now. length (entries now.self);
+}

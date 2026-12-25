@@ -1,0 +1,157 @@
+-- Entries in a fixed amount of memory, where new ones push out the oldest.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Ring use Queue
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+pub from Rattle.core.specs.Sequences.Slice use HasAt
+pub from Rattle.core.specs.Traits.Cmp use Less
+from Rattle.core.specs.Traits.Cmp use Greater, Ordering, is_eq, list_cmp, nat_cmp
+from Rattle.packet.specs.Messages use four_bytes, two_bytes
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
+from native.List use drop, length, take
+from std.Bool use Bool, false, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub record Entry : Type 0 where
+  pub key : List ℕ
+  pub value : List ℕ
+
+-- What a store has in memory: a ring with all entries, and an index with the places of the newest ones. It has at most
+-- `most` places. `front` is the place of the oldest entry.
+pub record Memory : Type 0 where
+  pub ring : Queue
+  pub index : List ℕ
+  pub most : ℕ
+  pub front : ℕ
+
+-- ---- Entries as bytes
+
+unfoldable pub encode : Entry → List ℕ
+encode it = two_bytes (length it.key) ++ four_bytes (length it.value) ++ it.key ++ it.value
+
+unfoldable pub encode_all : List Entry → List ℕ
+encode_all [] = []
+encode_all (first ∷ others) = encode first ++ encode_all others
+
+unfoldable pub key_size : List ℕ → ℕ
+key_size bytes = of_big_endian (take 2 bytes)
+
+unfoldable pub value_size : List ℕ → ℕ
+value_size bytes = of_big_endian (take 4 (drop 2 bytes))
+
+unfoldable pub first_entry : List ℕ → Entry
+first_entry bytes = record {
+  key = take (key_size bytes) (drop 6 bytes);
+  value = take (value_size bytes) (drop (6 + key_size bytes) bytes);
+}
+
+-- `fuel` only has to be large enough.
+unfoldable pub decode : (fuel : ℕ) → List ℕ → List Entry
+decode zero _ = []
+decode (suc fuel) bytes =
+    if length bytes <? 6 then []
+    else first_entry bytes ∷ decode fuel (drop (6 + key_size bytes + value_size bytes) bytes)
+
+-- The oldest entry comes first.
+unfoldable pub entries : Memory → List Entry
+entries it = decode (length it.ring.bytes) it.ring.bytes
+
+-- ---- What finding means
+
+abbrev pub by_key : (one other : List ℕ) → Ordering
+by_key = list_cmp nat_cmp
+
+-- `it` is the entry `n`, and no later one has its key.
+abbrev pub IsNewest : List Entry → (n : ℕ) → Entry → Type 0
+IsNewest list n it = HasAt list n it × ((m : ℕ) (later : Entry) → n < m → HasAt list m later → ¬ (later.key ≡ it.key))
+
+abbrev pub HasNone : List Entry → (key : List ℕ) → Type 0
+HasNone list key = (n : ℕ) (it : Entry) → HasAt list n it → ¬ (it.key ≡ key)
+
+-- Neither is after `key`, and no other entry comes between.
+abbrev pub IsLastBefore : List Entry → (key : List ℕ) → Entry → Type 0
+IsLastBefore list key it =
+    ¬ (by_key it.key key ≡ Greater)
+    × ((n : ℕ) (other : Entry) → HasAt list n other
+      → (by_key key other.key ≡ Less) ⊎ ¬ (by_key other.key it.key ≡ Greater))
+
+-- ---- What is always true
+
+-- Places are counted modulo this, so that they fit in 4 bytes.
+abbrev pub places : ℕ
+places = 4294967296
+
+abbrev pub IsSized : Entry → Type 0
+IsSized it = (length it.key < 65536) × (length it.value < places)
+
+-- Where the entry `n` starts.
+abbrev pub start : List Entry → ℕ → ℕ
+start list n = length (encode_all (take n list))
+
+unfoldable pub has_key : List Entry → List ℕ → Bool
+has_key [] _ = false
+has_key (first ∷ others) key = is_eq (by_key first.key key) || has_key others key
+
+-- How many different keys there are.
+unfoldable pub count_keys : List Entry → ℕ
+count_keys [] = 0
+count_keys (first ∷ others) = if has_key others first.key then count_keys others else 1 + count_keys others
+
+-- What the index knows of an entry: which one it is, and its key.
+pub record Slot : Type 0 where
+  pub number : ℕ
+  pub key : List ℕ
+
+pub record IsIndex (list : List Entry) (front : ℕ) (index : List ℕ) (slots : List Slot) : Type 0 where
+  pub placed : index ≡ map (λ it. (front + start list it.number) % places) slots
+  pub rises : (i j : ℕ) (x y : Slot) → i < j → HasAt slots i x → HasAt slots j y → by_key x.key y.key ≡ Less
+  pub newest : (i : ℕ) (x : Slot) → HasAt slots i x → (it : Entry) × IsNewest list x.number it × (it.key ≡ x.key)
+  pub complete : (n : ℕ) (it : Entry) → HasAt list n it → (i : ℕ) × (x : Slot) × HasAt slots i x × (x.key ≡ it.key)
+
+abbrev pub Indexes : Memory → List Slot → Type 0
+Indexes it = IsIndex (entries it) it.front it.index
+
+-- The memory holds exactly these entries, and can find them.
+pub record IsStored (it : Memory) (list : List Entry) : Type 0 where
+  pub laid : it.ring.bytes ≡ encode_all list
+  pub sized : (n : ℕ) (one : Entry) → HasAt list n one → IsSized one
+  pub front_small : it.front < places
+  pub room_small : it.ring.room < places
+  pub fits : length it.ring.bytes ≤ it.ring.room
+  pub counted : length it.index ≡ count_keys list
+  pub few : length it.index ≤ it.most
+  pub indexed : (slots : List Slot) × IsIndex list it.front it.index slots
+
+abbrev pub IsSound : Memory → Type 0
+IsSound it = IsStored it (entries it)
+
+-- ---- What the parts of the code do
+
+-- The slots before `place` have lower keys, and the others don't.
+abbrev pub Splits : List Slot → (key : List ℕ) → (place : ℕ) → Type 0
+Splits slots key place =
+    ((i : ℕ) (x : Slot) → i < place → HasAt slots i x → by_key x.key key ≡ Less)
+    × ((i : ℕ) (x : Slot) → place ≤ i → HasAt slots i x → ¬ (by_key x.key key ≡ Less))
+
+abbrev pub size_of : (key value : List ℕ) → ℕ
+size_of key value = 6 + length key + length value
+
+-- Why an entry is refused.
+abbrev pub IsTooLarge : Memory → (key value : List ℕ) → Type 0
+IsTooLarge it key value =
+    (it.most ≡ 0) ⊎ (65536 ≤ length key) ⊎ (places ≤ length value) ⊎ (it.ring.room < size_of key value)
+
+-- There would be room for the new entry if the store had only these entries.
+abbrev pub HasRoom : Memory → List Entry → (key value : List ℕ) → Type 0
+HasRoom it list key value =
+    (length (encode_all list) + size_of key value ≤ it.ring.room) × (count_keys list < it.most)
+
+-- What is left after some of the oldest entries went, each because there was no room yet.
+pub record HasDropped (before after : Memory) (key value : List ℕ) : Type 0 where
+  pub same_room : after.ring.room ≡ before.ring.room
+  pub same_most : after.most ≡ before.most
+  pub count : ℕ
+  pub left : entries after ≡ drop count (entries before)
+  pub needed : (n : ℕ) → n < count → ¬ (HasRoom before (drop n (entries before)) key value)

@@ -1,0 +1,393 @@
+-- How the index follows the entries. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.proofs.Entries use start_end, start_inside, start_next, start_rises, start_same
+from Rattle.cache.specs.Store use
+    Entry, HasAt, IsIndex, IsNewest, Slot, Splits, by_key, encode, encode_all, places, start
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_ordering, equals_itself, flipped, text_total
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Lemmas.Traits.Hash use same_nat
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front, at_take, has_some
+from Rattle.core.specs.Traits.Cmp use Equal, Less, is_eq, nat_cmp
+from native.List use drop, get_elem?, length, length-append, length-map, length-take, map-drop, map-take, take
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists
+
+mod _ {A : Type 0} where
+  pub at_joined : (front back : List A) (i : ℕ) (x : A) → HasAt (front ++ back) i x
+      → ((i < length front) × HasAt front i x) ⊎ ((length front ≤ i) × HasAt back (i - length front) x)
+  at_joined front back i x is =
+      let where_i : (i < length front) ⊎ (length front ≤ i) = omega in
+      elim where_i [
+        | inl inside ↦ inl (inside, sym (at_front front back i inside) ∙ is)
+        | inr after ↦ inr (after, sym (at_back front back i (i - length front) (omega after)) ∙ is)
+      ]
+
+  pub at_dropped : (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+  at_dropped list zero i = ap (get_elem? list) omega
+  at_dropped [] (suc _) _ = refl
+  at_dropped (x ∷ rest) (suc n) i =
+      at_dropped rest n i ∙ (let next : suc (n + i) ≡ suc n + i = omega in ap (get_elem? (x ∷ rest)) next)
+
+  pub at_same : {list : List A} {i j : ℕ} {x y : A} → i ≡ j → HasAt list i x → HasAt list j y → x ≡ y
+  at_same {list} same one two = cc only (sym one ∙ ap (get_elem? list) same ∙ two)
+
+  mod _ {B : Type 0} (f : A → B) where
+    pub map_at : (list : List A) (i : ℕ) (x : A) → HasAt list i x → HasAt (map f list) i (f x)
+    map_at [] _ _ is = absurd (cc only is)
+    map_at (_ ∷ _) zero _ is = let same = is in cc only same
+    map_at (_ ∷ rest) (suc i) x is = map_at rest i x is
+
+    pub map_joined : (one two : List A) → map f (one ++ two) ≡ map f one ++ map f two
+    map_joined [] _ = refl
+    map_joined (x ∷ rest) two = ap (λ l. f x ∷ l) (map_joined rest two)
+
+    pub at_map : (list : List A) (i : ℕ) (y : B) → HasAt (map f list) i y → (x : A) × HasAt list i x × (f x ≡ y)
+    at_map [] _ _ is = absurd (cc only is)
+    at_map (x ∷ _) zero _ is = (x, refl, cc only is)
+    at_map (_ ∷ rest) (suc i) y is = at_map rest i y is
+
+-- `list` with what is from `p` up to `q` replaced.
+abbrev pub cut : {A : Type 0} → ℕ → ℕ → List A → List A → List A
+cut p q middle list = take p list ++ middle ++ drop q list
+
+mod _ {A : Type 0} (p q : ℕ) (middle list : List A) (inside : p ≤ length list) where
+  front_size : length (take p list) ≡ p
+  front_size = omega (length-take p list, inside)
+
+  both_size : length (take p list ++ middle) ≡ p + length middle
+  both_size = omega (length-append (take p list) middle, front_size)
+
+  pub at_cut : (i : ℕ) (x : A) → HasAt (cut p q middle list) i x
+      → ((i < p) × HasAt list i x)
+        ⊎ ((p ≤ i) × HasAt middle (i - p) x × (i < p + length middle))
+        ⊎ ((p + length middle ≤ i) × HasAt list (q + (i - (p + length middle))) x)
+  at_cut i x is = elim (at_joined (take p list ++ middle) (drop q list) i x is) [
+    | inl (small, first) ↦ elim (at_joined (take p list) middle i x first) [
+      | inl (before, it) ↦
+          let short : i < p = omega (before, front_size) in
+          inl (short, sym (at_take list p i short) ∙ it)
+      | inr (after, it) ↦
+          inr (inl (omega (after, front_size), ap (λ n. get_elem? middle (i - n)) (sym front_size) ∙ it,
+            omega (small, both_size)))
+    ]
+    | inr (large, it) ↦
+        inr (inr (omega (large, both_size),
+          sym (at_dropped list q (i - (p + length middle)))
+          ∙ ap (λ n. get_elem? (drop q list) (i - n)) (sym both_size) ∙ it))
+  ]
+
+  pub cut_before : (i : ℕ) (x : A) → i < p → HasAt list i x → HasAt (cut p q middle list) i x
+  cut_before i x before is =
+      at_front (take p list ++ middle) (drop q list) i (omega (before, both_size))
+      ∙ at_front (take p list) middle i (omega (before, front_size)) ∙ at_take list p i before ∙ is
+
+  pub cut_middle : (j : ℕ) (x : A) → HasAt middle j x → HasAt (cut p q middle list) (p + j) x
+  cut_middle j x is =
+      at_front (take p list ++ middle) (drop q list) (p + j) (omega (at_bound middle j is, both_size))
+      ∙ at_back (take p list) middle (p + j) j (omega front_size) ∙ is
+
+  pub cut_after : (i : ℕ) (x : A) → q ≤ i → HasAt list i x → HasAt (cut p q middle list) (p + length middle + (i - q)) x
+  cut_after i x after is =
+      at_back (take p list ++ middle) (drop q list) (p + length middle + (i - q)) (i - q) (omega both_size)
+      ∙ at_dropped list q (i - q) ∙ (let back : q + (i - q) ≡ i = omega after in ap (get_elem? list) back) ∙ is
+
+pub map_cut : {A B : Type 0} (f : A → B) (p q : ℕ) (middle list : List A)
+    → map f (cut p q middle list) ≡ cut p q (map f middle) (map f list)
+map_cut f p q middle list =
+    map_joined f (take p list ++ middle) (drop q list)
+    ∙ ap (λ l. l ++ map f (drop q list)) (map_joined f (take p list) middle ∙ ap (λ l. l ++ map f middle) (map-take f p list))
+    ∙ ap (λ l. take p (map f list) ++ map f middle ++ l) (map-drop f q list)
+
+-- ---- Keys
+
+pub key_equal : (one other : List ℕ) → by_key one other ≡ Equal → one ≡ other
+key_equal one other is = same_if_list_cmp nat_cmp one other is λ x y same. same_nat x y (ap is_eq same)
+
+pub key_itself : {one other : List ℕ} → one ≡ other → by_key one other ≡ Equal
+key_itself {one} same = ap (by_key one) (sym same) ∙ equals_itself text_total one
+
+pub key_after : (one other : List ℕ) → ¬ (by_key one other ≡ Less) → ¬ (one ≡ other) → by_key other one ≡ Less
+key_after one other not_less differs =
+    by_ordering (by_key one other) (λ is. absurd (not_less is)) (λ is. absurd (differs (key_equal one other is)))
+      (λ is. flipped text_total {x = one} {y = other} is)
+
+-- ---- The gap in the index for a key
+
+pub record Gap (slots : List Slot) (key : List ℕ) (p q : ℕ) : Type 0 where
+  pub ordered : p ≤ q
+  pub inside : q ≤ length slots
+  pub before : (i : ℕ) (x : Slot) → i < p → HasAt slots i x → by_key x.key key ≡ Less
+  pub between : (i : ℕ) (x : Slot) → p ≤ i → i < q → HasAt slots i x → x.key ≡ key
+  pub after : (i : ℕ) (x : Slot) → q ≤ i → HasAt slots i x → by_key key x.key ≡ Less
+
+mod _ {list : List Entry} {front : ℕ} {index : List ℕ} {slots : List Slot} (indexed : IsIndex list front index slots) where
+  pub index_size : length index ≡ length slots
+  index_size = ap length indexed.placed ∙ length-map slots _
+
+  pub place_at : (i : ℕ) (x : Slot) → HasAt slots i x → HasAt index i ((front + start list x.number) % places)
+  place_at i x is = ap (λ l. get_elem? l i) indexed.placed ∙ map_at _ slots i x is
+
+  mod _ {key : List ℕ} {p : ℕ} (inside : p ≤ length slots) (splits : Splits slots key p) where
+    pub gap_miss : ((x : Slot) → HasAt slots p x → ¬ (x.key ≡ key)) → Gap slots key p p
+    gap_miss differs = record {
+      ordered = omega;
+      inside = inside;
+      before = splits.0;
+      between = λ i x least most _. absurd (omega (least, most));
+      after = λ i x least is.
+          let (y, there) = has_some slots p (omega (least, at_bound slots i is)) in
+          let first = key_after y.key key (splits.1 p y omega there) (differs y there) in
+          let which : (i ≡ p) ⊎ (p < i) = omega least in
+          elim which [
+            | inl same ↦ rw (at_same same is there) first
+            | inr later ↦ text_total.trans key y.key x.key first (indexed.rises p i y x later there is)
+          ];
+    }
+
+    pub gap_hit : (x : Slot) → HasAt slots p x → x.key ≡ key → Gap slots key p (p + 1)
+    gap_hit y there same = record {
+      ordered = omega;
+      inside = omega (at_bound slots p there);
+      before = splits.0;
+      between = λ i x least most is. let here : i ≡ p = omega (least, most) in ap (λ s. s.key) (at_same here is there) ∙ same;
+      after = λ i x least is. rw (← same) (indexed.rises p i y x (omega least) there is);
+    }
+
+-- ---- Adding an entry
+
+mod _ {list : List Entry} {front : ℕ} {index : List ℕ} {slots : List Slot} (indexed : IsIndex list front index slots)
+    (new : Entry) {p q : ℕ} (gap : Gap slots new.key p q) where
+  abbrev pub mine : Slot
+  mine = record { number = length list; key = new.key; }
+
+  p_inside : p ≤ length slots
+  p_inside = omega (gap.ordered, gap.inside)
+
+  unfoldable pub with_new : List Slot
+  with_new = cut p q [ mine ] slots
+
+  below_end : (n : ℕ) (it : Entry) → HasAt list n it → n < length list
+  below_end n _ is = at_bound list n is
+
+  place_kept : (slots : List Slot) → ((i : ℕ) (x : Slot) → HasAt slots i x → x.number ≤ length list)
+      → map (λ it. (front + start list it.number) % places) slots
+        ≡ map (λ it. (front + start (list ++ [ new ]) it.number) % places) slots
+  place_kept [] _ = refl
+  place_kept (x ∷ rest) small = λ i.
+      (front + sym (start_same list [ new ] x.number (small 0 x refl)) i) % places
+      ∷ place_kept rest (λ n y is. small (suc n) y is) i
+
+  pub index_added :
+      IsIndex (list ++ [ new ]) front (cut p q [ (front + length (encode_all list)) % places ] index) with_new
+  unfolding with_new
+  index_added = record {
+    placed =
+      ap (cut p q [ (front + length (encode_all list)) % places ])
+          (indexed.placed ∙ place_kept slots λ i x is. omega (small i x is))
+      ∙ ap (λ n. cut p q [ (front + n) % places ] (map place_new slots)) (sym (start_end list [ new ]))
+      ∙ sym (map_cut place_new p q [ mine ] slots);
+    rises = λ i j x y before one two. rises i j x y before (at_cut p q [ mine ] slots p_inside i x one)
+        (at_cut p q [ mine ] slots p_inside j y two);
+    newest = λ i x is. elim (at_cut p q [ mine ] slots p_inside i x is) [
+      | inl (before, it) ↦ old i x it λ same. absurd (cc only (sym (gap.before i x before it), key_itself same))
+      | inr (inl (_, it, _)) ↦
+          let is_mine = only (i - p) x it in
+          (new, rw is_mine (at_end list new, λ m later after is_later. absurd (omega (after,
+            at_bound (list ++ [ new ]) m is_later, length-append list [ new ]))), sym (ap (λ s. s.key) is_mine))
+      | inr (inr (after, it)) ↦ old (q + (i - (p + 1))) x it
+          λ same. absurd (cc only (sym (gap.after (q + (i - (p + 1))) x omega it), key_itself (sym same)))
+    ];
+    complete = λ n it is. elim (at_joined list [ new ] n it is) [
+      | inl (_, there) ↦
+          let (i, x, at, same) = indexed.complete n it there in
+          let where_i : (i < p) ⊎ ((p ≤ i) × (i < q)) ⊎ (q ≤ i) = omega in
+          elim where_i [
+            | inl before ↦ (i, x, cut_before p q [ mine ] slots p_inside i x before at, same)
+            | inr (inl (least, most)) ↦ (p + 0, mine, cut_middle p q [ mine ] slots p_inside 0 mine refl,
+                sym (gap.between i x least most at) ∙ same)
+            | inr (inr after) ↦ (p + 1 + (i - q), x, cut_after p q [ mine ] slots p_inside i x after at, same)
+          ]
+      | inr (_, last) ↦
+          (p + 0, mine, cut_middle p q [ mine ] slots p_inside 0 mine refl,
+            let (_, same) = one_only (n - length list) it last in ap (λ e. e.key) (sym same))
+    ];
+  }
+    where
+      place_new : Slot → ℕ
+      place_new it = (front + start (list ++ [ new ]) it.number) % places
+      small : (i : ℕ) (x : Slot) → HasAt slots i x → x.number < length list
+      small i x is = let (it, newest, _) = indexed.newest i x is in at_bound list x.number newest.0
+      one_only : (j : ℕ) (it : Entry) → HasAt [ new ] j it → (j ≡ 0) × (it ≡ new)
+      one_only zero _ is = (refl, cc only is)
+      one_only (suc _) _ is = absurd (cc only is)
+      only : (j : ℕ) (x : Slot) → HasAt [ mine ] j x → x ≡ mine
+      only zero _ is = cc only is
+      only (suc _) _ is = absurd (cc only is)
+      old : (i : ℕ) (x : Slot) → HasAt slots i x → ¬ (x.key ≡ new.key)
+          → (it : Entry) × IsNewest (list ++ [ new ]) x.number it × (it.key ≡ x.key)
+      old i x is differs =
+          let (it, (there, last), same) = indexed.newest i x is in
+          (it, (at_front list [ new ] x.number (at_bound list x.number there) ∙ there,
+            λ m later after is_later. elim (at_joined list [ new ] m later is_later) [
+              | inl (_, at) ↦ last m later after at
+              | inr (_, at) ↦
+                  let (_, is_new) = one_only (m - length list) later at in
+                  λ keys. differs (sym same ∙ sym keys ∙ ap (λ e. e.key) is_new)
+            ]), same)
+      Where : ℕ → Slot → Type 0
+      Where i x = ((i < p) × HasAt slots i x)
+          ⊎ ((p ≤ i) × HasAt [ mine ] (i - p) x × (i < p + 1))
+          ⊎ ((p + 1 ≤ i) × HasAt slots (q + (i - (p + 1))) x)
+      rises : (i j : ℕ) (x y : Slot) → i < j → Where i x → Where j y → by_key x.key y.key ≡ Less
+      rises i j x y before (inl (_, one)) (inl (_, two)) = indexed.rises i j x y before one two
+      rises i j x y _ (inl (small, one)) (inr (inl (_, two, _))) = rw (only (j - p) y two) (gap.before i x small one)
+      rises i j x y before (inl (small, one)) (inr (inr (large, two))) =
+          indexed.rises i (q + (j - (p + 1))) x y (omega (small, large, gap.ordered)) one two
+      rises i j x y before (inr (inl (large, _, _))) (inl (small, _)) = absurd (omega (large, small, before))
+      rises i j x y before (inr (inl (one, _, two))) (inr (inl (three, _, four))) = absurd (omega (one, two, three, four, before))
+      rises i j x y _ (inr (inl (_, one, _))) (inr (inr (_, two))) =
+          rw (only (i - p) x one) (gap.after (q + (j - (p + 1))) y omega two)
+      rises i j x y before (inr (inr (large, _))) (inl (small, _)) = absurd (omega (large, small, before))
+      rises i j x y before (inr (inr (large, _))) (inr (inl (_, _, small))) = absurd (omega (large, small, before))
+      rises i j x y before (inr (inr (large, one))) (inr (inr (larger, two))) =
+          indexed.rises (q + (i - (p + 1))) (q + (j - (p + 1))) x y (omega (before, large, larger)) one two
+
+-- ---- Dropping the oldest entry
+
+-- The arithmetic of places.
+pub offset_of : (front from : ℕ) → front < places → from < places
+    → ((front + from) % places + (places - front)) % places ≡ from
+offset_of front from one two =
+    let wraps : (front + from < places) ⊎ (places ≤ front + from) = omega in
+    elim wraps [ | inl _ ↦ omega (one, two) | inr _ ↦ omega (one, two) ]
+
+lowered : Slot → Slot
+lowered it = record { number = it.number - 1; key = it.key; }
+
+mod _ {first : Entry} {others : List Entry} {front : ℕ} {index : List ℕ} {slots : List Slot}
+    (indexed : IsIndex (first ∷ others) front index slots) where
+  -- Slots that don't have the first entry, and miss no other.
+  record IsKept (places_left : List ℕ) (kept : List Slot) : Type 0 where
+    placed : places_left ≡ map (λ it. (front + start (first ∷ others) it.number) % places) kept
+    rises : (i j : ℕ) (x y : Slot) → i < j → HasAt kept i x → HasAt kept j y → by_key x.key y.key ≡ Less
+    newest : (i : ℕ) (x : Slot) → HasAt kept i x
+        → (0 < x.number) × ((it : Entry) × IsNewest (first ∷ others) x.number it × (it.key ≡ x.key))
+    complete : (n : ℕ) (it : Entry) → HasAt others n it → (i : ℕ) × (x : Slot) × HasAt kept i x × (x.key ≡ it.key)
+
+  moved : (kept : List Slot) → ((i : ℕ) (x : Slot) → HasAt kept i x → 0 < x.number)
+      → map (λ it. (front + start (first ∷ others) it.number) % places) kept
+        ≡ map (λ it. ((front + length (encode first)) % places + start others it.number) % places) (map lowered kept)
+  unfolding lowered
+  moved [] _ = refl
+  moved (x ∷ rest) positive =
+      let next : x.number ≡ suc (x.number - 1) = omega (positive 0 x refl) in
+      let one : start (first ∷ others) x.number ≡ length (encode first) + start others (x.number - 1) =
+        ap (start (first ∷ others)) next ∙ start_next first others (x.number - 1) in
+      let place : (front + start (first ∷ others) x.number) % places
+          ≡ ((front + length (encode first)) % places + start others (x.number - 1)) % places = omega one in
+      λ i. place i ∷ moved rest (λ n y is. positive (suc n) y is) i
+
+  lower : {places_left : List ℕ} {kept : List Slot} → IsKept places_left kept
+      → IsIndex others ((front + length (encode first)) % places) places_left (map lowered kept)
+  unfolding lowered
+  lower {kept} is = record {
+    placed = is.placed ∙ moved kept (λ i x at. (is.newest i x at).0);
+    rises = λ i j x y before one two.
+        let (a, at_a, same_a) = at_map lowered kept i x one in
+        let (b, at_b, same_b) = at_map lowered kept j y two in
+        rw (← same_a, ← same_b) (is.rises i j a b before at_a at_b);
+    newest = λ i x at.
+        let (a, at_a, same_a) = at_map lowered kept i x at in
+        let (positive, (it, (there, last), same)) = is.newest i a at_a in
+        let next : a.number ≡ suc (a.number - 1) = omega positive in
+        rw (← same_a) (it, (sym (ap (get_elem? (first ∷ others)) next) ∙ there,
+          λ m later after at_later. last (suc m) later (omega (after, next)) at_later), same);
+    complete = λ n it at.
+        let (i, x, at_x, same) = is.complete n it at in
+        (i, lowered x, map_at lowered kept i x at_x, same);
+  }
+
+  -- No slot has the first entry, because a later one has its key.
+  pub index_kept : ((i : ℕ) (x : Slot) → HasAt slots i x → ¬ (x.number ≡ 0))
+      → (left : List Slot) × IsIndex others ((front + length (encode first)) % places) index left
+  index_kept none_first = (map lowered slots, lower (record {
+    placed = indexed.placed;
+    rises = indexed.rises;
+    newest = λ i x is. (omega (none_first i x is), indexed.newest i x is);
+    complete = λ n it is. indexed.complete (suc n) it is;
+  }))
+
+  -- The slot `p` has the first entry.
+  pub index_removed : (p : ℕ) (mine : Slot) → HasAt slots p mine → mine.number ≡ 0
+      → (left : List Slot)
+        × IsIndex others ((front + length (encode first)) % places) (cut p (p + 1) [] index) left
+  index_removed p mine is_mine is_first = (map lowered (cut p (p + 1) [] slots), lower (record {
+    placed = ap (cut p (p + 1) []) indexed.placed ∙ sym (map_cut _ p (p + 1) [] slots);
+    rises = λ i j x y before one two.
+        let (n, at_n, where_n) = back i x one in
+        let (m, at_m, where_m) = back j y two in
+        indexed.rises n m x y (omega (before, where_n, where_m)) at_n at_m;
+    newest = λ i x is.
+        let (n, at_n, where_n) = back i x is in
+        let (it, newest, same) = indexed.newest n x at_n in
+        (positive n x at_n (omega where_n), (it, newest, same));
+    complete = λ n it is.
+        let (i, x, at_x, same) = indexed.complete (suc n) it is in
+        let where_i : (i < p) ⊎ (i ≡ p) ⊎ (p + 1 ≤ i) = omega in
+        elim where_i [
+          | inl before ↦ (i, x, cut_before p (p + 1) [] slots small i x before at_x, same)
+          | inr (inl here) ↦
+              let (one, (_, last), same_one) = indexed.newest p mine is_mine in
+              let x_is = at_same here at_x is_mine in
+              absurd (last (suc n) it (omega is_first) is (sym same ∙ ap (λ s. s.key) x_is ∙ sym same_one))
+          | inr (inr after) ↦ (p + 0 + (i - (p + 1)), x, cut_after p (p + 1) [] slots small i x after at_x, same)
+        ];
+  }))
+    where
+      small : p ≤ length slots
+      small = omega (at_bound slots p is_mine)
+      back : (i : ℕ) (x : Slot) → HasAt (cut p (p + 1) [] slots) i x
+          → (n : ℕ) × HasAt slots n x × (((i < p) × (n ≡ i)) ⊎ ((p ≤ i) × (n ≡ i + 1)))
+      back i x is = elim (at_cut p (p + 1) [] slots small i x is) [
+        | inl (before, at) ↦ (i, at, inl (before, refl))
+        | inr (inl (_, none_there, _)) ↦ absurd (cc only none_there)
+        | inr (inr (after, at)) ↦ (p + 1 + (i - (p + 0)), at, inr (omega after, omega after))
+      ]
+      positive : (n : ℕ) (x : Slot) → HasAt slots n x → ¬ (n ≡ p) → 0 < x.number
+      positive n x at differs =
+          let which : (x.number ≡ 0) ⊎ (0 < x.number) = omega in
+          elim which [
+            | inr more ↦ more
+            | inl zero_too ↦
+                let (one, (at_one, _), same_one) = indexed.newest n x at in
+                let (two, (at_two, _), same_two) = indexed.newest p mine is_mine in
+                let entries = at_same {list = first ∷ others} (zero_too ∙ sym is_first) at_one at_two in
+                let keys : x.key ≡ mine.key = sym same_one ∙ ap (λ e. e.key) entries ∙ same_two in
+                let apart : (n < p) ⊎ (p < n) = omega differs in
+                elim apart [
+                  | inl before ↦ absurd (cc only (sym (indexed.rises n p x mine before at is_mine), key_itself keys))
+                  | inr after ↦ absurd (cc only (sym (indexed.rises p n mine x after is_mine at), key_itself (sym keys)))
+                ]
+          ]
+
+-- A slot at the place of the oldest entry has that one.
+pub is_oldest : {list : List Entry} {front : ℕ} {index : List ℕ} {slots : List Slot} → IsIndex list front index slots
+    → front < places → length (encode_all list) < places
+    → (i : ℕ) (x : Slot) → HasAt slots i x → (front + start list x.number) % places ≡ front → x.number ≡ 0
+is_oldest {list} {front} indexed one two i x is same =
+    let (it, (there, _), _) = indexed.newest i x is in
+    let small = start_inside list x.number it there in
+    let zero_start : start list x.number ≡ 0 =
+      sym (offset_of front (start list x.number) one (omega (small, two)))
+      ∙ ap (λ n. (n + (places - front)) % places) same ∙ omega one in
+    let which : (x.number ≡ 0) ⊎ (0 < x.number) = omega in
+    elim which [
+      | inl is_zero ↦ is_zero
+      | inr more ↦
+          let (oldest, first) = has_some list 0 (omega (at_bound list x.number there)) in
+          absurd (omega (start_rises list 0 x.number oldest more first, zero_start))
+    ]

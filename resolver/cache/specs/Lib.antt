@@ -1,2 +1,4 @@
 pub mod Ring
+pub mod Store
 pub from Ring use *
+pub from Store use *

@@ -1,0 +1,612 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Store {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.cache.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.proofs.Entries use encode_size
+from Rattle.cache.crate.proofs.Slots use at_same, cut, gap_miss, index_size
+from Rattle.cache.crate.proofs.Stores use
+    Indexed, added, all_after, closed, cut_size, dropped, entries_are, find_at, first_here, first_sized, full_store,
+    head_of, index_hit, index_miss, index_with, index_without, is_sound, last_before, last_is_same, less_up_to,
+    none_there, not_empty, not_less_from, moved, one_more, opened, read_fits, read_key, read_key_size, read_value,
+    read_value_size, replaced, some_length
+from Rattle.cache.specs.Store use
+    Entry, HasAt, Indexes, IsIndex, IsNewest, IsSized, IsSound, IsStored, Memory, Slot, Splits, by_key, count_keys,
+    encode, encode_all, entries, places, size_of
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Lemmas.Traits.Cmp use list_partial
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.core.specs.Sequences.Slice.Bound use end_index, first_index
+from Rattle.core.specs.Traits.Cmp use Less
+from Rattle.packet.specs.Messages use two_bytes
+from native.List use drop, get_elem?, length, length-append, length-drop, length-take, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The index and the head of an entry
+
+pub store-insert-returns : needs.store-insert-returns-goal
+store-insert-returns known =
+    let old = known.args.index.old in
+    let place = known.args.place in
+    let (first, last, first_is, last_is, _, _, (_, copied)) = known.copy_within.ensures.value in
+    let before = known.deref_mut.ensures.before ∙ known.push.ensures.value in
+    let one = sym known.deref_mut.ensures.after ∙ copied
+      ∙ ap (λ b. moved (first_index b) (end_index (length known.deref_mut.result.old) last) (place + 1) known.deref_mut.result.old) first_is
+      ∙ ap (λ b. moved place (end_index (length known.deref_mut.result.old) b) (place + 1) known.deref_mut.result.old) last_is
+      ∙ ap (λ n. moved place n (place + 1) known.deref_mut.result.old) known.len-count.ensures.value
+      ∙ ap (moved place (length old) (place + 1)) before in
+    sym known.deref_mut-2.ensures.after ∙ known.end-value
+      ∙ ap (λ l. set l place known.args.new) (known.deref_mut-2.ensures.before ∙ one)
+      ∙ opened old place known.args.new known.requires
+
+pub store-remove-returns : needs.store-remove-returns-goal
+store-remove-returns known =
+    let old = known.args.index.old in
+    let place = known.args.place in
+    let (first, last, first_is, last_is, _, _, (_, copied)) = known.copy_within.ensures.value in
+    let one = sym known.deref_mut.ensures.after ∙ copied
+      ∙ ap (λ b. moved (first_index b) (end_index (length known.deref_mut.result.old) last) place known.deref_mut.result.old) first_is
+      ∙ ap (λ b. moved (place + 1) (end_index (length known.deref_mut.result.old) b) place known.deref_mut.result.old) last_is
+      ∙ ap (λ n. moved (place + 1) n place known.deref_mut.result.old) known.len-count.ensures.value
+      ∙ ap (moved (place + 1) (length old) place) known.deref_mut.ensures.before in
+    known.truncate.ensures.keeps ∙ ap (take (known.len-count.result - 1)) one
+      ∙ ap (λ n. take (n - 1) (moved (place + 1) (length old) place old)) known.len-count.ensures.value
+      ∙ closed old place known.requires
+
+pub store-sizes-returns : needs.store-sizes-returns-goal
+store-sizes-returns known =
+    let bytes = drop known.args.at known.args.ring.now.bytes in
+    let same : (deref : List ℕ) → deref ≡ known.read-head.result → deref ≡ take 6 bytes = λ _ is. is ∙ known.read-head.ensures.value in
+    let at : (deref : List ℕ) → deref ≡ known.read-head.result → (i : ℕ) (x : ℕ) → get_elem? deref i ≡ some x
+        → get_elem? (take 6 bytes) i ≡ some x = λ deref is i x there. sym (ap (λ l. get_elem? l i) (same deref is)) ∙ there in
+    let both = head_of bytes _ _ _ _ _ _
+      (at _ known.deref.ensures.value 0 _ known.element-value.is) (at _ known.deref-2.ensures.value 1 _ known.element-value-2.is)
+      (at _ known.deref-3.ensures.value 2 _ known.element-value-3.is) (at _ known.deref-4.ensures.value 3 _ known.element-value-4.is)
+      (at _ known.deref-5.ensures.value 4 _ known.element-value-5.is) (at _ known.deref-6.ensures.value 5 _ known.element-value-6.is) in
+    (known.from_be_bytes-key_size.ensures.value.0 ∙ both.0, known.from_be_bytes-value_size.ensures.value.0 ∙ both.1)
+
+pub store-encode-returns : needs.store-encode-returns-goal
+unfolding encode
+store-encode-returns known =
+    let key = known.args.key.now in
+    let value = known.args.value.now in
+    let one = equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. l ++ known.to_be_bytes.result) known.new-out.ensures.value
+      ∙ known.to_be_bytes.ensures.value ∙ ap (big_endian 2) known.len.ensures.value in
+    let two = equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ l. l ++ known.to_be_bytes-2.result) one
+      ∙ ap (λ l. two_bytes (length key) ++ l) (known.to_be_bytes-2.ensures.value ∙ ap (big_endian 4) known.len-2.ensures.value) in
+    let three = equal_appends known.extend_from_slice-3.ensures.value ∙ ap (λ l. l ++ key) two in
+    equal_appends known.extend_from_slice-4.ensures.value ∙ ap (λ l. l ++ value) three
+
+-- ---- Reading at a place of the index
+
+pub store-impl-Store-key_in-sizes-key_size-requires : needs.store-impl-Store-key_in-sizes-key_size-requires-goal
+store-impl-Store-key_in-sizes-key_size-requires known =
+    let (slots, indexed) = known.invariant_of-self.sound.indexed in
+    let found = find_at (record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; })
+      known.invariant_of-self.sound slots indexed known.args.place known.element-value.value known.offset-at.result
+      (sym (ap (λ l. get_elem? l known.args.place) known.deref.ensures.value) ∙ known.element-value.is)
+      (rw known.fields_of-self.is at known.offset-at.ensures.value) in
+    let bytes = known.fields_of-self.ring.bytes in
+    let fits = read_fits bytes known.offset-at.result found.entry found.more found.here found.sized in
+    omega fits
+
+pub store-impl-Store-key_in-read-requires : needs.store-impl-Store-key_in-read-requires-goal
+store-impl-Store-key_in-read-requires known =
+    let (slots, indexed) = known.invariant_of-self.sound.indexed in
+    let found = find_at (record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; })
+      known.invariant_of-self.sound slots indexed known.args.place known.element-value.value known.offset-at.result
+      (sym (ap (λ l. get_elem? l known.args.place) known.deref.ensures.value) ∙ known.element-value.is)
+      (rw known.fields_of-self.is at known.offset-at.ensures.value) in
+    let bytes = known.fields_of-self.ring.bytes in
+    let fits = read_fits bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let key_is = known.sizes-key_size.ensures.value.0
+      ∙ read_key_size bytes known.offset-at.result found.entry found.more found.here found.sized in
+    omega (fits, key_is)
+
+pub store-impl-Store-key_in-returns : needs.store-impl-Store-key_in-returns-goal
+store-impl-Store-key_in-returns known slots indexed_now x at_x =
+    let indexed = rw known.fields_of-self.is at indexed_now in
+    let found = find_at (record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; })
+      known.invariant_of-self.sound slots indexed known.args.place known.element-value.value known.offset-at.result
+      (sym (ap (λ l. get_elem? l known.args.place) known.deref.ensures.value) ∙ known.element-value.is)
+      (rw known.fields_of-self.is at known.offset-at.ensures.value) in
+    let bytes = known.fields_of-self.ring.bytes in
+    let fits = read_fits bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let key_is = known.sizes-key_size.ensures.value.0
+      ∙ read_key_size bytes known.offset-at.result found.entry found.more found.here found.sized in
+    known.read.ensures.value ∙ ap (λ n. take n (drop (known.offset-at.result + 6) bytes)) key_is
+      ∙ read_key bytes known.offset-at.result found.entry found.more found.here found.sized
+      ∙ found.same_key ∙ ap (λ s. s.key) (at_same {list = slots} {i = known.args.place} refl found.at_slot at_x)
+
+pub store-impl-Store-value_in-sizes-key_size-requires : needs.store-impl-Store-value_in-sizes-key_size-requires-goal
+store-impl-Store-value_in-sizes-key_size-requires known =
+    let (slots, indexed) = known.invariant_of-self.sound.indexed in
+    let found = find_at (record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; })
+      known.invariant_of-self.sound slots indexed known.args.place known.element-value.value known.offset-at.result
+      (sym (ap (λ l. get_elem? l known.args.place) known.deref.ensures.value) ∙ known.element-value.is)
+      (rw known.fields_of-self.is at known.offset-at.ensures.value) in
+    let bytes = known.fields_of-self.ring.bytes in
+    let fits = read_fits bytes known.offset-at.result found.entry found.more found.here found.sized in
+    omega fits
+
+pub store-impl-Store-value_in-overflow_add-result-2 : needs.store-impl-Store-value_in-overflow_add-result-2-goal
+store-impl-Store-value_in-overflow_add-result-2 known =
+    let (slots, indexed) = known.invariant_of-self.sound.indexed in
+    let found = find_at (record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; })
+      known.invariant_of-self.sound slots indexed known.args.place known.element-value.value known.offset-at.result
+      (sym (ap (λ l. get_elem? l known.args.place) known.deref.ensures.value) ∙ known.element-value.is)
+      (rw known.fields_of-self.is at known.offset-at.ensures.value) in
+    let bytes = known.fields_of-self.ring.bytes in
+    let fits = read_fits bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let key_is = known.sizes-key_size.ensures.value.0
+      ∙ read_key_size bytes known.offset-at.result found.entry found.more found.here found.sized in
+    omega (fits, key_is, known.invariant_of-self.sound.fits, known.invariant_of-self.sound.room_small, known.wide_words.address_space)
+
+pub store-impl-Store-value_in-read-requires : needs.store-impl-Store-value_in-read-requires-goal
+store-impl-Store-value_in-read-requires known =
+    let (slots, indexed) = known.invariant_of-self.sound.indexed in
+    let found = find_at (record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; })
+      known.invariant_of-self.sound slots indexed known.args.place known.element-value.value known.offset-at.result
+      (sym (ap (λ l. get_elem? l known.args.place) known.deref.ensures.value) ∙ known.element-value.is)
+      (rw known.fields_of-self.is at known.offset-at.ensures.value) in
+    let bytes = known.fields_of-self.ring.bytes in
+    let fits = read_fits bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let key_is = known.sizes-key_size.ensures.value.0
+      ∙ read_key_size bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let value_is = known.sizes-key_size.ensures.value.1
+      ∙ read_value_size bytes known.offset-at.result found.entry found.more found.here found.sized in
+    omega (fits, key_is, value_is)
+
+pub store-impl-Store-value_in-returns : needs.store-impl-Store-value_in-returns-goal
+store-impl-Store-value_in-returns known slots indexed_now x it at_x at_it =
+    let indexed = rw known.fields_of-self.is at indexed_now in
+    let found = find_at (record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; })
+      known.invariant_of-self.sound slots indexed known.args.place known.element-value.value known.offset-at.result
+      (sym (ap (λ l. get_elem? l known.args.place) known.deref.ensures.value) ∙ known.element-value.is)
+      (rw known.fields_of-self.is at known.offset-at.ensures.value) in
+    let bytes = known.fields_of-self.ring.bytes in
+    let fits = read_fits bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let key_is = known.sizes-key_size.ensures.value.0
+      ∙ read_key_size bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let value_is = known.sizes-key_size.ensures.value.1
+      ∙ read_value_size bytes known.offset-at.result found.entry found.more found.here found.sized in
+    let same_slot = at_same {list = slots} {i = known.args.place} refl found.at_slot at_x in
+    known.read.ensures.value ∙ ap (λ n. take n (drop (known.offset-at.result + 6 + known.sizes-key_size.result.0) bytes)) value_is
+      ∙ ap (λ n. take (length found.entry.value) (drop (known.offset-at.result + 6 + n) bytes)) key_is
+      ∙ read_value bytes known.offset-at.result found.entry found.more found.here found.sized
+      ∙ ap (λ e. e.value) (at_same (ap (λ s. s.number) same_slot) found.newest.0 (rw known.fields_of-self.is at at_it))
+
+pub store-impl-Store-is_at-returns-clause-same : needs.store-impl-Store-is_at-returns-clause-same-goal
+store-impl-Store-is_at-returns-clause-same known slots indexed x at_x =
+    elim known.after-if-place-len.branch [
+      | inl way ↦
+          let read = ap (λ r. r.now) way.index.ensures.value ∙ way.deref.ensures.value
+            ∙ way.key_in.ensures.value slots indexed x at_x in
+          let equal = (same_bytes way.index.result.now known.args.key.now).0 (sym way.eq.ensures.value ∙ way.if-eq.is) in
+          (λ _. sym read ∙ equal, λ _. way.value-is)
+      | inr way ↦ elim way.not-then-place-len.branch [
+        | inl beyond ↦
+            let size = index_size (rw known.fields_of-self.is at indexed) in
+            absurd (omega (at_bound slots known.args.place at_x, size, beyond.if-place-len.is, known.len.ensures.value))
+        | inr other ↦
+            let read = ap (λ r. r.now) other.index.ensures.value ∙ other.deref.ensures.value
+              ∙ other.key_in.ensures.value slots indexed x at_x in
+            (λ yes. absurd (cc only (sym way.value-is, yes)),
+              λ keys. absurd (cc only (sym (other.eq.ensures.value) ∙ other.if-eq.is,
+                (same_bytes other.index.result.now known.args.key.now).1 (read ∙ keys))))
+      ]
+    ]
+
+-- ---- Searching
+
+pub store-impl-Store-search-loop-low-init : needs.store-impl-Store-search-loop-low-init-goal
+store-impl-Store-search-loop-low-init known =
+    (omega, omega known.len-high.ensures.value, λ slots indexed.
+      (λ i x below _. absurd (omega below),
+        λ i x above at_x. absurd (omega (above, at_bound slots i at_x, known.len-high.ensures.value,
+          index_size (rw known.fields_of-self.is at indexed)))))
+
+pub store-impl-Store-search-loop-low-preserved : needs.store-impl-Store-search-loop-low-preserved-goal
+store-impl-Store-search-loop-low-preserved known =
+    let (ordered, inside, splits) = known.loop-low.invariant in
+    let middle = known.middle.result in
+    let there = known.loop-low-test.is in
+    let here : (known.loop-low.low ≤ middle) × (middle < known.loop-low.high) = omega (known.middle.is, there) in
+    let key = known.args.key.now in
+    let read : (slots : List Slot) → (indexed : Indexes known.args.self.now slots)
+        → (x : Slot) × HasAt slots middle x
+          × (known.partial_cmp.result ≡ some (by_key x.key key)) = λ slots indexed.
+      let (x, at_x) = has_some slots middle (omega (here, inside, index_size (rw known.fields_of-self.is at indexed))) in
+      let keys = ap (λ r. r.now) known.index.ensures.value ∙ known.deref.ensures.value
+        ∙ known.key_in.ensures.value slots indexed x at_x in
+      (x, at_x, known.partial_cmp.ensures.value
+        ∙ list_partial (λ _ _. refl) known.index.result.now key ∙ ap (λ k. some (by_key k key)) keys) in
+    elim known.if.branch [
+      | inl way ↦
+          rw (way.high-is, way.low-is) (omega (known.middle.is, there, way.low.is), inside, λ slots indexed.
+            let (x, at_x, compared) = read slots indexed in
+            let less : by_key x.key key ≡ Less = elim known.after-match-partial_cmp.branch [
+              | inl is ↦ cc only (sym compared, is.in-Some.is, is.in-Less.is)
+              | inr is_not ↦ absurd (cc only (sym is_not.value-is, way.if.is))
+            ] in
+            (λ i y below at_y. less_up_to indexed key middle x at_x less i y (omega (below, way.low.is)) at_y,
+              (splits slots indexed).1))
+      | inr way ↦
+          rw (way.high-is, way.low-is) (omega here, omega (here, inside), λ slots indexed.
+            let (x, at_x, compared) = read slots indexed in
+            let not_less : ¬ (by_key x.key key ≡ Less) = λ less. elim known.after-match-partial_cmp.branch [
+              | inl is ↦ absurd (cc only (sym is.value-is, way.if.is))
+              | inr is_not ↦ elim is_not.not-in-Some.branch [
+                | inl none_is ↦ absurd (cc only (sym compared, none_is.in-None.is))
+                | inr other ↦ elim other.in_default.is [
+                  | inl equal ↦ absurd (cc only (sym compared, other.in-Some.is, equal.is, less))
+                  | inr greater ↦ absurd (cc only (sym compared, other.in-Some.is, greater.is, less))
+                ]
+              ]
+            ] in
+            ((splits slots indexed).0, not_less_from indexed key middle x at_x not_less))
+    ]
+
+pub store-impl-Store-search-returns-clause-sound : needs.store-impl-Store-search-returns-clause-sound-goal
+store-impl-Store-search-returns-clause-sound known = rw known.fields_of-self.is known.invariant_of-self.sound
+
+pub store-impl-Store-search-returns-clause-splits : needs.store-impl-Store-search-returns-clause-splits-goal
+store-impl-Store-search-returns-clause-splits known slots indexed =
+    let (ordered, _, splits) = known.loop-low.invariant in
+    let (before, after) = splits slots indexed in
+    (before, λ i x above at_x. after i x (omega (above, ordered, known.loop-low-test.is)) at_x)
+
+-- ---- find and find_before
+
+pub store-impl-Store-find-returns-then-not-is_at : needs.store-impl-Store-find-returns-then-not-is_at-goal
+store-impl-Store-find-returns-then-not-is_at known =
+    let sound = known.search-place.ensures.sound in
+    let (slots, indexed) = sound.indexed in
+    let gap = gap_miss indexed (omega (known.search-place.ensures.inside, index_size indexed))
+      (known.search-place.ensures.splits slots indexed) λ x at_x same.
+        absurd (cc only (sym known.if-not-is_at.is, (known.is_at.ensures.same slots indexed x at_x).1 same)) in
+    none_there indexed gap
+
+pub store-impl-Store-find-returns : needs.store-impl-Store-find-returns-goal
+store-impl-Store-find-returns known =
+    let sound = known.search-place.ensures.sound in
+    let (slots, indexed) = sound.indexed in
+    let place = known.search-place.result in
+    let (x, at_x) = has_some slots place (omega (known.is_at.ensures.inside known.if-not-is_at.is, index_size indexed)) in
+    let (it, newest, same) = indexed.newest place x at_x in
+    let keys = same ∙ (known.is_at.ensures.same slots indexed x at_x).0 known.if-not-is_at.is in
+    let value = known.value_in.ensures.value slots indexed x it at_x newest.0 in
+    (x.number, subst (IsNewest (entries known.args.self.now) x.number)
+      (λ i. record { key = keys i; value = sym value i; }) newest)
+
+pub store-impl-Store-find_before-returns-then-is_at : needs.store-impl-Store-find_before-returns-then-is_at-goal
+store-impl-Store-find_before-returns-then-is_at known =
+    let sound = known.search-place.ensures.sound in
+    let (slots, indexed) = sound.indexed in
+    let place = known.search-place.result in
+    let (x, at_x) = has_some slots place (omega (known.is_at.ensures.inside known.if-is_at.is, index_size indexed)) in
+    let (it, newest, same) = indexed.newest place x at_x in
+    let key = known.key_in.ensures.value slots indexed x at_x in
+    let value = known.value_in.ensures.value slots indexed x it at_x newest.0 in
+    ((x.number, subst (IsNewest (entries known.args.self.now) x.number)
+        (λ i. record { key = (same ∙ sym key) i; value = sym value i; }) newest),
+      last_is_same (entries known.args.self.now) known.args.key.now
+        (record { key = known.key_in.result; value = known.value_in.result; })
+        (key ∙ (known.is_at.ensures.same slots indexed x at_x).0 known.if-is_at.is))
+
+pub store-impl-Store-find_before-returns-then-place-eq0 : needs.store-impl-Store-find_before-returns-then-place-eq0-goal
+store-impl-Store-find_before-returns-then-place-eq0 known =
+    let sound = known.search-place.ensures.sound in
+    let (slots, indexed) = sound.indexed in
+    let gap = gap_miss indexed (omega (known.search-place.ensures.inside, index_size indexed))
+      (known.search-place.ensures.splits slots indexed) λ x at_x same.
+        absurd (cc only (sym known.if-is_at.is, (known.is_at.ensures.same slots indexed x at_x).1 same)) in
+    all_after indexed gap known.if-place-eq0.is
+
+pub store-impl-Store-find_before-returns : needs.store-impl-Store-find_before-returns-goal
+store-impl-Store-find_before-returns known =
+    let sound = known.search-place.ensures.sound in
+    let (slots, indexed) = sound.indexed in
+    let place = known.search-place.result in
+    let some_before : 0 < place = omega known.if-place-eq0.is in
+    let gap = gap_miss indexed (omega (known.search-place.ensures.inside, index_size indexed))
+      (known.search-place.ensures.splits slots indexed) λ x at_x same.
+        absurd (cc only (sym known.if-is_at.is, (known.is_at.ensures.same slots indexed x at_x).1 same)) in
+    let (x, at_x) = has_some slots (place - 1) (omega (some_before, known.search-place.ensures.inside, index_size indexed)) in
+    let (it, newest, same) = indexed.newest (place - 1) x at_x in
+    let key = known.key_in-2.ensures.value slots indexed x at_x in
+    let value = known.value_in-2.ensures.value slots indexed x it at_x newest.0 in
+    ((x.number, subst (IsNewest (entries known.args.self.now) x.number)
+        (λ i. record { key = (same ∙ sym key) i; value = sym value i; }) newest),
+      last_before indexed gap (record { key = known.key_in-2.result; value = known.value_in-2.result; }) x some_before at_x key)
+
+-- ---- new
+
+empty_is : (it : Memory) → it.ring.bytes ≡ [] → it.index ≡ [] → it.front ≡ 0 → it.ring.room < places → IsStored it []
+unfolding encode_all count_keys
+empty_is it bytes index front room = record {
+  laid = bytes;
+  sized = λ _ _ is. absurd (cc only is);
+  front_small = omega front;
+  room_small = room;
+  fits = omega (ap length bytes);
+  counted = ap length index;
+  few = omega (ap length index);
+  indexed = ([], record {
+    placed = index;
+    rises = λ _ _ _ _ _ is. absurd (cc only is);
+    newest = λ _ _ is. absurd (cc only is);
+    complete = λ _ _ is. absurd (cc only is);
+  });
+}
+
+pub store-impl-Store-new-invariant_of-result : needs.store-impl-Store-new-invariant_of-result-goal
+store-impl-Store-new-invariant_of-result known = record { sound =
+    let made = known.new.ensures.value in
+    is_sound (empty_is _ (ap (λ q. q.bytes) made) known.with_capacity.ensures.value refl
+      (omega (ap (λ q. q.room) made, known.min-size.ensures.value))) }
+
+pub store-impl-Store-new-returns-clause-empty : needs.store-impl-Store-new-returns-clause-empty-goal
+unfolding encode_all
+store-impl-Store-new-returns-clause-empty known =
+    entries_are _ [] (ap (λ q. q.bytes) known.new.ensures.value) λ _ _ is. absurd (cc only is)
+
+-- ---- drop_oldest
+
+-- What is known of the oldest entry.
+record Oldest (it : Memory) : Type 0 where
+  first : Entry
+  others : List Entry
+  are : entries it ≡ first ∷ others
+  sized : IsSized first
+  more : List ℕ
+  here : drop 0 it.ring.bytes ≡ encode first ++ more
+
+oldest_of : {it : Memory} → IsSound it → ¬ (entries it ≡ []) → Oldest it
+oldest_of {it} sound some_there = go (entries it) refl
+  where
+    go : (list : List Entry) → entries it ≡ list → Oldest it
+    go [] are = absurd (some_there are)
+    go (first ∷ others) are = record {
+      first = first;
+      others = others;
+      are = are;
+      sized = first_sized sound are;
+      more = encode_all others;
+      here = first_here sound are;
+    }
+
+pub store-impl-Store-drop_oldest-sizes-key_size-requires : needs.store-impl-Store-drop_oldest-sizes-key_size-requires-goal
+store-impl-Store-drop_oldest-sizes-key_size-requires known =
+    let it : Memory = record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; } in
+    let sound = known.invariant_of-self.sound in
+    let one = oldest_of {it = it} sound (rw known.fields_of-self.is at known.requires) in
+    let fits = read_fits it.ring.bytes 0 one.first one.more one.here one.sized in
+    omega fits
+
+pub store-impl-Store-drop_oldest-read-key-requires : needs.store-impl-Store-drop_oldest-read-key-requires-goal
+store-impl-Store-drop_oldest-read-key-requires known =
+    let it : Memory = record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; } in
+    let sound = known.invariant_of-self.sound in
+    let one = oldest_of {it = it} sound (rw known.fields_of-self.is at known.requires) in
+    let fits = read_fits it.ring.bytes 0 one.first one.more one.here one.sized in
+    let key_is = known.sizes-key_size.ensures.value.0 ∙ read_key_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    omega (fits, key_is)
+
+pub store-impl-Store-drop_oldest-overflow_add-size : needs.store-impl-Store-drop_oldest-overflow_add-size-goal
+store-impl-Store-drop_oldest-overflow_add-size known =
+    let it : Memory = record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; } in
+    let sound = known.invariant_of-self.sound in
+    let one = oldest_of {it = it} sound (rw known.fields_of-self.is at known.requires) in
+    let fits = read_fits it.ring.bytes 0 one.first one.more one.here one.sized in
+    let key_is = known.sizes-key_size.ensures.value.0 ∙ read_key_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    omega (fits, key_is, sound.fits, sound.room_small, known.wide_words.address_space)
+
+pub store-impl-Store-drop_oldest-overflow_add-size-2 : needs.store-impl-Store-drop_oldest-overflow_add-size-2-goal
+store-impl-Store-drop_oldest-overflow_add-size-2 known =
+    let it : Memory = record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; } in
+    let sound = known.invariant_of-self.sound in
+    let one = oldest_of {it = it} sound (rw known.fields_of-self.is at known.requires) in
+    let fits = read_fits it.ring.bytes 0 one.first one.more one.here one.sized in
+    let key_is = known.sizes-key_size.ensures.value.0 ∙ read_key_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    let value_is = known.sizes-key_size.ensures.value.1
+      ∙ read_value_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    omega (fits, key_is, value_is, sound.fits, sound.room_small, known.wide_words.address_space)
+
+pub store-impl-Store-drop_oldest-skip-requires : needs.store-impl-Store-drop_oldest-skip-requires-goal
+store-impl-Store-drop_oldest-skip-requires known =
+    let it : Memory = record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; } in
+    let sound = known.invariant_of-self.sound in
+    let one = oldest_of {it = it} sound (rw known.fields_of-self.is at known.requires) in
+    let fits = read_fits it.ring.bytes 0 one.first one.more one.here one.sized in
+    let key_is = known.sizes-key_size.ensures.value.0 ∙ read_key_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    let value_is = known.sizes-key_size.ensures.value.1
+      ∙ read_value_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    omega (fits, known.size.is, key_is, value_is)
+
+pub store-impl-Store-drop_oldest-overflow_add-front : needs.store-impl-Store-drop_oldest-overflow_add-front-goal
+store-impl-Store-drop_oldest-overflow_add-front known =
+    let it : Memory = record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; } in
+    let sound = known.invariant_of-self.sound in
+    let one = oldest_of {it = it} sound (rw known.fields_of-self.is at known.requires) in
+    let fits = read_fits it.ring.bytes 0 one.first one.more one.here one.sized in
+    let key_is = known.sizes-key_size.ensures.value.0 ∙ read_key_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    let value_is = known.sizes-key_size.ensures.value.1
+      ∙ read_value_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    omega (fits, known.size.is, key_is, value_is, sound.front_small, sound.fits, sound.room_small, known.wide_words.address_space)
+
+pub store-impl-Store-drop_oldest-prove : needs.store-impl-Store-drop_oldest-prove-goal
+store-impl-Store-drop_oldest-prove known =
+    let it : Memory = record { ring = known.fields_of-self.ring; index = known.fields_of-self.index;
+        most = known.fields_of-self.most; front = known.fields_of-self.front; } in
+    let sound = known.invariant_of-self.sound in
+    let one = oldest_of {it = it} sound (rw known.fields_of-self.is at known.requires) in
+    let fits = read_fits it.ring.bytes 0 one.first one.more one.here one.sized in
+    let key_is = known.sizes-key_size.ensures.value.0 ∙ read_key_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    let value_is = known.sizes-key_size.ensures.value.1
+      ∙ read_value_size it.ring.bytes 0 one.first one.more one.here one.sized in
+    let size_is : known.size.result ≡ length (encode one.first) = omega (known.size.is, key_is, value_is, encode_size one.first) in
+    let key = known.deref.ensures.value ∙ known.read-key.ensures.value ∙ ap (λ n. take n (drop 6 it.ring.bytes)) key_is
+      ∙ read_key it.ring.bytes 0 one.first one.more one.here one.sized in
+    let place = known.search-place.result in
+    let front_is = ap (λ n. (it.front + n) % places) size_is in
+    let splits : (slots : List Slot) → IsIndex (one.first ∷ one.others) it.front it.index slots → Splits slots one.first.key place =
+      λ slots indexed. rw key at (known.search-place.ensures.splits slots
+        (rw (known.fields_of-self.is, one.are) indexed)) in
+    let (shorter, left) : (length known.after-if-place-len.self-index ≤ length it.index)
+        × Indexed one.others ((it.front + length (encode one.first)) % places) known.after-if-place-len.self-index =
+      elim known.after-if-place-len.branch [
+        | inl way ↦
+            let is_front : HasAt it.index place it.front =
+              sym (ap (λ l. get_elem? l place) way.deref-then-place-len.ensures.value) ∙ way.element-value.is
+              ∙ ap some way.if-deref-front.is in
+            let index_is = way.self-index-is ∙ way.remove.ensures.value in
+            (omega (ap length index_is, length-append (take place it.index) (drop (place + 1) it.index),
+                length-take place it.index, length-drop (place + 1) it.index, at_bound it.index place is_front),
+              rw index_is (index_without sound one.are place is_front))
+        | inr way ↦
+            let differs : ¬ (HasAt it.index place it.front) = λ is. elim way.not-then-place-len.branch [
+              | inl beyond ↦ absurd (omega (at_bound it.index place is, beyond.if-place-len.is, known.len.ensures.value))
+              | inr other ↦ other.if-deref-front.is (at_same {list = it.index} {i = place} refl
+                  (sym (ap (λ l. get_elem? l place) other.deref-then-place-len.ensures.value) ∙ other.element-value.is) is)
+            ] in
+            (omega (ap length way.self-index-is), rw way.self-index-is (index_with sound one.are place splits differs))
+      ] in
+    let made = known.skip.ensures.value in
+    let after : Memory = record { ring = known.borrow-skip.new; index = known.after-if-place-len.self-index;
+        most = it.most; front = (it.front + known.size.result) % places; } in
+    rw (known.fields_of-self.is, one.are)
+      (dropped sound one.are  (ap (λ q. q.room) made)
+      (ap (λ q. q.bytes) made ∙ ap (λ n. drop n it.ring.bytes) size_is) refl front_is shorter
+      (subst (λ n. Indexed one.others n known.after-if-place-len.self-index) (sym front_is) left))
+
+pub store-impl-Store-drop_oldest-invariant_of-self : needs.store-impl-Store-drop_oldest-invariant_of-self-goal
+store-impl-Store-drop_oldest-invariant_of-self known = record { sound = is_sound known.prove }
+
+pub store-impl-Store-drop_oldest-returns-clause-drops : needs.store-impl-Store-drop_oldest-returns-clause-drops-goal
+store-impl-Store-drop_oldest-returns-clause-drops known =
+    rw known.end-self (entries_are _ _ known.prove.laid known.prove.sized)
+
+-- ---- add
+
+pub store-impl-Store-add-returns-then-len-room-clause-adds : needs.store-impl-Store-add-returns-then-len-room-clause-adds-goal
+store-impl-Store-add-returns-then-len-room-clause-adds known =
+    let size = ap length known.encode-entry.ensures.value
+      ∙ encode_size (record { key = known.args.key.now; value = known.args.value.now; }) in
+    (known.end-self, rw known.fields_of-self.is
+      (inr (inr (inr (omega (known.if-len-room.is, known.room.ensures.value, known.len-2.ensures.value, size))))))
+
+entry_size : (key value : List ℕ) {entry : List ℕ} → entry ≡ encode (record { key = key; value = value; })
+    → length entry ≡ size_of key value
+entry_size key value is = ap length is ∙ encode_size (record { key = key; value = value; })
+
+-- Why the loop goes on.
+pub store-impl-Store-add-prove : needs.store-impl-Store-add-prove-goal
+store-impl-Store-add-prove known =
+    let key = known.args.key.now in
+    let value = known.args.value.now in
+    let before = known.full.invariant in
+    let sound : IsSound known.full.self = rw known.fields_of-self-2.is known.invariant_of-self-2.sound in
+    let start_is = known.fields_of-self.is in
+    let full : (known.full.self.ring.room - length known.full.self.ring.bytes < size_of key value)
+        ⊎ (length known.full.self.index ≡ known.full.self.most) =
+      rw known.fields_of-self-2.is (elim known.after-if-room-len-2.branch [
+        | inl way ↦ inl (omega (way.if-room-len.is, known.room-2.ensures.value, known.len-3.ensures.value,
+            known.len-4.ensures.value, entry_size key value known.encode-entry.ensures.value))
+        | inr way ↦ inr (sym way.len-else-room-len.ensures.value ∙ way.if-len-most.is)
+      ]) in
+    (not_empty sound key value full
+        (λ none. known.if-most-eq0.is (sym (before.same_most ∙ ap (λ m. m.most) start_is) ∙ none))
+        (omega (known.if-len-room.is, known.len-2.ensures.value, known.room.ensures.value, before.same_room,
+          ap (λ m. m.ring.room) start_is, entry_size key value known.encode-entry.ensures.value)),
+      full_store sound key value full {before = known.args.self.old} before.same_room before.same_most)
+
+pub store-impl-Store-add-full-preserved : needs.store-impl-Store-add-full-preserved-goal
+store-impl-Store-add-full-preserved known =
+    let (room, most) = known.drop_oldest.ensures.memory in
+    one_more known.full.invariant known.prove.1 known.drop_oldest.ensures.drops room most
+
+pub store-impl-Store-add-full-smaller : needs.store-impl-Store-add-full-smaller-goal
+store-impl-Store-add-full-smaller known =
+    omega (ap length known.drop_oldest.ensures.drops, length-drop 1 (entries known.full.self),
+      some_length (entries known.full.self) known.prove.0)
+
+pub store-impl-Store-add-prove-2 : needs.store-impl-Store-add-prove-2-goal
+store-impl-Store-add-prove-2 known =
+    let new : Entry = record { key = known.args.key.now; value = known.args.value.now; } in
+    let it : Memory = record { ring = known.fields_of-self-2.ring; index = known.fields_of-self-2.index;
+        most = known.fields_of-self-2.most; front = known.fields_of-self-2.front; } in
+    let sound = known.invariant_of-self-2.sound in
+    let place = known.search-place.result in
+    let inside : place ≤ length it.index = rw known.fields_of-self-2.is at known.search-place.ensures.inside in
+    let splits = rw known.fields_of-self-2.is at known.search-place.ensures.splits in
+    let same = rw known.fields_of-self-2.is at known.is_at.ensures.same in
+    let here = (it.front + length it.ring.bytes) % places in
+    let new_is : known.new.result ≡ here = known.new.is ∙ ap (λ n. (it.front + n) % places) known.len-5.ensures.value in
+    let size = entry_size new.key new.value known.encode-entry.ensures.value in
+    let (longer, indexed) : (length known.borrow-insert.new ≤ length it.index + 1)
+        × Indexed (entries it ++ [ new ]) it.front known.borrow-insert.new =
+      elim known.if-is_at.branch [
+        | inl way ↦
+            let small : place < length it.index = rw known.fields_of-self-2.is at (known.is_at.ensures.inside way.if-is_at.is) in
+            let index_is : known.borrow-insert.new ≡ cut place (place + 1) [ here ] it.index =
+              known.insert.ensures.value
+              ∙ ap (λ l. take place l ++ [ known.new.result ] ++ drop place l) (way.self-index-is ∙ way.remove.ensures.value)
+              ∙ replaced it.index place known.new.result small
+              ∙ ap (λ n. cut place (place + 1) [ n ] it.index) new_is in
+            (omega (ap length index_is, cut_size place (place + 1) here it.index, small),
+              rw index_is (index_hit sound new place inside splits small λ slots at_slots x at_x.
+                (same slots at_slots x at_x).0 way.if-is_at.is))
+        | inr way ↦
+            let index_is : known.borrow-insert.new ≡ cut place place [ here ] it.index =
+              known.insert.ensures.value
+              ∙ ap (λ l. take place l ++ [ known.new.result ] ++ drop place l) way.self-index-is
+              ∙ ap (λ n. cut place place [ n ] it.index) new_is in
+            (omega (ap length index_is, cut_size place place here it.index, inside),
+              rw index_is (index_miss sound new place inside splits λ slots at_slots x at_x keys.
+                absurd (cc only (sym way.if-is_at.is, (same slots at_slots x at_x).1 keys))))
+      ] in
+    let made = known.append.ensures.value in
+    let after : Memory = record { ring = known.borrow-append.new; index = known.borrow-insert.new; most = it.most;
+        front = it.front; } in
+    let stored = added sound new place inside splits {after = after}
+        (omega (known.if-len-ge65536.is, known.len.ensures.value),
+          omega (known.if-len-ge4294967296.is, known.len-else-len-ge65536.ensures.value))
+        (omega (known.if-room-len.is, known.room-2.ensures, known.len-3.ensures.value, known.len-4.ensures.value, size,
+          encode_size new))
+        (omega (known.if-len-most.is, known.len-else-room-len.ensures.value, sound.few))
+        (ap (λ q. q.room) made)
+        (ap (λ q. q.bytes) made
+          ∙ ap (λ l. it.ring.bytes ++ l) (known.deref.ensures.value ∙ known.encode-entry.ensures.value))
+        refl refl longer indexed in
+    let before = known.full.invariant in
+    let left = ap entries (sym known.fields_of-self-2.is) ∙ before.left in
+    (before.count, subst (λ l. IsStored after (l ++ [ new ])) left stored, before.needed)
+
+pub store-impl-Store-add-invariant_of-self : needs.store-impl-Store-add-invariant_of-self-goal
+store-impl-Store-add-invariant_of-self known = record { sound = is_sound known.prove-2.1 }
+
+pub store-impl-Store-add-returns-clause-adds : needs.store-impl-Store-add-returns-clause-adds-goal
+store-impl-Store-add-returns-clause-adds known =
+    let (count, stored, needed) = known.prove-2 in
+    (count, rw known.end-self (entries_are _ _ stored.laid stored.sized), needed)

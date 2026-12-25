@@ -7,6 +7,9 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `packet` | Reads and writes messages, compares names, and makes the signed form of records |
 | `show` | Prints what `packet` makes of messages, for the next one |
 | `packettest` | Go program that tests `packet` |
+| `cache` | The memory of the cache: keys and values in a fixed number of bytes |
+| `storeshow` | Runs steps on that memory, for the next one |
+| `storetest` | Go program that tests `cache` |
 
 ## Packets
 
@@ -27,6 +30,23 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 
 RFC 3597 (section 4) wants names in the oldest types, such as NS, decompressed in every class. P5 leaves them outside class IN. That is harmless, because nothing of another class is used, remembered or passed on (R4).
 
+## Cache
+
+The cache only has its memory so far, the `Store`. The rules C1 to C11 come on top of it.
+
+**Proven:** a `Store` is a list of entries, each with a key and a value, as [`specs`](cache/specs/Store.antt) define.
+
+- `find` gives the newest value for a key, or `None` if there is none.
+- `find_before` gives the last key that is at most the given one, in the order of their bytes, with its newest value.
+- `add` puts an entry at the end. It drops the oldest entries, and only as many as it has to. It refuses an entry only if it can't fit in an empty store, or if its key is over 65,535 bytes or its value over 4 GB.
+- The block for the entries and the places in the index together never need more bytes than `new` was given.
+
+All of it ends without a panic, and the proofs have no axioms.
+
+**Not proven:** the speed, that the index never moves to a larger block, and what the allocator adds. While it works, `add` also needs a copy of the new entry, and of a key that it drops.
+
+**Tested:** `storetest` compares random steps on stores of many sizes with a plain list. With `-speed`, it measures a store of 16 MB with 40-byte values: about 10 µs for adding one entry and 1 µs for finding one, on the computer where it was written.
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
@@ -35,4 +55,5 @@ Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86
 bazel run //packet:packet.dev    # lists the open goals
 bazel build //...                # proves
 go run ./packettest bazel-bin/show/show
+go run ./storetest bazel-bin/storeshow/storeshow
 ```

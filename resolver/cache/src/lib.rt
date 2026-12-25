@@ -1,7 +1,9 @@
 //! Remembers answers in a fixed amount of memory.
 
 #![targets("x86_64-linux")]
+#![total]
 
 mod ring;
+mod store;
 
-pub use ring::Ring;
+pub use store::Store;

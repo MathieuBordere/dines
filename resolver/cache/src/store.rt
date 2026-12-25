@@ -1,0 +1,256 @@
+//! Entries with a key and a value, in a fixed amount of memory. New ones push out the oldest.
+
+use crate::ring::Ring;
+use std::marker::Model;
+
+/// The sizes of the key and the value come before them, in 2 and 4 bytes.
+const HEAD: usize = 6;
+/// The size of a key has to be below this, to fit in 2 bytes.
+const KEY_LIMIT: usize = 1 << 16;
+/// Places are counted modulo this, so that they fit in 4 bytes.
+const PLACES: usize = 1 << 32;
+/// For each so many bytes there is one place in the index.
+const BYTES_FOR_EACH: usize = 64;
+
+/// The ring has all entries, the oldest first. The index has the place of the newest entry for each key, in the
+/// order of the keys. `front` is the place of the oldest entry.
+#[derive(Drop)]
+pub struct Store {
+    ring: Ring,
+    index: Vec<u32>,
+    most: usize,
+    front: usize,
+    ghost sound: { specs.IsSound (record { ring = ring; index = index; most = most; front = front; }) },
+}
+
+impl Model for Store {
+    ghost Value = { specs.Memory };
+    ghost Store = { λ ring index most front. record { ring = ring; index = index; most = most; front = front; } };
+}
+
+impl Store {
+    /// Uses `size` bytes, but at most 4 GB.
+    pub fn new(size: usize) -> Store
+        ensures empty { specs.entries result ≡ [] }
+        ensures memory { result.ring.room + 4 * result.most ≤ size }
+    {
+        let size = size.min(PLACES - 1);
+        let most = size / BYTES_FOR_EACH;
+        Store {
+            ring: Ring::new(size - 4 * most),
+            index: Vec::with_capacity(most),
+            most,
+            front: 0,
+        }
+    }
+
+    /// The newest value for a key.
+    pub fn find(&self, key: &[u8]) -> Option<Vec<u8>>
+        ensures {
+            elim result [
+                | None ↦ specs.HasNone (specs.entries self.now) key.now
+                | Some value ↦ (n : ℕ)
+                    × specs.IsNewest (specs.entries self.now) n (record { key = key.now; value = value; })
+            ]
+        }
+    {
+        let place = self.search(key);
+        if !self.is_at(place, key) {
+            return None;
+        }
+        Some(self.value_in(place))
+    }
+
+    /// The last key that is at most `key`, with its newest value.
+    pub fn find_before(&self, key: &[u8]) -> Option<(Vec<u8>, Vec<u8>)>
+        ensures {
+            elim result [
+                | None ↦ (n : ℕ) (it : specs.Entry) → specs.HasAt (specs.entries self.now) n it
+                    → specs.by_key key.now it.key ≡ specs.Less
+                | Some found ↦
+                    ((n : ℕ) × specs.IsNewest (specs.entries self.now) n (record { key = found.0; value = found.1; }))
+                    × specs.IsLastBefore (specs.entries self.now) key.now (record { key = found.0; value = found.1; })
+            ]
+        }
+    {
+        let place = self.search(key);
+        if self.is_at(place, key) {
+            return Some((self.key_in(place), self.value_in(place)));
+        }
+        if place == 0 {
+            return None;
+        }
+        Some((self.key_in(place - 1), self.value_in(place - 1)))
+    }
+
+    /// Adds an entry, and drops as many of the oldest as it needs to. Gives `false` if it doesn't fit at all.
+    pub fn add(&mut self, key: &[u8], value: &[u8]) -> bool
+        ensures adds {
+            elim result [
+                | false ↦ (self.new ≡ self.old) × specs.IsTooLarge self.old key.now value.now
+                | true ↦ (n : ℕ)
+                    × (specs.entries self.new
+                        ≡ drop n (specs.entries self.old) ++ [ record { key = key.now; value = value.now; } ])
+                    × ((m : ℕ) → m < n
+                        → ¬ (specs.HasRoom self.old (drop m (specs.entries self.old)) key.now value.now))
+            ]
+        }
+        ensures memory { (self.new.ring.room ≡ self.old.ring.room) × (self.new.most ≡ self.old.most) }
+    {
+        if self.most == 0 || key.len() >= KEY_LIMIT || value.len() >= PLACES {
+            return false;
+        }
+        let entry = encode(key, value);
+        if entry.len() > self.ring.room() {
+            return false;
+        }
+        'full: while self.ring.room() - self.ring.len() < entry.len() || self.index.len() == self.most {
+            prove! {
+                (¬ (specs.entries self.old ≡ []))
+                × (¬ (specs.HasRoom args.self.old (specs.entries self.old) key.now value.now))
+            };
+            self.drop_oldest();
+        }
+        let place = self.search(key);
+        if self.is_at(place, key) {
+            remove(&mut self.index, place);
+        }
+        let new = (self.front + self.ring.len()) % PLACES;
+        insert(&mut self.index, place, new as u32);
+        self.ring.append(&entry);
+        prove! {
+            (n : ℕ)
+            × specs.IsStored self.old
+                (drop n (specs.entries args.self.old) ++ [ record { key = key.now; value = value.now; } ])
+            × ((m : ℕ) → m < n
+                → ¬ (specs.HasRoom args.self.old (drop m (specs.entries args.self.old)) key.now value.now))
+        };
+        true
+    }
+
+    /// Drops the oldest entry, and its place in the index if no newer one has its key.
+    fn drop_oldest(&mut self)
+        requires { ¬ (specs.entries self.old ≡ []) }
+        ensures drops { specs.entries self.new ≡ drop 1 (specs.entries self.old) }
+        ensures memory { (self.new.ring.room ≡ self.old.ring.room) × (self.new.most ≡ self.old.most) }
+    {
+        let (key_size, value_size) = sizes(&self.ring, 0);
+        let key = self.ring.read(HEAD, key_size);
+        let size = HEAD + key_size + value_size;
+        let place = self.search(&key);
+        if place < self.index.len() && self.index[place] as usize == self.front {
+            remove(&mut self.index, place);
+        }
+        self.ring.skip(size);
+        self.front = (self.front + size) % PLACES;
+        prove! { specs.IsStored self.old (drop 1 (specs.entries args.self.old)) };
+    }
+
+    /// How many keys in the index come before `key`.
+    fn search(&self, key: &[u8]) -> usize
+        ensures sound { specs.IsSound self.now }
+        ensures inside { result ≤ length self.now.index }
+        ensures splits { (slots : List specs.Slot) → specs.Indexes self.now slots → specs.Splits slots key.now result }
+    {
+        let mut low = 0;
+        let mut high = self.index.len();
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.key_in(middle)[..] < *key {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    }
+
+    /// Whether this place in the index is there, and has this key.
+    fn is_at(&self, place: usize, key: &[u8]) -> bool
+        ensures inside { result ≡ true → place < length self.now.index }
+        ensures same {
+            (slots : List specs.Slot) → specs.Indexes self.now slots
+            → (x : specs.Slot) → specs.HasAt slots place x → (result ≡ true ↔ x.key ≡ key.now)
+        }
+    {
+        place < self.index.len() && self.key_in(place)[..] == *key
+    }
+
+    /// The key at a place in the index.
+    fn key_in(&self, place: usize) -> Vec<u8>
+        requires { place < length self.now.index }
+        ensures {
+            (slots : List specs.Slot) → specs.Indexes self.now slots
+            → (x : specs.Slot) → specs.HasAt slots place x → result ≡ x.key
+        }
+    {
+        let at = self.offset(self.index[place]);
+        let (key_size, _) = sizes(&self.ring, at);
+        self.ring.read(at + HEAD, key_size)
+    }
+
+    /// The value at a place in the index.
+    fn value_in(&self, place: usize) -> Vec<u8>
+        requires { place < length self.now.index }
+        ensures {
+            (slots : List specs.Slot) → specs.Indexes self.now slots
+            → (x : specs.Slot) (it : specs.Entry) → specs.HasAt slots place x
+            → specs.HasAt (specs.entries self.now) x.number it → result ≡ it.value
+        }
+    {
+        let at = self.offset(self.index[place]);
+        let (key_size, value_size) = sizes(&self.ring, at);
+        self.ring.read(at + HEAD + key_size, value_size)
+    }
+
+    /// How far from the oldest entry a place is.
+    fn offset(&self, place: u32) -> usize
+        ensures { result ≡ (place + (specs.places - self.now.front)) % specs.places }
+    {
+        (place as usize + (PLACES - self.front)) % PLACES
+    }
+}
+
+/// The sizes of the key and the value of the entry at `at`.
+fn sizes(ring: &Ring, at: usize) -> (usize, usize)
+    requires { at + 6 ≤ length ring.now.bytes }
+    ensures {
+        (result.0 ≡ specs.key_size (drop at ring.now.bytes)) × (result.1 ≡ specs.value_size (drop at ring.now.bytes))
+    }
+{
+    let head = ring.read(at, HEAD);
+    let key_size = u16::from_be_bytes([head[0], head[1]]);
+    let value_size = u32::from_be_bytes([head[2], head[3], head[4], head[5]]);
+    (key_size as usize, value_size as usize)
+}
+
+fn encode(key: &[u8], value: &[u8]) -> Vec<u8>
+    requires { (length key.now < 65536) × (length value.now < specs.places) }
+    ensures { result ≡ specs.encode (record { key = key.now; value = value.now; }) }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(&(key.len() as u16).to_be_bytes());
+    out.extend_from_slice(&(value.len() as u32).to_be_bytes());
+    out.extend_from_slice(key);
+    out.extend_from_slice(value);
+    out
+}
+
+fn insert(index: &mut Vec<u32>, place: usize, new: u32)
+    requires { place ≤ length index.old }
+    ensures { index.new ≡ take place index.old ++ [ new ] ++ drop place index.old }
+{
+    let count = index.len();
+    index.push(new);
+    index.copy_within(place..count, place + 1);
+    index[place] = new;
+}
+
+fn remove(index: &mut Vec<u32>, place: usize)
+    requires { place < length index.old }
+    ensures { index.new ≡ take place index.old ++ drop (place + 1) index.old }
+{
+    let count = index.len();
+    index.copy_within(place + 1..count, place);
+    index.truncate(count - 1);
+}

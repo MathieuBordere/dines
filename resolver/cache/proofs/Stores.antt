@@ -1,0 +1,492 @@
+-- What the parts of the code do to a store's memory. Nothing here mentions the program.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.proofs.Entries use
+    AllSized, at_start, decode_all, drop_all, encode_append, encode_one, encode_size, key_of, key_size_of, start_inside,
+    value_of, value_size_of
+from Rattle.cache.crate.proofs.Slots use
+    Gap, at_joined, at_same, cut, gap_hit, gap_miss, index_added, index_kept, index_removed, index_size, is_oldest,
+    key_equal, key_itself, offset_of, place_at, with_new
+from Rattle.cache.specs.Store use
+    Entry, HasAt, HasDropped, HasNone, HasRoom, IsIndex, IsLastBefore, IsNewest, IsSized, IsSound, IsStored, Memory,
+    Slot, Splits, by_key, count_keys, encode, encode_all, entries, has_key, key_size, places, size_of, start, value_size
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool, by_ordering, flipped, text_total
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Traits.Cmp use Less, is_eq
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from native.List use
+    drop, drop-drop, elements, ext_get_or, get_elem?, length, length-append, length-drop, length-set, length-take,
+    lengths, set, take
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Reading an entry at its place
+
+mod _ (bytes : List ℕ) (at : ℕ) (it : Entry) (more : List ℕ) (here : drop at bytes ≡ encode it ++ more)
+    (sized : IsSized it) where
+  pub read_key_size : key_size (drop at bytes) ≡ length it.key
+  read_key_size = ap key_size here ∙ key_size_of it more sized
+
+  pub read_value_size : value_size (drop at bytes) ≡ length it.value
+  read_value_size = ap value_size here ∙ value_size_of it more sized
+
+  pub read_fits : at + 6 + length it.key + length it.value ≤ length bytes
+  read_fits =
+      omega (length-drop at bytes, ap length here, length-append (encode it) more, encode_size it)
+
+  pub read_key : take (length it.key) (drop (at + 6) bytes) ≡ it.key
+  read_key =
+      ap (take (length it.key)) (sym (drop-drop 6 at bytes) ∙ ap (drop 6) here) ∙ key_of it more sized
+
+  pub read_value : take (length it.value) (drop (at + 6 + length it.key) bytes) ≡ it.value
+  read_value =
+      let same : at + 6 + length it.key ≡ at + (6 + length it.key) = omega in
+      ap (λ n. take (length it.value) (drop n bytes)) same
+      ∙ ap (take (length it.value)) (sym (drop-drop (6 + length it.key) at bytes) ∙ ap (drop (6 + length it.key)) here)
+      ∙ value_of it more sized
+
+-- What the index finds at one of its places.
+pub record Found (it : Memory) (slots : List Slot) (i value at : ℕ) : Type 0 where
+  pub slot : Slot
+  pub at_slot : HasAt slots i slot
+  pub entry : Entry
+  pub newest : IsNewest (entries it) slot.number entry
+  pub same_key : entry.key ≡ slot.key
+  pub sized : IsSized entry
+  pub value_is : value ≡ (it.front + start (entries it) slot.number) % places
+  pub more : List ℕ
+  pub here : drop at it.ring.bytes ≡ encode entry ++ more
+
+pub find_at : (it : Memory) → IsSound it → (slots : List Slot) → IsIndex (entries it) it.front it.index slots
+    → (i value at : ℕ) → HasAt it.index i value → at ≡ (value + (places - it.front)) % places → Found it slots i value at
+find_at it sound slots indexed i value at is at_is =
+    let (x, at_x) = has_some slots i (omega (at_bound it.index i is, index_size indexed)) in
+    let (one, newest, same) = indexed.newest i x at_x in
+    let value_is : value ≡ (it.front + start (entries it) x.number) % places = at_same {list = it.index} {i = i} refl is (place_at indexed i x at_x) in
+    let small : start (entries it) x.number < places =
+      omega (start_inside (entries it) x.number one newest.0, encode_size one, ap length sound.laid, sound.fits,
+        sound.room_small) in
+    let from = at_is ∙ ap (λ n. (n + (places - it.front)) % places) value_is
+      ∙ offset_of it.front (start (entries it) x.number) sound.front_small small in
+    record {
+      slot = x;
+      at_slot = at_x;
+      entry = one;
+      newest = newest;
+      same_key = same;
+      sized = sound.sized x.number one newest.0;
+      value_is = value_is;
+      more = encode_all (drop (suc x.number) (entries it));
+      here = ap (λ n. drop n it.ring.bytes) from ∙ ap (drop (start (entries it) x.number)) sound.laid
+        ∙ at_start (entries it) x.number one newest.0;
+    }
+
+-- ---- Searching
+
+mod _ {list : List Entry} {front : ℕ} {index : List ℕ} {slots : List Slot} (indexed : IsIndex list front index slots)
+    (key : List ℕ) (middle : ℕ) (x : Slot) (is : HasAt slots middle x) where
+  pub less_up_to : by_key x.key key ≡ Less → (i : ℕ) (y : Slot) → i < middle + 1 → HasAt slots i y → by_key y.key key ≡ Less
+  less_up_to less i y before at_y =
+      let which : (i < middle) ⊎ (i ≡ middle) = omega before in
+      elim which [
+        | inl earlier ↦ text_total.trans y.key x.key key (indexed.rises i middle y x earlier at_y is) less
+        | inr same ↦ rw (at_same same at_y is) less
+      ]
+
+  pub not_less_from : ¬ (by_key x.key key ≡ Less) → (i : ℕ) (y : Slot) → middle ≤ i → HasAt slots i y
+      → ¬ (by_key y.key key ≡ Less)
+  not_less_from not_less i y after at_y =
+      let which : (middle < i) ⊎ (i ≡ middle) = omega after in
+      elim which [
+        | inl later ↦ λ less. not_less (text_total.trans x.key y.key key (indexed.rises middle i x y later is at_y) less)
+        | inr same ↦ rw (at_same same at_y is) not_less
+      ]
+
+  -- The slot is the only one with its key.
+  pub only_slot : (i : ℕ) (y : Slot) → HasAt slots i y → y.key ≡ x.key → i ≡ middle
+  only_slot i y at_y same =
+      let which : (i < middle) ⊎ (i ≡ middle) ⊎ (middle < i) = omega in
+      elim which [
+        | inl before ↦ absurd (cc only (sym (indexed.rises i middle y x before at_y is), key_itself same))
+        | inr (inl here) ↦ here
+        | inr (inr after) ↦ absurd (cc only (sym (indexed.rises middle i x y after is at_y), key_itself (sym same)))
+      ]
+
+mod _ {list : List Entry} {front : ℕ} {index : List ℕ} {slots : List Slot} (indexed : IsIndex list front index slots)
+    {key : List ℕ} {p : ℕ} (gap : Gap slots key p p) where
+  pub none_there : HasNone list key
+  none_there n it is same =
+      let (i, x, at_x, same_x) = indexed.complete n it is in
+      let equal = key_itself (same_x ∙ same) in
+      let which : (i < p) ⊎ (p ≤ i) = omega in
+      elim which [
+        | inl before ↦ absurd (cc only (sym (gap.before i x before at_x), equal))
+        | inr after ↦ absurd (cc only (sym (gap.after i x after at_x), key_itself (sym (same_x ∙ same))))
+      ]
+
+  pub all_after : p ≡ 0 → (n : ℕ) (it : Entry) → HasAt list n it → by_key key it.key ≡ Less
+  all_after first n it is =
+      let (i, x, at_x, same_x) = indexed.complete n it is in
+      rw (← same_x) (gap.after i x (omega first) at_x)
+
+  pub last_before : (found : Entry) (x : Slot) → 0 < p → HasAt slots (p - 1) x → found.key ≡ x.key
+      → IsLastBefore list key found
+  last_before found x some_before at_last same =
+      (λ greater. absurd (cc only (sym (ap (λ k. by_key k key) same ∙ gap.before (p - 1) x (omega some_before) at_last), greater)),
+        λ n other is.
+          let (i, y, at_y, same_y) = indexed.complete n other is in
+          let which : (i < p - 1) ⊎ (i ≡ p - 1) ⊎ (p ≤ i) = omega in
+          elim which [
+            | inl before ↦ inr λ greater. absurd (cc only (sym (indexed.rises i (p - 1) y x before at_y at_last),
+                ap (λ k. by_key k x.key) same_y ∙ ap (by_key other.key) (sym same) ∙ greater))
+            | inr (inl here) ↦ inr λ greater. absurd (cc only (greater,
+                key_itself (sym same_y ∙ ap (λ s. s.key) (at_same here at_y at_last) ∙ sym same)))
+            | inr (inr after) ↦ inl (rw (← same_y) (gap.after i y after at_y))
+          ])
+
+pub last_is_same : (list : List Entry) (key : List ℕ) (found : Entry) → found.key ≡ key → IsLastBefore list key found
+last_is_same list key found same =
+    (λ greater. absurd (cc only (sym (key_itself same), greater)),
+      λ n other _. by_ordering (by_key key other.key) (λ less. inl less)
+        (λ equal. inr λ greater. absurd (cc only (greater, key_itself (sym (key_equal key other.key equal) ∙ sym same))))
+        λ more. inr λ greater. 
+          let less : by_key other.key key ≡ Less = flipped text_total {x = key} {y = other.key} more in
+          absurd (cc only (sym less, ap (by_key other.key) (sym same) ∙ greater)))
+
+-- ---- Keys
+
+pub has_key_is : (list : List Entry) (key : List ℕ) (n : ℕ) (it : Entry) → HasAt list n it → it.key ≡ key
+    → has_key list key ≡ true
+unfolding has_key
+has_key_is [] _ _ _ is _ = absurd (cc only is)
+has_key_is (first ∷ others) key zero it is same =
+    let equal : is_eq (by_key first.key key) ≡ true = 
+      ap is_eq (key_itself (ap (λ e. e.key) (at_same {list = first ∷ others} {i = 0} refl refl is) ∙ same)) in
+    rw equal refl
+has_key_is (first ∷ others) key (suc n) it is same =
+    grind only (has_key_is others key n it is same)
+
+pub has_no_key : (list : List Entry) (key : List ℕ) → HasNone list key → has_key list key ≡ false
+unfolding has_key
+has_no_key [] _ _ = refl
+has_no_key (first ∷ others) key none_is =
+    let differs : is_eq (by_key first.key key) ≡ false =
+      by_ordering (by_key first.key key) (λ is. ap is_eq is) (λ is. absurd (none_is 0 first refl (key_equal first.key key is)))
+        (λ is. ap is_eq is) in
+    grind only (differs, has_no_key others key (λ n it is. none_is (suc n) it is))
+
+has_key_joined : (list : List Entry) (new : Entry) (key : List ℕ)
+    → has_key (list ++ [ new ]) key ≡ (has_key list key || is_eq (by_key new.key key))
+unfolding has_key
+has_key_joined [] new key = grind
+has_key_joined (first ∷ others) new key = grind only (has_key_joined others new key)
+
+same_key : (one other : List ℕ) → is_eq (by_key one other) ≡ true → one ≡ other
+same_key one other is =
+    by_ordering (by_key one other) (λ e. absurd (cc only (sym is, ap is_eq e))) (key_equal one other)
+      (λ e. absurd (cc only (sym is, ap is_eq e)))
+
+pub count_added : (list : List Entry) (new : Entry)
+    → count_keys (list ++ [ new ]) ≡ (if has_key list new.key then count_keys list else suc (count_keys list))
+unfolding count_keys has_key if◌then◌else◌
+count_added [] _ = refl
+count_added (first ∷ others) new =
+    by_bool (is_eq (by_key first.key new.key))
+      (λ is.
+        let same = same_key first.key new.key is in
+        grind only (count_added others new, has_key_joined others new first.key, ap (has_key others) same,
+          ap is_eq (key_itself (sym same)), is))
+      (λ differs.
+        let other_way : is_eq (by_key new.key first.key) ≡ false =
+          by_bool (is_eq (by_key new.key first.key))
+            (λ is. absurd (cc only (sym differs, ap is_eq (key_itself (sym (same_key new.key first.key is))))))
+            (λ is. is) in
+        grind only (count_added others new, has_key_joined others new first.key, other_way, differs))
+
+-- ---- A memory for a list of entries
+
+pub entries_are : (it : Memory) (list : List Entry) → it.ring.bytes ≡ encode_all list → AllSized list → entries it ≡ list
+unfolding entries
+entries_are it list laid sized =
+    rw laid (decode_all list (length (encode_all list)) sized omega)
+
+pub is_sound : {it : Memory} {list : List Entry} → IsStored it list → IsSound it
+is_sound {it} {list} stored = subst (IsStored it) (sym (entries_are it list stored.laid stored.sized)) stored
+
+-- ---- Dropping the oldest entry
+
+first_place : (list : List Entry) → start list 0 ≡ 0
+unfolding encode_all
+first_place _ = refl
+
+abbrev pub Indexed : List Entry → (front : ℕ) → (index : List ℕ) → Type 0
+Indexed list front index = (length index ≡ count_keys list) × ((slots : List Slot) × IsIndex list front index slots)
+
+mod _ {it : Memory} (sound : IsSound it) {first : Entry} {others : List Entry} (are : entries it ≡ first ∷ others) where
+  stored : IsStored it (first ∷ others)
+  stored = subst (IsStored it) are sound
+
+  next : ℕ
+  next = (it.front + length (encode first)) % places
+
+  pub first_sized : IsSized first
+  first_sized = stored.sized 0 first refl
+
+  pub first_here : drop 0 it.ring.bytes ≡ encode first ++ encode_all others
+  unfolding encode_all
+  first_here = stored.laid
+
+  -- The index has the place of the first entry.
+  pub index_without : (p : ℕ) → HasAt it.index p it.front
+      → Indexed others ((it.front + length (encode first)) % places) (take p it.index ++ drop (p + 1) it.index)
+  unfolding count_keys if◌then◌else◌
+  index_without p is =
+      let (slots, indexed) = stored.indexed in
+      let (x, at_x) = has_some slots p (omega (at_bound it.index p is, index_size indexed)) in
+      let oldest = is_oldest indexed stored.front_small (omega (ap length stored.laid, stored.fits, stored.room_small)) p x at_x
+        (at_same {list = it.index} {i = p} refl (place_at indexed p x at_x) is) in
+      let (e, (at_e, last), same) = indexed.newest p x at_x in
+      let e_is : e ≡ first = at_same {list = first ∷ others} oldest at_e refl in
+      let alone = has_no_key others first.key λ n other at_other keys.
+        last (suc n) other (omega oldest) at_other (keys ∙ ap (λ e. e.key) (sym e_is)) in
+      let count : count_keys (first ∷ others) ≡ 1 + count_keys others = rw alone refl in
+      let nil = ap (λ l. l ++ drop (p + 1) it.index) (append-nil (take p it.index)) in
+      (omega (length-append (take p it.index) (drop (p + 1) it.index), length-take p it.index,
+          length-drop (p + 1) it.index, at_bound it.index p is, stored.counted, count),
+        rw nil at (index_removed indexed p x at_x oldest))
+
+  -- A later entry has its key.
+  pub index_with : (p : ℕ) → ((slots : List Slot) → IsIndex (first ∷ others) it.front it.index slots → Splits slots first.key p)
+      → ¬ (HasAt it.index p it.front)
+      → Indexed others ((it.front + length (encode first)) % places) it.index
+  unfolding count_keys if◌then◌else◌
+  index_with p splits differs =
+      let (slots, indexed) = stored.indexed in
+      let split = splits slots indexed in
+      let none_first : (i : ℕ) (x : Slot) → HasAt slots i x → ¬ (x.number ≡ 0) = λ i x at_x oldest.
+        let (e, (at_e, _), same) = indexed.newest i x at_x in
+        let e_is : e ≡ first = at_same {list = first ∷ others} oldest at_e refl in
+        let key_is : x.key ≡ first.key = sym same ∙ ap (λ e. e.key) e_is in
+        let which : (i < p) ⊎ (i ≡ p) ⊎ (p < i) = omega in
+        elim which [
+          | inl before ↦ absurd (cc only (sym (split.0 i x before at_x), key_itself key_is))
+          | inr (inl here) ↦
+              let front_is : (it.front + start (first ∷ others) x.number) % places ≡ it.front =
+                ap (λ n. (it.front + start (first ∷ others) n) % places) oldest
+                ∙ omega (first_place (first ∷ others), stored.front_small) in
+              differs (ap (get_elem? it.index) (sym here) ∙ place_at indexed i x at_x ∙ ap some front_is)
+          | inr (inr after) ↦
+              let (y, at_y) = has_some slots p (omega (after, at_bound slots i at_x)) in
+              split.1 p y omega at_y (ap (by_key y.key) (sym key_is) ∙ indexed.rises p i y x after at_y at_x)
+        ] in
+      let (i, x, at_x, same) = indexed.complete 0 first refl in
+      let (e, (at_e, _), same_e) = indexed.newest i x at_x in
+      let later : x.number ≡ suc (x.number - 1) = omega (none_first i x at_x) in
+      let again = has_key_is others first.key (x.number - 1) e (sym (ap (get_elem? (first ∷ others)) later) ∙ at_e)
+        (same_e ∙ same) in
+      let count : count_keys (first ∷ others) ≡ count_keys others = rw again refl in
+      (stored.counted ∙ count, index_kept indexed none_first)
+
+  pub dropped : {after : Memory} → after.ring.room ≡ it.ring.room
+      → after.ring.bytes ≡ drop (length (encode first)) it.ring.bytes
+      → after.most ≡ it.most
+      → after.front ≡ (it.front + length (encode first)) % places
+      → length after.index ≤ length it.index
+      → Indexed others after.front after.index
+      → IsStored after others
+  unfolding encode_all
+  dropped {after} room bytes most front fewer (counted, indexed) = record {
+    laid = bytes ∙ ap (drop (length (encode first))) stored.laid ∙ drop_all (encode first) (encode_all others);
+    sized = λ n one is. stored.sized (suc n) one is;
+    front_small = omega front;
+    room_small = omega (room, stored.room_small);
+    fits = omega (ap length bytes, length-drop (length (encode first)) it.ring.bytes, room, stored.fits);
+    counted = counted;
+    few = omega (fewer, most, stored.few);
+    indexed = indexed;
+  }
+
+-- ---- Adding an entry
+
+pub cut_size : (p q new : ℕ) (index : List ℕ)
+    → length (cut p q [ new ] index) ≡ min p (length index) + 1 + (length index - q)
+cut_size p q new index = grind only (lengths)
+
+mod _ {it : Memory} (sound : IsSound it) (new : Entry) (p : ℕ) (inside : p ≤ length it.index)
+    (splits : (slots : List Slot) → IsIndex (entries it) it.front it.index slots → Splits slots new.key p) where
+  -- The entry's key is new.
+  pub index_miss : ((slots : List Slot) → IsIndex (entries it) it.front it.index slots
+        → (x : Slot) → HasAt slots p x → ¬ (x.key ≡ new.key))
+      → Indexed (entries it ++ [ new ]) it.front (cut p p [ (it.front + length it.ring.bytes) % places ] it.index)
+  unfolding if◌then◌else◌
+  index_miss differs =
+      let (slots, indexed) = sound.indexed in
+      let gap = gap_miss indexed (omega (inside, index_size indexed)) (splits slots indexed) (differs slots indexed) in
+      let count : count_keys (entries it ++ [ new ]) ≡ suc (count_keys (entries it)) =
+        count_added (entries it) new ∙ rw (has_no_key (entries it) new.key (none_there indexed gap)) refl in
+      (omega (cut_size p p ((it.front + length it.ring.bytes) % places) it.index, sound.counted, count),
+        (with_new indexed new gap, rw (ap (λ l. length l) sound.laid) (index_added indexed new gap)))
+
+  -- An older entry has the key.
+  pub index_hit : p < length it.index
+      → ((slots : List Slot) → IsIndex (entries it) it.front it.index slots → (x : Slot) → HasAt slots p x → x.key ≡ new.key)
+      → Indexed (entries it ++ [ new ]) it.front (cut p (p + 1) [ (it.front + length it.ring.bytes) % places ] it.index)
+  unfolding if◌then◌else◌
+  index_hit small same =
+      let (slots, indexed) = sound.indexed in
+      let (x, at_x) = has_some slots p (omega (small, index_size indexed)) in
+      let keys = same slots indexed x at_x in
+      let gap = gap_hit indexed (omega (inside, index_size indexed)) (splits slots indexed) x at_x keys in
+      let (e, (at_e, _), same_e) = indexed.newest p x at_x in
+      let count : count_keys (entries it ++ [ new ]) ≡ count_keys (entries it) =
+        count_added (entries it) new ∙ rw (has_key_is (entries it) new.key x.number e at_e (same_e ∙ keys)) refl in
+      (omega (cut_size p (p + 1) ((it.front + length it.ring.bytes) % places) it.index, small, sound.counted, count),
+        (with_new indexed new gap, rw (ap (λ l. length l) sound.laid) (index_added indexed new gap)))
+
+  pub added : {after : Memory} → IsSized new
+      → length it.ring.bytes + length (encode new) ≤ it.ring.room
+      → length it.index < it.most
+      → after.ring.room ≡ it.ring.room
+      → after.ring.bytes ≡ it.ring.bytes ++ encode new
+      → after.most ≡ it.most
+      → after.front ≡ it.front
+      → length after.index ≤ length it.index + 1
+      → Indexed (entries it ++ [ new ]) it.front after.index
+      → IsStored after (entries it ++ [ new ])
+  added {after} sized room few same_room bytes most front longer (counted, indexed) = record {
+    laid = bytes ∙ ap (λ l. l ++ encode new) sound.laid ∙ ap (λ l. encode_all (entries it) ++ l) (sym (encode_one new))
+      ∙ sym (encode_append (entries it) [ new ]);
+    sized = λ n one is. elim (at_joined (entries it) [ new ] n one is) [
+      | inl (_, old) ↦ sound.sized n one old
+      | inr (_, last) ↦ rw (← only (n - length (entries it)) one last) sized
+    ];
+    front_small = omega (front, sound.front_small);
+    room_small = omega (same_room, sound.room_small);
+    fits = omega (ap length bytes, length-append it.ring.bytes (encode new), room, same_room);
+    counted = counted;
+    few = omega (longer, few, most);
+    indexed = subst (λ n. (slots : List Slot) × IsIndex (entries it ++ [ new ]) n after.index slots) (sym front) indexed;
+  }
+    where
+      only : (j : ℕ) (one : Entry) → HasAt [ new ] j one → new ≡ one
+      only zero _ is = cc only is
+      only (suc _) _ is = absurd (cc only is)
+
+-- ---- Moving places in the index
+
+-- What `copy_within` makes of a list.
+abbrev pub moved : (from to target : ℕ) → List ℕ → List ℕ
+moved from to target list =
+    take target list ++ (take (to - from) (drop from list) ++ drop (target + (to - from)) list)
+
+pub opened : (old : List ℕ) (p new : ℕ) → p ≤ length old
+    → set (moved p (length old) (p + 1) (old ++ [ new ])) p new ≡ take p old ++ [ new ] ++ drop p old
+opened old p new inside =
+    ext_get_or 0 _ _
+      (grind only (lengths, length-set (moved p (length old) (p + 1) (old ++ [ new ])) p new, inside))
+      λ i below.
+        let which : (i < p) ⊎ (i ≡ p) ⊎ (p < i) = omega in
+        elim which [
+          | inl before ↦ grind (elements, lengths, inside, before)
+          | inr (inl here) ↦ grind (elements, lengths, inside, here)
+          | inr (inr after) ↦ grind (elements, lengths, inside, after)
+        ]
+
+pub closed : (old : List ℕ) (p : ℕ) → p < length old
+    → take (length old - 1) (moved (p + 1) (length old) p old) ≡ take p old ++ drop (p + 1) old
+closed old p inside =
+    ext_get_or 0 _ _ (grind only (lengths, inside)) λ i below. grind (elements, lengths, inside)
+
+-- Removing a place and inserting another there.
+pub replaced : (old : List ℕ) (p new : ℕ) → p < length old
+    → take p (take p old ++ drop (p + 1) old) ++ [ new ] ++ drop p (take p old ++ drop (p + 1) old)
+      ≡ take p old ++ [ new ] ++ drop (p + 1) old
+replaced old p new inside =
+    ext_get_or 0 _ _ (grind only (lengths, inside))
+      λ i below.
+        let which : (i < p) ⊎ (i ≡ p) ⊎ (p < i) = omega in
+        elim which [
+          | inl before ↦ grind (elements, lengths, inside, before)
+          | inr (inl here) ↦ grind (elements, lengths, inside, here)
+          | inr (inr after) ↦ grind (elements, lengths, inside, after)
+        ]
+
+-- ---- The head of an entry
+
+pub head_of : (bytes : List ℕ) (a b c d e f : ℕ)
+    → get_elem? (take 6 bytes) 0 ≡ some a → get_elem? (take 6 bytes) 1 ≡ some b → get_elem? (take 6 bytes) 2 ≡ some c
+    → get_elem? (take 6 bytes) 3 ≡ some d → get_elem? (take 6 bytes) 4 ≡ some e → get_elem? (take 6 bytes) 5 ≡ some f
+    → (of_big_endian [ a, b ] ≡ key_size bytes) × (of_big_endian [ c, d, e, f ] ≡ value_size bytes)
+unfolding key_size value_size
+head_of [] _ _ _ _ _ _ is _ _ _ _ _ = absurd (cc only is)
+head_of (_ ∷ []) _ _ _ _ _ _ _ is _ _ _ _ = absurd (cc only is)
+head_of (_ ∷ _ ∷ []) _ _ _ _ _ _ _ _ is _ _ _ = absurd (cc only is)
+head_of (_ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ _ is _ _ = absurd (cc only is)
+head_of (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ _ _ is _ = absurd (cc only is)
+head_of (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ _ _ _ _ _ _ is = absurd (cc only is)
+head_of (g ∷ h ∷ i ∷ j ∷ k ∷ l ∷ _) a b c d e f one two three four five six =
+    let first : [ a, b ] ≡ [ g, h ] = cc only (one, two) in
+    let second : [ c, d, e, f ] ≡ [ i, j, k, l ] = cc only (three, four, five, six) in
+    (ap of_big_endian first, ap of_big_endian second)
+
+-- ---- Dropping until there is room
+
+pub nothing_dropped : (it : Memory) (key value : List ℕ) → HasDropped it it key value
+nothing_dropped it key value = record {
+  same_room = refl;
+  same_most = refl;
+  count = 0;
+  left = refl;
+  needed = λ n below _. absurd (omega below);
+}
+
+pub one_more : {before now after : Memory} {key value : List ℕ} (so_far : HasDropped before now key value)
+    → ¬ (HasRoom before (entries now) key value)
+    → entries after ≡ drop 1 (entries now)
+    → after.ring.room ≡ now.ring.room
+    → after.most ≡ now.most
+    → HasDropped before after key value
+one_more {before} {now} {after} {key} {value} so_far full drops room most = record {
+  same_room = room ∙ so_far.same_room;
+  same_most = most ∙ so_far.same_most;
+  count = so_far.count + 1;
+  left = drops ∙ ap (drop 1) so_far.left ∙ drop-drop 1 so_far.count (entries before);
+  needed = λ n below.
+      let which : (n < so_far.count) ⊎ (n ≡ so_far.count) = omega below in
+      elim which [
+        | inl earlier ↦ so_far.needed n earlier
+        | inr last ↦ rw (last, sym so_far.left) full
+      ];
+}
+
+pub full_store : {it : Memory} → IsSound it → (key value : List ℕ)
+    → (it.ring.room - length it.ring.bytes < size_of key value) ⊎ (length it.index ≡ it.most)
+    → {before : Memory} → it.ring.room ≡ before.ring.room → it.most ≡ before.most
+    → ¬ (HasRoom before (entries it) key value)
+full_store {it} sound key value full room most (enough, few) =
+    let size = ap length sound.laid in
+    elim full [
+      | inl large ↦ omega (large, size, room, enough)
+      | inr many ↦ omega (many, most, sound.counted, few)
+    ]
+
+-- A store with something in it, because it is full.
+pub not_empty : {it : Memory} → IsSound it → (key value : List ℕ)
+    → (it.ring.room - length it.ring.bytes < size_of key value) ⊎ (length it.index ≡ it.most)
+    → ¬ (it.most ≡ 0) → size_of key value ≤ it.ring.room → ¬ (entries it ≡ [])
+unfolding encode_all count_keys
+not_empty {it} sound key value full some_most small none =
+    let size : length it.ring.bytes ≡ 0 = ap length sound.laid ∙ ap (λ l. length (encode_all l)) none in
+    let count : length it.index ≡ 0 = sound.counted ∙ ap count_keys none in
+    elim full [
+      | inl large ↦ omega (large, size, small)
+      | inr many ↦ omega (many, count, some_most)
+    ]
+
+pub some_length : (list : List Entry) → ¬ (list ≡ []) → 0 < length list
+some_length [] some_there = absurd (some_there refl)
+some_length (_ ∷ _) _ = omega
