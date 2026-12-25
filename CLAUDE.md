@@ -26,7 +26,7 @@ Read [README.md](README.md) first, then the [plan](docs/PLAN.md). [trial/README.
 After each finished piece, and before you report it as done:
 
 1. Run `./frozen.sh` and the tests that matter, and commit.
-2. Run `review/review.sh`. Google's `agy` reviews the commits since the last review, and remembers the earlier ones. The first time it needs a BASE commit.
+2. Run `review/review.sh`. It first proves the commit again in a separate clone, which takes some minutes the first time. Then Google's `agy` reviews the commits since the last review, and remembers the earlier ones. The first time it needs a BASE commit.
 3. Try to reproduce every finding. Findings can be wrong, and so can their citations: read the RFC yourself.
 4. Fix it, or refute it with a reason. Add refuted ones that could come back to `review/REJECTED.md`. Commit.
 5. Write the answers to a file outside the repository, one line per finding, and run `review/review.sh -note FILE`.

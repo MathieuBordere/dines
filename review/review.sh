@@ -45,6 +45,13 @@ git -C "$clone" fetch -q "$repo" HEAD
 git -C "$clone" checkout -q --detach --force "$head"
 git -C "$clone" clean -qffdx
 
+rm -f "$state/allow"
+if ! "$here/prepare.sh" "$state" >"$state/checks" 2>&1; then
+	cat "$state/checks" >&2
+	echo "review.sh: the checks failed, so there is nothing to review yet" >&2
+	exit 1
+fi
+
 {
 	if [ -s "$state/conversation" ]; then
 		echo "This continues your earlier reviews. The same instructions and output format apply."
@@ -57,16 +64,18 @@ git -C "$clone" clean -qffdx
 	else
 		echo "Review the commits $base..$head. The folder is at the last one."
 	fi
+	printf '\nThe review script, not the author, just ran these checks on that commit:\n\n%s\n' "$(cat "$state/checks")"
 	if [ -n "$note" ]; then printf '\nNote from the author:\n\n%s\n' "$note"; fi
 } >"$state/prompt"
 
-# Commands run without asking, but only in the sandbox: no network, and no files but
-# the clone. Anything that would need approval ends the run, since nobody can give it.
-settings='{
-	"enableTerminalSandbox": true,
-	"toolPermission": "proceed-in-sandbox",
-	"permissions": {"allow": ["read_url(rfc-editor.org)", "read_url(datatracker.ietf.org)"]}
-}'
+# Commands run without asking, but only in the sandbox. That can reach the internet, but
+# no files except the clone and what prepare.sh lists. Anything that would need approval ends the run,
+# since nobody can give it.
+settings=$(jq -n --arg files "$(cat "$state/allow" 2>/dev/null || true)" '{
+	enableTerminalSandbox: true,
+	toolPermission: "proceed-in-sandbox",
+	permissions: {allow: (["read_url(*)"] + ($files | split("\n") | map(select(. != ""))))}
+}')
 set -- --model "$model" --mode accept-edits --sandbox --settings "$settings" --disable-slash-commands \
 	--print-timeout 45m --output-format json --json-schema "$here/schema.json"
 if [ -s "$state/conversation" ]; then set -- "$@" --conversation "$(cat "$state/conversation")"; fi
