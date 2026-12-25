@@ -37,7 +37,7 @@ Knot Resolver passes these and Unbound does not, so they fix a choice for us.
 
 Eight scenarios have a DSA trust anchor and expect a rejection. On their own they
 would also pass if every DSA signature were refused, so `own/dsa_valid` and
-`own/dsa_forged` check both outcomes. Only these ten run with `AllowDSA`.
+`own/dsa_forged` check both outcomes. Only these ten run with `allow-dsa yes`.
 
 ## Left out
 
