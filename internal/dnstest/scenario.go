@@ -29,6 +29,7 @@ type ScenarioConfig struct {
 	Start           time.Time // Zero when the scenario does not depend on the date.
 	NoMinimisation  bool
 	NoIPv4, NoIPv6  bool
+	SHA1Signatures  bool           // Validates RSA with SHA-1 (RFC 9905).
 	NoPrivate       bool           // Servers at private addresses must be avoided.
 	Allow           []netip.Prefix // Clients that may ask. The default is 127.0.0.1.
 	NoClients       bool           // Leaves out who may ask.
@@ -174,7 +175,7 @@ func ParseScenario(r io.Reader) (*Scenario, error) {
 
 func (p *parser) scenario() (*Scenario, error) {
 	// Most scripts have no reply to partial names, or only for one type.
-	s := &Scenario{Config: ScenarioConfig{NoMinimisation: true}}
+	s := &Scenario{Config: ScenarioConfig{NoMinimisation: true, SHA1Signatures: true}}
 	if err := p.config(&s.Config); err != nil {
 		return nil, err
 	}

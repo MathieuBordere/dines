@@ -50,7 +50,7 @@ var CacheCases = []Case{
 		}
 		s.expectA("www.evil.net.", "45.66.0.80")
 	}},
-	{Name: "missing names are forgotten within a day", Run: func(s *Session) {
+	{Name: "missing names are forgotten within three hours", Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
 			m.Rcode = RcodeNXDomain
@@ -59,7 +59,7 @@ var CacheCases = []Case{
 		})
 		s.expectRcode("www.evil.net.", "A", RcodeNXDomain)
 		s.counted("www.evil.net. 600 A 45.66.0.80")
-		s.Sleep(25 * time.Hour)
+		s.Sleep(3*time.Hour + time.Minute)
 		s.expectA("www.evil.net.", "45.66.0.80")
 	}},
 	{Name: "a dead zone is not asked for every question", Run: func(s *Session) {
@@ -83,7 +83,7 @@ var CacheCases = []Case{
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 		s.Set(signedAddr, s.honest(signedAddr))
 		// Data that failed validation may only be kept briefly.
-		s.Sleep(time.Hour + time.Minute)
+		s.Sleep(301 * time.Second)
 		s.expectHonest()
 	}},
 	{Name: "signatures limit the lifetime", Run: func(s *Session) {

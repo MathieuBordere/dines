@@ -6,20 +6,16 @@ These rules say what must never go wrong. That the resolver finds answers, and i
 
 ## Decisions for the owner
 
-The RFCs leave these open, or our contract differs from them. The rules below assume the recommended choice.
+The RFCs and the contract leave these open. The rules below assume the choice described here.
 
-1. **SHA-1 signatures.** RFC 9905 (November 2025) says that operators must no longer rely on algorithms 5 and 7: such domains should count as unsigned. Our contract and frozen tests require them to be validated. *Recommended: follow the contract.* The risk is that SHA-1 is weak: somebody who gets a domain to sign chosen data might forge other data of that domain.
-2. **Failed validation is remembered for 5 minutes,** not the hour that the contract allows. RFC 9520 (section 3.4) points to its 5-minute limit for this. Repairs are noticed sooner.
-3. **Missing names are remembered for at most 3 hours,** not the day that the contract allows. RFC 9077 (section 3.4) recommends it.
-4. **NSEC3 records with more than 50 extra hash rounds are ignored,** so what they should prove fails. RFC 9276 (section 3.2) also allows "insecure", but warns that it leaves such domains open to attack. BIND's limit is 50 as well.
-5. **RSA exponents have at most 5 bytes,** as in BIND. Longer ones make a check up to hundreds of times slower. 4 bytes would be too few: real keys in the frozen scenarios use 2^32 + 1.
-6. **RSA with SHA-512 needs a key of at least 1024 bits** (RFC 5702, section 2.2). The contract only says 512 for RSA in general. No frozen scenario has a shorter key with this algorithm.
-7. **DS records with SHA-1 don't count next to one with SHA-256 or SHA-384** that has a signature algorithm we support, even if no key fits that one. Otherwise the weakest digest decides. RFC 4509 (section 3) recommends this for SHA-256.
-8. **Ed25519 uses the stricter of the two equations** that RFC 8032 (section 5.1.7) allows, the one without the factor 8. It is simpler. The two only differ for signatures that no honest signer makes.
-9. **Multiplying a point is defined as the plain double-and-add** that the code does. Then the proof doesn't need the group law, at the price of speed. See the [trial](../trial/README.md).
-10. **The closest trust anchor decides,** if several apply to a name. RFC 6840 (section 5.10) suggests accepting any that works, but then a broken anchor goes unnoticed. At or below an `insecure-domain` nothing is validated, even if an anchor lies deeper. DS records belong to the parent, so for them only what lies above the name counts.
-11. **Limits per question:** 60 signature checks, whatever their result. An honest question needs about 3 for each signed domain on its way. The number is final after the trial's speed measurement.
-12. **"Insecure" gets two reasons** that the plan doesn't list: gaps with the opt-out flag, and questions for signatures themselves. See D11.
+1. **NSEC3 records with more than 50 extra hash rounds are ignored,** so what they should prove fails. RFC 9276 (section 3.2) also allows "insecure", but warns that it leaves such domains open to attack. BIND's limit is 50 as well.
+2. **RSA exponents have at most 5 bytes,** as in BIND. Longer ones make a check up to hundreds of times slower. 4 bytes would be too few: real keys in the frozen scenarios use 2^32 + 1.
+3. **DS records with SHA-1 don't count next to one with SHA-256 or SHA-384** that has a signature algorithm we support, even if no key fits that one. Otherwise the weakest digest decides. RFC 4509 (section 3) recommends this for SHA-256.
+4. **Ed25519 uses the stricter of the two equations** that RFC 8032 (section 5.1.7) allows, the one without the factor 8. It is simpler. The two only differ for signatures that no honest signer makes.
+5. **Multiplying a point is defined as the plain double-and-add** that the code does. Then the proof doesn't need the group law, at the price of speed. See the [trial](../trial/README.md).
+6. **The closest trust anchor decides,** if several apply to a name. RFC 6840 (section 5.10) suggests accepting any that works, but then a broken anchor goes unnoticed. At or below an `insecure-domain` nothing is validated, even if an anchor lies deeper. DS records belong to the parent, so for them only what lies above the name counts.
+7. **Limits per question:** 60 signature checks, whatever their result. An honest question needs about 3 for each signed domain on its way. The number is final after the trial's speed measurement.
+8. **"Insecure" gets two reasons** that the plan doesn't list: gaps with the opt-out flag, and questions for signatures themselves. See D11.
 
 ## Packets
 
@@ -71,7 +67,7 @@ Every answer gets one of three labels:
 - **Insecure:** one of the reasons in D11 holds, so nobody has to vouch for it. The client gets the answer without that mark.
 - **Bogus:** everything else, also when a limit is reached or a proof is missing. Without the CD flag, the client gets SERVFAIL. When in doubt, it is bogus.
 
-Two terms for a name and a type, from decision 10:
+Two terms for a name and a type, from decision 6:
 
 - *The closest trust anchor* is the deepest one at or above the name. Trust anchors with an algorithm or digest that we don't support are ignored everywhere, as if they weren't configured: a frozen scenario requires it (`dsa_unsigned`). For DS records it must be above the name, except at the root.
 - *A zone may speak for* them if it is secure and lies at or above the name, with no trust anchor and no `insecure-domain` below the zone that is also at or above the name. For DS records, the zone and those two count only if they are above the name, except at the root.
@@ -93,7 +89,7 @@ RFC 4035 asks that the signer is the very zone that holds the record. D1 also ac
 ### The chain
 
 - **D4.** A zone is secure if one of the keys in its key set is vouched for, and has signed that key set. Vouched for means: it fits a trust anchor for this zone, or, if there is none, a secure DS record from the parent. Key and signature must meet D1, except that the zone isn't known to be secure yet.
-- **D5.** A trust anchor given as a DNSKEY record fits a key if flags, protocol, algorithm and key are all equal. A DS record, also as trust anchor, fits a key if algorithm, tag and digest agree. The digest covers the zone's name and the key record (RFC 4034, section 5.1.4). DS records with an algorithm or digest that we don't support are ignored, and SHA-1 as in decision 7.
+- **D5.** A trust anchor given as a DNSKEY record fits a key if flags, protocol, algorithm and key are all equal. A DS record, also as trust anchor, fits a key if algorithm, tag and digest agree. The digest covers the zone's name and the key record (RFC 4034, section 5.1.4). DS records with an algorithm or digest that we don't support are ignored, and SHA-1 digests as in decision 3. Algorithms 5 and 7 are only supported with `sha1-signatures yes`.
 - **D6.** A set of records is secure if it has a valid signature, plus the proof of D3 if it came from a wildcard.
 
 ### Proofs that something is missing

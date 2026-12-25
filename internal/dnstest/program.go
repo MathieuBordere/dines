@@ -80,6 +80,7 @@ func (c *ScenarioConfig) options() []option {
 		{key: "ipv6", standard: true, value: v6},
 		{key: "qname-minimisation", standard: true, value: minimise},
 		{key: "allow-private-servers", value: private},
+		{key: "sha1-signatures", value: c.SHA1Signatures},
 	}
 }
 
@@ -129,6 +130,11 @@ func ParseProgramConfig(r io.Reader) (c ScenarioConfig, listen netip.AddrPort, e
 			} else {
 				*switches[key] = value == "no"
 			}
+		case "sha1-signatures":
+			if value != "yes" && value != "no" {
+				bad = errors.New("expected yes or no")
+			}
+			c.SHA1Signatures = value == "yes"
 		default:
 			bad = errors.New("unknown setting")
 		}

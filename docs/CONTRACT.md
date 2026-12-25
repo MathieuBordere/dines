@@ -22,6 +22,7 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 | `trust-anchor` | DS or DNSKEY record, such as `. IN DS 20326 8 2 E06D…`; repeatable | No validation |
 | `insecure-domain` | Domain below which nothing is validated; repeatable | None |
 | `allow-private-servers` | `yes` to query name servers at private addresses | `no` |
+| `sha1-signatures` | `yes` to validate signatures of algorithms 5 and 7 (RFC 9905) | `no` |
 | `ipv4`, `ipv6` | `no` to never query name servers that way | `yes` |
 | `qname-minimisation` | `no` to send full names to every server | `yes` |
 | `cache-bytes` | Memory for the cache | Up to the resolver |
@@ -51,11 +52,12 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 
 | | Required |
 |---|---|
-| Signatures | RSA with SHA-1, SHA-256 and SHA-512 (5, 7, 8, 10), ECDSA P-256 and P-384 (13, 14), Ed25519 (15) |
+| Signatures | RSA with SHA-256 and SHA-512 (8, 10), ECDSA P-256 and P-384 (13, 14), Ed25519 (15). With `sha1-signatures yes` also RSA with SHA-1 (5, 7) |
 | DS digests | SHA-1, SHA-256, SHA-384 (1, 2, 4) |
-| RSA key sizes | 512 to 4096 bits; the short ones occur in imported scenarios |
+| RSA key sizes | 512 to 4096 bits, with SHA-512 from 1024 (RFC 5702); the short ones occur in imported scenarios |
 
 - Domains whose DS records all use other algorithms or digests, such as DSA, count as unsigned. One supported DS record is enough to require valid signatures.
+- Trust anchors with other algorithms or digests are ignored. They are not a mistake in the configuration.
 - Signatures are rejected as soon as they expire.
 - NSEC3 proofs that cost too much may be rejected or count as insecure, but never as secure.
 - Validated NSEC and NSEC3 records also answer other questions that they cover (RFC 8198). That includes positive answers: a cached wildcard, also one with an alias, answers for a name that a cached proof shows to be missing (section 5.3).
@@ -65,8 +67,8 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 | What | Longest lifetime |
 |---|---|
 | Records | 7 days |
-| Missing names and types | The lower of the SOA record's TTL and minimum, at most 1 day |
-| Data that failed validation | 1 hour |
+| Missing names and types | The lower of the SOA record's TTL and minimum, at most 3 hours (RFC 2308, RFC 9077) |
+| Data that failed validation | 5 minutes (RFC 9520) |
 | Failed lookups | 5 minutes, but at least 1 second (RFC 9520) |
 
 - Nothing outlives its signature.

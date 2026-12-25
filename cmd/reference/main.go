@@ -34,9 +34,10 @@ func unbound(extra string) resolver {
 
 var resolvers = map[string]resolver{
 	// The settings that Deckard's own template for Unbound uses.
-	"unbound-strict": unbound("\ttarget-fetch-policy: \"0 0 0 0 0\"\n\tharden-referral-path: yes\n\tharden-algo-downgrade: yes\n\tuse-caps-for-id: yes\n"),
-	"unbound":        unbound(""),
-	"knot":           {[]string{"kresd", "-n", "-c", "config", "."}, knotConfig},
+	"unbound-strict":  unbound("\ttarget-fetch-policy: \"0 0 0 0 0\"\n\tharden-referral-path: yes\n\tharden-algo-downgrade: yes\n\tuse-caps-for-id: yes\n"),
+	"unbound":         unbound(""),
+	"unbound-no-sha1": {[]string{"unbound-no-sha1", "-d", "-c", "unbound.conf"}, unbound("").config},
+	"knot":            {[]string{"kresd", "-n", "-c", "config", "."}, knotConfig},
 }
 
 func main() {
@@ -68,6 +69,8 @@ func main() {
 		inner.Allow = []netip.Prefix{netip.PrefixFrom(listen.Addr(), listen.Addr().BitLen())}
 	}
 	switch fault {
+	case "validate-sha1":
+		r = resolvers["unbound"]
 	case "unlimited-cache":
 		inner.CacheBytes = 1 << 30
 	case "full-names":

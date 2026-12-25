@@ -1,14 +1,14 @@
-# Proposal: bring the contract in line with recent RFCs
+# Why the contract changed
 
-**Status:** reviewed, waiting for the owner. Nothing frozen has changed yet. The owner has to approve this first, because it changes the contract, the harness and some test cases.
+**Status:** approved by the owner and done. This page keeps the reasons; the [contract](CONTRACT.md) is what counts. "Before" is the contract of the tag `tests-frozen`, "after" that of `tests-frozen-2`.
 
 ## Why
 
-The [contract](CONTRACT.md) differs from newer RFCs in four places. For the last three, a resolver could already follow the RFC, since the contract only sets looser limits. The first is a real conflict: the frozen tests demand what RFC 9905 tells operators not to do.
+The contract differed from recent RFCs in four places. For the last three, a resolver could already follow the RFC, since the contract only set looser limits. The first was a real conflict: the frozen tests demanded what RFC 9905 tells operators not to do.
 
 ## The changes to the contract
 
-| | Now | New | Source |
+| | Before | After | Source |
 |---|---|---|---|
 | Signatures with RSA and SHA-1 (algorithms 5 and 7) | Always validated | Only with the new setting `sha1-signatures yes`. Without it they are unsupported | RFC 9905, section 2 |
 | Data that failed validation is kept | At most 1 hour | At most 5 minutes | RFC 9520, sections 3.2 and 3.4 |
@@ -51,9 +51,9 @@ There is no new test for short RSA/SHA-512 keys.
 - **Only Unbound checks the three new cases and the 3-hour case.** Knot Resolver has no option for SHA-1, and keeps missing names longer. These become exceptions, which the test plan allows if the other reference passes.
 - **The special build of Unbound also loses SHA-1 digests.** It is therefore an extra variant of Unbound. A test counts as passed if any variant passes, as is already the case for the two we have. So this variant could hide a mistake in a later test that needs SHA-1 digests. The present tests for them pass on Knot Resolver too.
 
-## Trial
+## Results
 
-The test changes were tried on a copy of the repository, on ARM. [CONTRACT-CHANGE.patch](CONTRACT-CHANGE.patch) is exactly what ran there. It leaves out the texts of the contract and the test plan, the checksums and the CI check.
+The results are the same on ARM64 and x86-64, with the frozen files:
 
 - **Whole suite on both references:** passed, with 573 passes and 35 skipped exceptions: 17 for Unbound, 18 for Knot Resolver.
 - **Deliberate mistakes:** all 136 were caught, and all 113 controls without a mistake passed.
@@ -61,15 +61,9 @@ The test changes were tried on a copy of the repository, on ARM. [CONTRACT-CHANG
 - **5 minutes:** both references already meet this limit.
 - **3 hours:** Unbound meets it, Knot Resolver doesn't.
 
-Not done yet: a run on x86-64.
-
 ## Settled in the review
 
 - **Off by default, without a warning per domain.** Otherwise anybody could fill the log.
 - **3 hours for all missing names and types.** RFC 2308 calls one to three hours sensible for all of them, and Unbound keeps them for at most 1 hour by default.
 - **5 minutes as a hard limit** for data that failed validation, although RFC 9520 only gives it as guidance. Both references meet it.
 - **The scenarios hide nothing.** None of the 132 expects algorithm 5 or 7 to be unsupported. DSA and an unknown algorithm test that.
-
-## If approved
-
-Make the changes, let both references pass on ARM and x86-64, run all deliberate mistakes, and freeze everything again with a new checksum file and the tag `tests-frozen-2`. The old tag stays. Decisions 1, 2, 3 and 6 in the [rules](RULES.md) then disappear.

@@ -13,7 +13,7 @@ var references = []struct {
 	name     string
 	settings []string
 }{
-	{"Unbound", []string{"reference unbound", "reference unbound-strict"}},
+	{"Unbound", []string{"reference unbound", "reference unbound-strict", "reference unbound-no-sha1"}},
 	{"Knot", []string{"reference knot"}},
 }
 
@@ -41,6 +41,10 @@ var exceptions = map[string]map[string]string{
 		"attack/NSEC3-proof-with-many-salts":                     "sends over 150 queries",
 	},
 	"Knot": {
+		"algorithm/a-trust-anchor-for-SHA-1-signatures-is-ignored-unless-the-configuration-says-so": "has no setting for it",
+		"algorithm/a-SHA-1-signature-does-not-replace-a-supported-one":                              "has no setting for it",
+		"algorithm/SHA-1-signatures-do-not-count-unless-the-configuration-says-so":                  "has no setting for it",
+		"cache/missing-names-are-forgotten-within-three-hours":                                      "keeps the denial for longer (RFC 9077, section 3.4)",
 		"scenario/dsa_unsigned":                                           "rejects the domain instead of treating it as unsigned (RFC 4035, section 5.2)",
 		"scenario/val_anchor_nx_nosig":                                    "accepts an unproven denial for a domain with its own trust anchor",
 		"proof/NSEC3-a-proof-with-unknown-flags":                          "accepts it, against RFC 5155, section 8.2",

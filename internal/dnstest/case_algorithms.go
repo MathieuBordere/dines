@@ -17,6 +17,39 @@ var AlgorithmCases = slices.Concat(signatureCases(), digestCases(), []Case{
 	{Name: "a key for another protocol", Run: func(s *Session) {
 		s.flawed(func(k *Key) { k.Protocol = 2 })
 	}},
+	{Name: "SHA-1 signatures do not count unless the configuration says so", Run: func(s *Session) {
+		for _, algorithm := range []uint8{algRSASHA1, algRSASHA1NSEC3} {
+			k := NewKeyWith(MustName("signed.com."), KSK, algorithm)
+			s.rekey(k, k.DS(3600, digestSHA256))
+			if m := s.expectA("www.signed.com.", signedWWW); m.Flags&FlagAD != 0 {
+				s.Errorf("algorithm %d: marked as authenticated: %s", algorithm, m)
+			}
+			s.Sleep(2 * time.Hour)
+			// Not even a wrong signature matters then.
+			s.forge(signedAddr, "www.signed.com.")
+			if m := s.expectA("www.signed.com.", forged); m.Flags&FlagAD != 0 {
+				s.Errorf("algorithm %d: a wrong signature is marked as authenticated: %s", algorithm, m)
+			}
+			s.Sleep(2 * time.Hour)
+		}
+	}},
+	{Name: "a SHA-1 signature does not replace a supported one", Run: func(s *Session) {
+		// The parent also promises a supported algorithm, so its absence is an attack.
+		k := NewKeyWith(MustName("signed.com."), KSK, algRSASHA1)
+		s.rekey(k, k.DS(3600, digestSHA256), NewKey(MustName("signed.com."), KSK).DS(3600, digestSHA256))
+		s.expectRcode("www.signed.com.", "A", RcodeServFail)
+	}},
+	{Name: "a trust anchor for SHA-1 signatures is ignored unless the configuration says so",
+		Config: func(_ *World, c *ScenarioConfig) {
+			// The root has no such key, so a resolver that uses the anchor fails.
+			c.TrustAnchors = []string{NewKeyWith(Root, KSK, algRSASHA1).Anchor()}
+		},
+		Final: true, // Nothing is validated here.
+		Run: func(s *Session) {
+			if m := s.expectA("www.signed.com.", signedWWW); m.Flags&FlagAD != 0 {
+				s.Errorf("marked as authenticated: %s", m)
+			}
+		}},
 	{Name: "a signature with more labels than the name", Run: func(s *Session) {
 		s.corrupt(signedAddr, func(m *Msg) {
 			if len(m.Answer) > 0 && m.Answer[0].Type == TypeA {
@@ -37,7 +70,11 @@ func signatureCases() []Case {
 		{"RSASHA1", algRSASHA1}, {"RSASHA1-NSEC3-SHA1", algRSASHA1NSEC3}, {"RSASHA256", algRSASHA256}, {"RSASHA512", algRSASHA512},
 		{"ECDSAP256SHA256", algECDSAP256}, {"ECDSAP384SHA384", algECDSAP384}, {"ED25519", algED25519},
 	} {
-		out = append(out, Case{Name: a.name + " signatures", Run: func(s *Session) {
+		var config func(*World, *ScenarioConfig)
+		if a.number == algRSASHA1 || a.number == algRSASHA1NSEC3 {
+			config = func(_ *World, c *ScenarioConfig) { c.SHA1Signatures = true }
+		}
+		out = append(out, Case{Name: a.name + " signatures", Config: config, Run: func(s *Session) {
 			k := NewKeyWith(MustName("signed.com."), KSK, a.number)
 			s.rekey(k, k.DS(3600, digestSHA256))
 			s.setSigned(append(s.signedRecords, "changed.signed.com. A 45.11.0.1", "damaged.signed.com. A 45.11.0.2")...)

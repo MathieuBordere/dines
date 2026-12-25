@@ -12,7 +12,7 @@ jobs:
       - name: The frozen files are unchanged
         run: ./frozen.sh
       - name: The checksums are those of the tag
-        run: git diff --exit-code tests-frozen -- FROZEN.sha256
+        run: git diff --exit-code tests-frozen-2 -- FROZEN.sha256
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

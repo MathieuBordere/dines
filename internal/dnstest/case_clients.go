@@ -269,13 +269,14 @@ var ClientCases = []Case{
 			"bad network":     good + "allow 127.0.0.1/33\n",
 			"bad anchor":      good + "trust-anchor . IN DS 1 8\n",
 			"bad switch":      good + "ipv6 maybe\n",
+			"bad SHA-1":       good + "sha1-signatures maybe\n",
 			"bad size":        good + "cache-bytes lots\n",
 		} {
 			if status, err := s.Program.StartWith(config, 5*time.Second); err != nil || status == 0 {
 				s.Errorf("%s: exit status %d, %v", name, status, err)
 			}
 		}
-		if _, err := s.Program.StartWith(good, time.Second); err == nil {
+		if _, err := s.Program.StartWith(good+"sha1-signatures no\n", time.Second); err == nil {
 			s.Errorf("a correct configuration was refused")
 		}
 	}},
