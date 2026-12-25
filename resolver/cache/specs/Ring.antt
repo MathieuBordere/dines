@@ -1,0 +1,17 @@
+-- A queue of bytes in a block of memory that never grows.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
+from native.List use drop, take
+from std.List use List, ◌++◌
+
+pub record Queue : Type 0 where
+  pub room : ℕ
+  pub bytes : List ℕ
+
+-- What the queue holds, if it starts at `start`: the block from there, and then from its own start.
+unfoldable pub content : (block : List ℕ) (start len : ℕ) → List ℕ
+content block start len = take len (drop start block ++ take start block)
+
+unfoldable pub place : (start at room : ℕ) → ℕ
+place start at room = if at <? room - start then start + at else at - (room - start)

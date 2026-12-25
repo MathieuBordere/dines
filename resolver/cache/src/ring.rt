@@ -1,0 +1,85 @@
+//! A queue of bytes in a block of memory that never grows.
+
+use std::marker::Model;
+
+/// The queue starts at `start`, and goes on at the start of the block after its end.
+#[derive(Drop)]
+pub struct Ring {
+    block: Vec<u8>,
+    start: usize,
+    len: usize,
+    ghost inside: { (start ≤ length block) × (len ≤ length block) },
+}
+
+impl Model for Ring {
+    ghost Value = { specs.Queue };
+    ghost Ring = { λ block start len. record { room = length block; bytes = specs.content block start len; } };
+}
+
+impl Ring {
+    pub fn new(room: usize) -> Ring
+        ensures { result ≡ record { room = room; bytes = []; } }
+    {
+        Ring { block: vec![0; room], start: 0, len: 0 }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.bytes }
+    {
+        self.len
+    }
+
+    pub fn room(&self) -> usize
+        ensures value { result ≡ self.now.room }
+        ensures enough { length self.now.bytes ≤ self.now.room }
+    {
+        self.block.len()
+    }
+
+    /// Adds bytes at the end.
+    pub fn append(&mut self, more: &[u8])
+        requires { length self.old.bytes + length more.now ≤ self.old.room }
+        ensures { self.new ≡ record { room = self.old.room; bytes = self.old.bytes ++ more.now; } }
+    {
+        let end = place(self.start, self.len, self.block.len());
+        let first = more.len().min(self.block.len() - end);
+        self.block[end..end + first].copy_from_slice(&more[..first]);
+        self.block[..more.len() - first].copy_from_slice(&more[first..]);
+        self.len += more.len();
+    }
+
+    /// Drops bytes at the front.
+    pub fn skip(&mut self, count: usize)
+        requires { count ≤ length self.old.bytes }
+        ensures { self.new ≡ record { room = self.old.room; bytes = drop count self.old.bytes; } }
+    {
+        self.start = place(self.start, count, self.block.len());
+        self.len -= count;
+    }
+
+    /// Copies `count` bytes from the position `at`.
+    pub fn read(&self, at: usize, count: usize) -> Vec<u8>
+        requires { at + count ≤ length self.now.bytes }
+        ensures { result ≡ take count (drop at self.now.bytes) }
+    {
+        let begin = place(self.start, at, self.block.len());
+        let first = count.min(self.block.len() - begin);
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.block[begin..begin + first]);
+        out.extend_from_slice(&self.block[..count - first]);
+        out
+    }
+}
+
+/// Where the byte `at` of the queue is in the block.
+fn place(start: usize, at: usize, room: usize) -> usize
+    requires { (start ≤ room) × (at ≤ room) × (2 * room < 2 ^ 64) }
+    ensures value { result ≡ specs.place start at room }
+    ensures inside { result ≤ room }
+{
+    if at < room - start {
+        start + at
+    } else {
+        at - (room - start)
+    }
+}

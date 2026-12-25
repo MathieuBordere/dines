@@ -1,0 +1,7 @@
+//! Remembers answers in a fixed amount of memory.
+
+#![targets("x86_64-linux")]
+
+mod ring;
+
+pub use ring::Ring;

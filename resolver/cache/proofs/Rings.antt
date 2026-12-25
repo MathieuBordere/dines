@@ -1,0 +1,296 @@
+-- What a block holds after writing to it. Nothing here mentions the program.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Ring use content, place
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
+from native.List use drop, elements, ext_get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length,
+    length-append, length-drop, length-take, lengths, take, take-take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {start at room : ℕ} where
+  unfolding place if◌then◌else◌
+
+  pub place_before : at < room - start → place start at room ≡ start + at
+  place_before is = let right : at <? room - start ≡ true = grind only is in rw right refl
+
+  pub place_after : room - start ≤ at → place start at room ≡ at - (room - start)
+  place_after is = let wrong : at <? room - start ≡ false = grind only is in rw wrong refl
+
+pub nothing : (block : List ℕ) (start : ℕ) → content block start 0 ≡ []
+unfolding content
+nothing _ _ = refl
+
+mod _ (block : List ℕ) (start : ℕ) (inside : start ≤ length block) where
+  unfolding content
+
+  pub content_size : (len : ℕ) → len ≤ length block → length (content block start len) ≡ len
+  content_size len small =
+      omega (length-take len (drop start block ++ take start block), length-append (drop start block) (take start block),
+        length-drop start block, length-take start block, inside, small)
+
+  -- The byte `i` of the queue.
+  pub at_content : (len i : ℕ) → len ≤ length block → i < len
+      → get_or (content block start len) i 0 ≡ get_or block (place start i (length block)) 0
+  at_content len i small below =
+      let cases : (i < length block - start) ⊎ (length block - start ≤ i) = omega in
+      elim cases [
+        | inl before ↦ rw (place_before before) (grind (elements, lengths, inside, small, below, before))
+        | inr after ↦ rw (place_after after) (grind (elements, lengths, inside, small, below, after))
+      ]
+
+place_twice : (start skipped i room : ℕ) → start ≤ room → skipped + i < room
+    → place (place start skipped room) i room ≡ place start (skipped + i) room
+place_twice start skipped i room inside below =
+    let one : (skipped < room - start) ⊎ (room - start ≤ skipped) = omega in
+    let two : (skipped + i < room - start) ⊎ (room - start ≤ skipped + i) = omega in
+    elim one [
+      | inl early ↦ rw (place_before {start = start} early) (elim two [
+        | inl before ↦ place_before {start = start + skipped} (omega (before, inside)) ∙ omega ∙ sym (place_before before)
+        | inr after ↦ place_after {start = start + skipped} (omega (after, inside)) ∙ omega (after, inside, early)
+            ∙ sym (place_after after)
+      ])
+      | inr late ↦ rw (place_after {start = start} late)
+          (place_before {start = skipped - (room - start)} (omega (late, inside, below)) ∙ omega (late, inside)
+          ∙ sym (place_after {start = start} (omega late)))
+    ]
+
+place_inside : (start at room : ℕ) → start ≤ room → at < room → place start at room < room
+place_inside start at room inside below =
+    let cases : (at < room - start) ⊎ (room - start ≤ at) = omega in
+    elim cases [
+      | inl before ↦ rw (place_before before) (omega (before, inside))
+      | inr after ↦ rw (place_after after) (omega (after, inside, below))
+    ]
+
+pub place_fits : (start at room : ℕ) → start ≤ room → at ≤ room → place start at room ≤ room
+place_fits start at room inside fits =
+    let cases : (at < room - start) ⊎ (room - start ≤ at) = omega in
+    elim cases [
+      | inl before ↦ rw (place_before before) (omega (before, inside))
+      | inr after ↦ rw (place_after after) (omega (after, inside, fits))
+    ]
+
+mod _ (block : List ℕ) (start len : ℕ) (inside : start ≤ length block) (small : len ≤ length block) where
+  pub skipped : (count : ℕ) → count ≤ len
+      → content block (place start count (length block)) (len - count) ≡ drop count (content block start len)
+  skipped count enough =
+      let from = place start count (length block) in
+      let from_inside = place_fits start count (length block) inside (omega (enough, small)) in
+      let size_new = content_size block from from_inside (len - count) (omega small) in
+      let size_old = content_size block start inside len small in
+      ext_get_or 0 (content block from (len - count)) (drop count (content block start len))
+        (size_new ∙ sym (length-drop count (content block start len) ∙ ap (λ n. n - count) size_old))
+        λ i below.
+          let short : i < len - count = omega (below, size_new) in
+          at_content block from from_inside (len - count) i (omega small) short
+          ∙ ap (λ p. get_or block p 0) (place_twice start count i (length block) inside (omega (short, small)))
+          ∙ sym (at_content block start inside len (count + i) small (omega short))
+          ∙ sym (get_or-drop count (content block start len) i 0)
+
+  -- The two pieces that `read` copies.
+  pub copied : (at count : ℕ) → at + count ≤ len
+      → (from : ℕ) → from ≡ place start at (length block)
+      → (first : ℕ) → first ≡ min count (length block - from)
+      → take first (drop from block) ++ take (count - first) block ≡ take count (drop at (content block start len))
+  copied at count enough from from_is first first_is =
+      let size_old = content_size block start inside len small in
+      let from_fits : from ≤ length block =
+        rw (sym from_is) at (place_fits start at (length block) inside (omega (enough, small))) in
+      let size_new : length (take first (drop from block) ++ take (count - first) block) ≡ count =
+        omega (length-append (take first (drop from block)) (take (count - first) block),
+          length-take first (drop from block), length-drop from block, length-take (count - first) block,
+          first_is, from_fits, enough, small) in
+      let size_piece : length (take first (drop from block)) ≡ first =
+        omega (length-take first (drop from block), length-drop from block, first_is, from_fits) in
+      ext_get_or 0 _ _
+        (size_new ∙ sym (length-take count (drop at (content block start len))
+          ∙ omega (length-drop at (content block start len), size_old, enough)))
+        λ i below.
+          let short : i < count = omega (below, size_new) in
+          let cases : (i < first) ⊎ (first ≤ i) = omega in
+          let right : get_or (take count (drop at (content block start len))) i 0
+              ≡ get_or block (place from i (length block)) 0 =
+            get_or-take count (drop at (content block start len)) i 0 short
+            ∙ get_or-drop at (content block start len) i 0
+            ∙ at_content block start inside len (at + i) small (omega (short, enough))
+            ∙ ap (λ p. get_or block p 0) (sym (place_twice start at i (length block) inside (omega (short, enough, small)))
+              ∙ ap (λ p. place p i (length block)) (sym from_is)) in
+          elim cases [
+            | inl one ↦
+                let whole : place from i (length block) ≡ from + i = place_before (omega (one, first_is, from_fits)) in
+                get_or-append (take first (drop from block)) (take (count - first) block) 0 i (omega (one, size_piece))
+                ∙ get_or-take first (drop from block) i 0 one ∙ get_or-drop from block i 0
+                ∙ ap (λ p. get_or block p 0) (sym whole) ∙ sym right
+            | inr two ↦
+                let far : length block - from ≤ i = omega (two, first_is, short) in
+                let same : first ≡ length block - from = omega (two, first_is, short) in
+                let whole : place from i (length block) ≡ i - first =
+                  place_after far ∙ ap (λ n. i - n) (sym same) in
+                get_or-append_right (take first (drop from block)) (take (count - first) block) 0 i (omega (two, size_piece))
+                ∙ ap (λ n. get_or (take (count - first) block) (i - n) 0) size_piece
+                ∙ get_or-take (count - first) block (i - first) 0 (omega (short, two))
+                ∙ ap (λ p. get_or block p 0) (sym whole) ∙ sym right
+          ]
+
+-- ---- Writing
+
+-- Writes `piece` over what is at `from`.
+abbrev pub over : (from : ℕ) (piece block : List ℕ) → List ℕ
+over from piece block = take from block ++ piece ++ drop (from + length piece) block
+
+mod _ (from : ℕ) (piece block : List ℕ) (fits : from + length piece ≤ length block) where
+  pub over_size : length (over from piece block) ≡ length block
+  over_size = grind (lengths, fits)
+
+  pub over_before : (i : ℕ) → i < from → get_or (over from piece block) i 0 ≡ get_or block i 0
+  over_before i is = grind (elements, lengths, fits, is)
+
+  pub over_there : (i : ℕ) → from ≤ i → i < from + length piece → get_or (over from piece block) i 0 ≡ get_or piece (i - from) 0
+  over_there i least most = grind (elements, lengths, fits, least, most)
+
+  pub over_after : (i : ℕ) → from + length piece ≤ i → get_or (over from piece block) i 0 ≡ get_or block i 0
+  over_after i is = grind (elements, lengths, fits, is)
+
+mod _ (block more : List ℕ) (start len : ℕ) (inside : start ≤ length block)
+    (fits : len + length more ≤ length block)
+    (from : ℕ) (from_is : from ≡ place start len (length block))
+    (first : ℕ) (first_is : first ≡ min (length more) (length block - from)) where
+  abbrev one : List ℕ
+  one = over from (take first more) block
+
+  abbrev pub two : List ℕ
+  two = over 0 (drop first more) one
+
+  from_fits : from ≤ length block
+  from_fits = rw (sym from_is) at (place_fits start len (length block) inside (omega fits))
+
+  first_size : length (take first more) ≡ first
+  first_size = omega (length-take first more, first_is)
+
+  second_size : length (drop first more) ≡ length more - first
+  second_size = length-drop first more
+
+  one_fits : from + length (take first more) ≤ length block
+  one_fits = omega (first_size, first_is, from_fits)
+
+  one_size : length one ≡ length block
+  one_size = over_size from (take first more) block one_fits
+
+  two_fits : 0 + length (drop first more) ≤ length one
+  two_fits = omega (second_size, one_size, fits)
+
+  pub two_size : length two ≡ length block
+  two_size = over_size 0 (drop first more) one two_fits ∙ one_size
+
+  -- Where `from` is, and whether the second piece is empty.
+  shape : ((from ≡ start + len) × (len < length block - start))
+      ⊎ ((from ≡ len - (length block - start)) × (length block - start ≤ len) × (first ≡ length more))
+  shape =
+      let cases : (len < length block - start) ⊎ (length block - start ≤ len) = omega in
+      elim cases [
+        | inl before ↦ inl (from_is ∙ place_before before, before)
+        | inr after ↦
+            let is = from_is ∙ place_after after in
+            inr (is, after, omega (is, first_is, fits, inside, after))
+      ]
+
+  kept : (i : ℕ) → i < len → get_or two (place start i (length block)) 0 ≡ get_or block (place start i (length block)) 0
+  kept i below =
+      let p = place start i (length block) in
+      let where_p : ((p ≡ start + i) × (i < length block - start)) ⊎ ((p ≡ i - (length block - start)) × (length block - start ≤ i)) =
+        elim (cases i) [ | inl before ↦ inl (place_before before, before) | inr after ↦ inr (place_after after, after) ] in
+      let far : 0 + length (drop first more) ≤ p =
+        elim shape [
+          | inl s ↦ elim where_p [
+            | inl w ↦ omega (s, w, second_size, first_is, fits, inside)
+            | inr w ↦ absurd (omega (s, w, below))
+          ]
+          | inr s ↦ omega (s, second_size)
+        ] in
+      let apart : (p < from) ⊎ (from + length (take first more) ≤ p) =
+        elim shape [
+          | inl s ↦ elim where_p [ | inl w ↦ inl (omega (s, w, below)) | inr w ↦ absurd (omega (s, w, below)) ]
+          | inr s ↦ elim where_p [
+            | inl w ↦ inr (omega (s, w, first_size, fits, inside))
+            | inr w ↦ inl (omega (s, w, below))
+          ]
+        ] in
+      over_after 0 (drop first more) one two_fits p far
+      ∙ elim apart [
+        | inl before ↦ over_before from (take first more) block one_fits p before
+        | inr after ↦ over_after from (take first more) block one_fits p after
+      ]
+    where
+      cases : (i : ℕ) → (i < length block - start) ⊎ (length block - start ≤ i)
+      cases i = omega
+
+  added : (i : ℕ) → i < length more → get_or two (place start (len + i) (length block)) 0 ≡ get_or more i 0
+  added i below =
+      let which : (i < first) ⊎ (first ≤ i) = omega in
+      let there : place start (len + i) (length block) ≡ place from i (length block) =
+        sym (place_twice start len i (length block) inside (omega (below, fits))) ∙ ap (λ p. place p i (length block)) (sym from_is) in
+      elim which [
+        | inl early ↦
+            let p_is : place from i (length block) ≡ from + i = place_before (omega (early, first_is, from_fits)) in
+            let far : 0 + length (drop first more) ≤ from + i =
+              elim shape [
+                | inl s ↦ omega (s, second_size, first_is, fits, inside)
+                | inr s ↦ omega (s, second_size)
+              ] in
+            ap (λ p. get_or two p 0) (there ∙ p_is)
+            ∙ over_after 0 (drop first more) one two_fits (from + i) far
+            ∙ over_there from (take first more) block one_fits (from + i) omega (omega (first_size, early))
+            ∙ ap (λ n. get_or (take first more) n 0) omega
+            ∙ get_or-take first more i 0 early
+        | inr late ↦
+            let first_all : first ≡ length block - from = omega (first_is, late, below) in
+            let p_is : place from i (length block) ≡ i - first =
+              place_after (omega (late, first_all)) ∙ ap (λ n. i - n) (sym first_all) in
+            ap (λ p. get_or two p 0) (there ∙ p_is)
+            ∙ over_there 0 (drop first more) one two_fits (i - first) omega (omega (second_size, late, below))
+            ∙ get_or-drop first more (i - first - 0) 0
+            ∙ ap (λ n. get_or more n 0) (omega late)
+      ]
+
+  pub appended : content two start (len + length more) ≡ content block start len ++ more
+  appended =
+      let old_size = content_size block start inside len (omega fits) in
+      let inside_two : start ≤ length two = omega (inside, two_size) in
+      let fits_two : len + length more ≤ length two = omega (fits, two_size) in
+      let new_size = content_size two start inside_two (len + length more) fits_two in
+      ext_get_or 0 _ _ (new_size ∙ sym (length-append (content block start len) more ∙ ap (λ n. n + length more) old_size))
+        λ i below.
+          let short : i < len + length more = omega (below, new_size) in
+          let which : (i < len) ⊎ (len ≤ i) = omega in
+          at_content two start inside_two (len + length more) i fits_two short
+          ∙ ap (λ n. get_or two (place start i n) 0) two_size
+          ∙ elim which [
+            | inl old ↦
+                kept i old ∙ sym (at_content block start inside len i (omega fits) old)
+                ∙ sym (get_or-append (content block start len) more 0 i (omega (old, old_size)))
+            | inr new ↦
+                let split : i ≡ len + (i - len) = omega new in
+                ap (λ n. get_or two (place start n (length block)) 0) split
+                ∙ added (i - len) (omega (new, short))
+                ∙ ap (λ n. get_or more (i - n) 0) (sym old_size)
+                ∙ sym (get_or-append_right (content block start len) more 0 i (omega (new, old_size)))
+          ]
+
+  -- The same, as the code writes it.
+  pub written : (new_one new_two : List ℕ)
+      → new_one ≡ take from (take (from + first) block) ++ take first more ++ drop (from + first) block
+      → new_two ≡ drop first more ++ drop (length more - first) new_one
+      → new_two ≡ two
+  written new_one new_two one_is two_is =
+      let shorter : min from (from + first) ≡ from = omega in
+      let same : new_one ≡ one =
+        one_is
+        ∙ ap (λ l. l ++ take first more ++ drop (from + first) block)
+            (take-take from (from + first) block ∙ ap (λ n. take n block) shorter)
+        ∙ ap (λ n. take from block ++ take first more ++ drop (from + n) block) (sym first_size) in
+      let rest : length more - first ≡ 0 + length (drop first more) = omega second_size in
+      two_is ∙ ap (λ l. drop first more ++ drop (length more - first) l) same
+      ∙ ap (λ n. drop first more ++ drop n one) rest

@@ -1,0 +1,186 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ring {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.cache.crate.needs {𝓁} as needs
+from Prim.Native.Nat use min, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.cache.crate.proofs.Rings use content_size, nothing, place_after, place_before, appended, copied, skipped, two, two_size, written
+from Rattle.cache.specs.Ring use content, place
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from native.List use drop, drop-take, length, take
+from std.Logic use inl, inr
+from std.List use [], ◌++◌
+from Rattle.core.specs.Sequences.Slice use between
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ring-place-returns : needs.ring-place-returns-goal
+ring-place-returns known = 
+    elim known.if-at-room.branch [
+      | inl way ↦ way.value-is ∙ sym (place_before way.if-at-room.is)
+      | inr way ↦ way.value-is ∙ sym (place_after way.if-at-room.is)
+    ]
+
+pub ring-impl-Ring-new-returns : needs.ring-impl-Ring-new-returns-goal
+ring-impl-Ring-new-returns known =
+    let size = known.vec!from_zero.ensures.len in
+    λ i. record { room = size i; bytes = nothing known.vec!from_zero.result 0 i; }
+
+pub ring-impl-Ring-len-returns : needs.ring-impl-Ring-len-returns-goal
+ring-impl-Ring-len-returns known =
+    rw known.fields_of-self.is (sym (content_size known.fields_of-self.block known.fields_of-self.start known.invariant_of-self.inside.0
+      known.fields_of-self.len known.invariant_of-self.inside.1))
+
+pub ring-impl-Ring-room-returns-clause-enough : needs.ring-impl-Ring-room-returns-clause-enough-goal
+ring-impl-Ring-room-returns-clause-enough known =
+    rw known.fields_of-self.is
+      (omega (known.invariant_of-self.inside.1, content_size known.fields_of-self.block known.fields_of-self.start known.invariant_of-self.inside.0
+      known.fields_of-self.len known.invariant_of-self.inside.1))
+
+pub ring-impl-Ring-append-invariant_of-self : needs.ring-impl-Ring-append-invariant_of-self-goal
+ring-impl-Ring-append-invariant_of-self known =
+    let block = known.fields_of-self.block in
+    let start = known.fields_of-self.start in
+    let len = known.fields_of-self.len in
+    let more = known.args.more.now in
+    let inside = known.invariant_of-self.inside in
+    let fits : len + length more ≤ length block =
+      omega (rw known.fields_of-self.is at known.requires, content_size block start inside.0 len inside.1) in
+    let from = known.place-end.ensures.value ∙ ap (place start len) known.len.ensures.value in
+    let first = known.min-first.ensures.value
+      ∙ ap (λ n. min n (known.len-3.result - known.place-end.result)) known.len-2.ensures.value
+      ∙ ap (λ n. min (length more) (n - known.place-end.result)) known.len-3.ensures.value in
+    let one = sym known.deref_mut.ensures.after ∙ known.index.ensures.value.1
+      ∙ ap (λ l. take known.place-end.result (take (known.place-end.result + known.min-first.result) l)
+            ++ known.index.result.new ++ drop (known.place-end.result + known.min-first.result) l)
+          known.deref_mut.ensures.before
+      ∙ ap (λ l. take known.place-end.result (take (known.place-end.result + known.min-first.result) block)
+            ++ l ++ drop (known.place-end.result + known.min-first.result) block)
+          (known.copy_from_slice.ensures.value ∙ known.index-2.ensures.value) in
+    let after = sym known.deref_mut-2.ensures.after ∙ known.index-3.ensures.value.1
+      ∙ ap (λ l. l ++ drop (known.len-4.result - known.min-first.result) known.deref_mut-2.result.old)
+          (known.copy_from_slice-2.ensures.value ∙ known.index-4.ensures.value)
+      ∙ ap (λ l. drop known.min-first.result more ++ drop (known.len-4.result - known.min-first.result) l)
+          known.deref_mut-2.ensures.before
+      ∙ ap (λ n. drop known.min-first.result more ++ drop (n - known.min-first.result) known.borrow-deref_mut.new)
+          known.len-4.ensures.value in
+    let is = written block more start len inside.0 fits known.place-end.result from known.min-first.result first
+      known.borrow-deref_mut.new known.borrow-deref_mut-2.new one after in
+    let size = ap length is
+      ∙ two_size block more start len inside.0 fits known.place-end.result from known.min-first.result first in
+    record { inside = (omega (size, inside.0), omega (size, known.len-5.ensures.value, fits)); }
+
+pub ring-impl-Ring-append-returns : needs.ring-impl-Ring-append-returns-goal
+ring-impl-Ring-append-returns known =
+    let block = known.fields_of-self.block in
+    let start = known.fields_of-self.start in
+    let len = known.fields_of-self.len in
+    let more = known.args.more.now in
+    let inside = known.invariant_of-self.inside in
+    let fits : len + length more ≤ length block =
+      omega (rw known.fields_of-self.is at known.requires, content_size block start inside.0 len inside.1) in
+    let from = known.place-end.ensures.value ∙ ap (place start len) known.len.ensures.value in
+    let first = known.min-first.ensures.value
+      ∙ ap (λ n. min n (known.len-3.result - known.place-end.result)) known.len-2.ensures.value
+      ∙ ap (λ n. min (length more) (n - known.place-end.result)) known.len-3.ensures.value in
+    let one = sym known.deref_mut.ensures.after ∙ known.index.ensures.value.1
+      ∙ ap (λ l. take known.place-end.result (take (known.place-end.result + known.min-first.result) l)
+            ++ known.index.result.new ++ drop (known.place-end.result + known.min-first.result) l)
+          known.deref_mut.ensures.before
+      ∙ ap (λ l. take known.place-end.result (take (known.place-end.result + known.min-first.result) block)
+            ++ l ++ drop (known.place-end.result + known.min-first.result) block)
+          (known.copy_from_slice.ensures.value ∙ known.index-2.ensures.value) in
+    let after = sym known.deref_mut-2.ensures.after ∙ known.index-3.ensures.value.1
+      ∙ ap (λ l. l ++ drop (known.len-4.result - known.min-first.result) known.deref_mut-2.result.old)
+          (known.copy_from_slice-2.ensures.value ∙ known.index-4.ensures.value)
+      ∙ ap (λ l. drop known.min-first.result more ++ drop (known.len-4.result - known.min-first.result) l)
+          known.deref_mut-2.ensures.before
+      ∙ ap (λ n. drop known.min-first.result more ++ drop (n - known.min-first.result) known.borrow-deref_mut.new)
+          known.len-4.ensures.value in
+    let is = written block more start len inside.0 fits known.place-end.result from known.min-first.result first
+      known.borrow-deref_mut.new known.borrow-deref_mut-2.new one after in
+    let size = ap length is
+      ∙ two_size block more start len inside.0 fits known.place-end.result from known.min-first.result first in
+    let bytes = ap (λ l. content l start (len + known.len-5.result)) is
+      ∙ ap (λ n. content (two block more start len inside.0 fits known.place-end.result from known.min-first.result first)
+            start (len + n)) known.len-5.ensures.value
+      ∙ appended block more start len inside.0 fits known.place-end.result from known.min-first.result first in
+    rw (known.fields_of-self.is, known.end-self) λ i. record { room = size i; bytes = bytes i; }
+
+pub ring-impl-Ring-skip-returns : needs.ring-impl-Ring-skip-returns-goal
+ring-impl-Ring-skip-returns known =
+    rw (known.fields_of-self.is, known.end-self) 
+      (let count = known.args.count in
+        let start = known.fields_of-self.start in
+        let len = known.fields_of-self.len in
+        let inside = known.invariant_of-self.inside in
+        let size = content_size known.fields_of-self.block start inside.0 len inside.1 in
+        let enough : count ≤ len = omega (size, rw known.fields_of-self.is at known.requires) in
+        let from = known.place-start.ensures.value ∙ ap (place start count) known.len.ensures.value in
+        ap (λ l. record { room = length known.fields_of-self.block; bytes = l; })
+          (ap (λ p. content known.fields_of-self.block p (len - count)) from
+          ∙ skipped known.fields_of-self.block start len inside.0 inside.1 count enough))
+
+pub ring-impl-Ring-read-returns : needs.ring-impl-Ring-read-returns-goal
+ring-impl-Ring-read-returns known =
+    let size : length known.args.self.now.bytes ≡ known.fields_of-self.len =
+      rw known.fields_of-self.is
+        (content_size known.fields_of-self.block known.fields_of-self.start known.invariant_of-self.inside.0
+          known.fields_of-self.len known.invariant_of-self.inside.1) in
+    let from = known.place-begin.ensures.value
+      ∙ ap (λ n. place known.fields_of-self.start known.args.at n) known.len.ensures.value in
+    let first = known.min-first.ensures.value
+      ∙ ap (λ n. min known.args.count (n - known.place-begin.result)) known.len-2.ensures.value in
+    let one = equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. l ++ known.index.result.now) known.new-out.ensures.value ∙ known.index.ensures.value in
+    let two = known.index-2.ensures.value in
+    let block = known.fields_of-self.block in
+    let shorter : known.place-begin.result + known.min-first.result - known.place-begin.result ≡ known.min-first.result = omega in
+    let whole = ap (λ l. between l known.place-begin.result (known.place-begin.result + known.min-first.result))
+      known.deref.ensures.value
+      ∙ drop-take known.place-begin.result (known.place-begin.result + known.min-first.result) block
+      ∙ ap (λ n. take n (drop known.place-begin.result block)) shorter in
+    rw known.fields_of-self.is
+      (equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ l. l ++ known.index-2.result.now) (one ∙ whole)
+      ∙ ap (λ l. take known.min-first.result (drop known.place-begin.result block) ++ l)
+          (two ∙ ap (take (known.args.count - known.min-first.result)) known.deref-2.ensures.value)
+      ∙ copied block known.fields_of-self.start known.fields_of-self.len known.invariant_of-self.inside.0
+          known.invariant_of-self.inside.1 known.args.at known.args.count (omega (size, known.requires))
+          known.place-begin.result from known.min-first.result first)
+
+-- ---- What the calls need
+
+pub ring-impl-Ring-skip-place-start-requires : needs.ring-impl-Ring-skip-place-start-requires-goal
+ring-impl-Ring-skip-place-start-requires known =
+    let inside = known.invariant_of-self.inside in
+    let size : length known.args.self.old.bytes ≡ known.fields_of-self.len =
+      rw known.fields_of-self.is
+        (content_size known.fields_of-self.block known.fields_of-self.start inside.0 known.fields_of-self.len inside.1) in
+    let room = known.len.ensures.value in
+    let large = known.ranges-fields_of-self.self-block-facts.0 in
+    (omega (room, inside), omega (room, inside, size, known.requires), grind_qf)
+
+pub ring-impl-Ring-skip-overflow_sub-len : needs.ring-impl-Ring-skip-overflow_sub-len-goal
+ring-impl-Ring-skip-overflow_sub-len known =
+    let size : length known.args.self.old.bytes ≡ known.fields_of-self.len =
+      rw known.fields_of-self.is
+        (content_size known.fields_of-self.block known.fields_of-self.start known.invariant_of-self.inside.0
+          known.fields_of-self.len known.invariant_of-self.inside.1) in
+    omega (size, known.requires)
+
+pub ring-impl-Ring-read-place-begin-requires : needs.ring-impl-Ring-read-place-begin-requires-goal
+ring-impl-Ring-read-place-begin-requires known =
+    let inside = known.invariant_of-self.inside in
+    let size : length known.args.self.now.bytes ≡ known.fields_of-self.len =
+      rw known.fields_of-self.is
+        (content_size known.fields_of-self.block known.fields_of-self.start inside.0 known.fields_of-self.len inside.1) in
+    let room = known.len.ensures.value in
+    let large = known.ranges-fields_of-self.self-block-facts.0 in
+    (omega (room, inside), omega (room, inside, size, known.requires), grind_qf)
+
+pub ring-impl-Ring-read-index-2-requires : needs.ring-impl-Ring-read-index-2-requires-goal
+ring-impl-Ring-read-index-2-requires known =
+    let size : length known.args.self.now.bytes ≡ known.fields_of-self.len =
+      rw known.fields_of-self.is
+        (content_size known.fields_of-self.block known.fields_of-self.start known.invariant_of-self.inside.0
+          known.fields_of-self.len known.invariant_of-self.inside.1) in
+    let whole : length known.deref-2.result.now ≡ length known.fields_of-self.block = ap length known.deref-2.ensures.value in
+    omega (size, whole, known.requires, known.invariant_of-self.inside.1)
