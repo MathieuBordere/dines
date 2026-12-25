@@ -1,6 +1,6 @@
 # Proposal: bring the contract in line with recent RFCs
 
-**Status:** for review. Nothing frozen has changed yet. The owner has to approve this first, because it changes the contract, the harness and some test cases.
+**Status:** reviewed, waiting for the owner. Nothing frozen has changed yet. The owner has to approve this first, because it changes the contract, the harness and some test cases.
 
 ## Why
 
@@ -19,7 +19,7 @@ New text for the table of settings:
 
 > | `sha1-signatures` | `yes` to validate signatures of algorithms 5 and 7 (RFC 9905) | `no` |
 
-**What "unsupported" means** follows from the contract as it is: DS records for these algorithms are ignored. A domain with only such records counts as unsigned. If it also has a supported one, it needs a valid signature of that kind. Trust anchors are treated the same way, as the frozen scenario `own/dsa_unsigned` already requires for DSA.
+**What "unsupported" means** follows from the contract as it is: DS records for these algorithms are ignored. A domain with only such records counts as unsigned. If it also has a supported one, it needs a valid signature of that kind. Trust anchors for these algorithms are ignored too, and are not a mistake in the configuration, as the frozen scenario `own/dsa_unsigned` already requires for DSA.
 
 **What stays:** SHA-1 as a *digest* in DS records, which RFC 9904 (section 3) still recommends validating, and SHA-1 in NSEC3, which has no other hash.
 
@@ -33,42 +33,42 @@ The price is one more setting, and code for SHA-1 signatures that normally isn't
 ## The changes to the tests
 
 1. The harness knows the new setting. It turns it on for all scenarios, whose files stay byte for byte the same, and for the two cases about algorithms 5 and 7.
-2. Two new cases, both without the setting:
-   - `algorithm/SHA-1-signatures-do-not-count-unless-the-configuration-says-so`: a correctly signed domain gets an answer that isn't marked as authenticated, and a forged record with a wrong signature is passed on, as for any unsigned domain.
+2. Three new cases, all without the setting:
+   - `algorithm/SHA-1-signatures-do-not-count-unless-the-configuration-says-so`: a correctly signed domain gets an answer that isn't marked as authenticated, and a forged record with a wrong signature is passed on without that mark, as for any unsigned domain.
    - `algorithm/a-SHA-1-signature-does-not-replace-a-supported-one`: the parent promises a SHA-1 key and a supported one, but the domain only signs with SHA-1. The answer is SERVFAIL.
-3. Two deliberate mistakes that these cases have to catch: the new `validate-sha1`, and the existing `accept-bogus`.
-4. `cache/a-repaired-signature-is-noticed` waits 301 seconds instead of 61 minutes.
-5. `cache/missing-names-are-forgotten-within-a-day` waits 3 hours and 1 minute instead of 25 hours, and gets the name `…-within-three-hours`.
-6. The container image gets a second build of Unbound, with its own option `--disable-sha1`. Neither reference can switch SHA-1 off while running.
-7. The test plan, the checksums and the CI check move to the new tag.
+   - `algorithm/a-trust-anchor-for-SHA-1-signatures-is-ignored-unless-the-configuration-says-so`: with only such an anchor, for a key that the root doesn't have, answers arrive without the mark.
+3. A new deliberate mistake, `validate-sha1`, which all three have to catch. The second also has to catch the existing `accept-bogus`.
+4. `client/mistakes-in-the-configuration-are-reported` also tries `sha1-signatures maybe`, which is refused, and `sha1-signatures no`, which is accepted.
+5. `cache/a-repaired-signature-is-noticed` waits 301 seconds instead of 61 minutes.
+6. `cache/missing-names-are-forgotten-within-a-day` waits 3 hours and 1 minute instead of 25 hours, and gets the name `…-within-three-hours`.
+7. The container image gets a second build of Unbound, with its own option `--disable-sha1`. Neither reference can switch SHA-1 off while running.
+8. The test plan, the checksums and the CI check move to the new tag.
 
 There is no new test for short RSA/SHA-512 keys.
 
 ## Known weak spots
 
-- **Only Unbound checks the two new cases and the 3-hour case.** Knot Resolver has no option for SHA-1, and keeps missing names longer. These become exceptions, which the test plan allows if the other reference passes.
-- **The special build of Unbound also loses SHA-1 digests.** It is therefore an extra variant of Unbound. A test counts as passed if any variant passes, as is already the case for the two we have.
-- **No case uses a trust anchor with algorithm 5 or 7 while the setting is off.**
+- **Only Unbound checks the three new cases and the 3-hour case.** Knot Resolver has no option for SHA-1, and keeps missing names longer. These become exceptions, which the test plan allows if the other reference passes.
+- **The special build of Unbound also loses SHA-1 digests.** It is therefore an extra variant of Unbound. A test counts as passed if any variant passes, as is already the case for the two we have. So this variant could hide a mistake in a later test that needs SHA-1 digests. The present tests for them pass on Knot Resolver too.
 
 ## Trial
 
 The test changes were tried on a copy of the repository, on ARM. [CONTRACT-CHANGE.patch](CONTRACT-CHANGE.patch) is exactly what ran there. It leaves out the texts of the contract and the test plan, the checksums and the CI check.
 
-- **Whole suite on both references:** passed, with 572 passes and 34 skipped exceptions (17 for each reference).
-- **Deliberate mistakes:** all 134 were caught, and all 112 controls without a mistake passed.
-- **SHA-1 signatures off:** the first new case passes only on the special build of Unbound. The two normal variants fail it, as they should. The second also passes on the strict variant, which demands a signature for every promised algorithm.
+- **Whole suite on both references:** passed, with 573 passes and 35 skipped exceptions: 17 for Unbound, 18 for Knot Resolver.
+- **Deliberate mistakes:** all 136 were caught, and all 113 controls without a mistake passed.
+- **SHA-1 signatures off:** the first and third new case pass only on the special build of Unbound. The two normal variants fail them, as they should. The second also passes on the strict variant, which demands a signature for every promised algorithm.
 - **5 minutes:** both references already meet this limit.
 - **3 hours:** Unbound meets it, Knot Resolver doesn't.
 
 Not done yet: a run on x86-64.
 
-## Questions for the reviewer
+## Settled in the review
 
-1. Is `no` the right default, and is it right that such domains then count as unsigned without a warning in the log?
-2. Is 3 hours right for all missing names, or only for NSEC and NSEC3 records? RFC 9077 speaks of the latter; RFC 2308 calls one to three hours sensible for all.
-3. RFC 9520 gives its 5 minutes only "as guidance" for failed validation. Is it right to make that a hard limit?
-4. Do the new cases need to cover a trust anchor with algorithm 5 or 7 too?
-5. Does anything in the 57 scenarios depend on the default, so that turning the setting on hides a mistake?
+- **Off by default, without a warning per domain.** Otherwise anybody could fill the log.
+- **3 hours for all missing names and types.** RFC 2308 calls one to three hours sensible for all of them, and Unbound keeps them for at most 1 hour by default.
+- **5 minutes as a hard limit** for data that failed validation, although RFC 9520 only gives it as guidance. Both references meet it.
+- **The scenarios hide nothing.** None of the 132 expects algorithm 5 or 7 to be unsupported. DSA and an unknown algorithm test that.
 
 ## If approved
 

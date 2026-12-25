@@ -1,5 +1,5 @@
 diff --git a/cmd/harness/references.go b/cmd/harness/references.go
-index 2174045..e5b2efa 100644
+index 2174045..7656f33 100644
 --- a/cmd/harness/references.go
 +++ b/cmd/harness/references.go
 @@ -13,7 +13,7 @@ var references = []struct {
@@ -11,13 +11,14 @@ index 2174045..e5b2efa 100644
  	{"Knot", []string{"reference knot"}},
  }
  
-@@ -41,6 +41,9 @@ var exceptions = map[string]map[string]string{
+@@ -41,6 +41,10 @@ var exceptions = map[string]map[string]string{
  		"attack/NSEC3-proof-with-many-salts":                     "sends over 150 queries",
  	},
  	"Knot": {
-+		"algorithm/a-SHA-1-signature-does-not-replace-a-supported-one":             "has no setting for it",
-+		"algorithm/SHA-1-signatures-do-not-count-unless-the-configuration-says-so": "has no setting for it",
-+		"cache/missing-names-are-forgotten-within-three-hours":                     "keeps the denial for longer (RFC 9077, section 3.4)",
++		"algorithm/a-trust-anchor-for-SHA-1-signatures-is-ignored-unless-the-configuration-says-so": "has no setting for it",
++		"algorithm/a-SHA-1-signature-does-not-replace-a-supported-one":                              "has no setting for it",
++		"algorithm/SHA-1-signatures-do-not-count-unless-the-configuration-says-so":                  "has no setting for it",
++		"cache/missing-names-are-forgotten-within-three-hours":                                      "keeps the denial for longer (RFC 9077, section 3.4)",
  		"scenario/dsa_unsigned":                                           "rejects the domain instead of treating it as unsigned (RFC 4035, section 5.2)",
  		"scenario/val_anchor_nx_nosig":                                    "accepts an unproven denial for a domain with its own trust anchor",
  		"proof/NSEC3-a-proof-with-unknown-flags":                          "accepts it, against RFC 5155, section 8.2",
@@ -70,10 +71,10 @@ index 249be54..dce04d6 100644
  COPY reference /usr/local/bin/
  COPY harness /usr/local/bin/
 diff --git a/internal/dnstest/case_algorithms.go b/internal/dnstest/case_algorithms.go
-index f48308f..ba1f77c 100644
+index f48308f..1190e81 100644
 --- a/internal/dnstest/case_algorithms.go
 +++ b/internal/dnstest/case_algorithms.go
-@@ -17,6 +17,26 @@ var AlgorithmCases = slices.Concat(signatureCases(), digestCases(), []Case{
+@@ -17,6 +17,39 @@ var AlgorithmCases = slices.Concat(signatureCases(), digestCases(), []Case{
  	{Name: "a key for another protocol", Run: func(s *Session) {
  		s.flawed(func(k *Key) { k.Protocol = 2 })
  	}},
@@ -87,7 +88,9 @@ index f48308f..ba1f77c 100644
 +			s.Sleep(2 * time.Hour)
 +			// Not even a wrong signature matters then.
 +			s.forge(signedAddr, "www.signed.com.")
-+			s.expectA("www.signed.com.", forged)
++			if m := s.expectA("www.signed.com.", forged); m.Flags&FlagAD != 0 {
++				s.Errorf("algorithm %d: a wrong signature is marked as authenticated: %s", algorithm, m)
++			}
 +			s.Sleep(2 * time.Hour)
 +		}
 +	}},
@@ -97,10 +100,21 @@ index f48308f..ba1f77c 100644
 +		s.rekey(k, k.DS(3600, digestSHA256), NewKey(MustName("signed.com."), KSK).DS(3600, digestSHA256))
 +		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 +	}},
++	{Name: "a trust anchor for SHA-1 signatures is ignored unless the configuration says so",
++		Config: func(_ *World, c *ScenarioConfig) {
++			// The root has no such key, so a resolver that uses the anchor fails.
++			c.TrustAnchors = []string{NewKeyWith(Root, KSK, algRSASHA1).Anchor()}
++		},
++		Final: true, // Nothing is validated here.
++		Run: func(s *Session) {
++			if m := s.expectA("www.signed.com.", signedWWW); m.Flags&FlagAD != 0 {
++				s.Errorf("marked as authenticated: %s", m)
++			}
++		}},
  	{Name: "a signature with more labels than the name", Run: func(s *Session) {
  		s.corrupt(signedAddr, func(m *Msg) {
  			if len(m.Answer) > 0 && m.Answer[0].Type == TypeA {
-@@ -37,7 +57,11 @@ func signatureCases() []Case {
+@@ -37,7 +70,11 @@ func signatureCases() []Case {
  		{"RSASHA1", algRSASHA1}, {"RSASHA1-NSEC3-SHA1", algRSASHA1NSEC3}, {"RSASHA256", algRSASHA256}, {"RSASHA512", algRSASHA512},
  		{"ECDSAP256SHA256", algECDSAP256}, {"ECDSAP384SHA384", algECDSAP384}, {"ED25519", algED25519},
  	} {
@@ -144,6 +158,26 @@ index f452b78..acdbfe9 100644
  		s.expectHonest()
  	}},
  	{Name: "signatures limit the lifetime", Run: func(s *Session) {
+diff --git a/internal/dnstest/case_clients.go b/internal/dnstest/case_clients.go
+index b2caecf..e520c9b 100644
+--- a/internal/dnstest/case_clients.go
++++ b/internal/dnstest/case_clients.go
+@@ -269,13 +269,14 @@ var ClientCases = []Case{
+ 			"bad network":     good + "allow 127.0.0.1/33\n",
+ 			"bad anchor":      good + "trust-anchor . IN DS 1 8\n",
+ 			"bad switch":      good + "ipv6 maybe\n",
++			"bad SHA-1":       good + "sha1-signatures maybe\n",
+ 			"bad size":        good + "cache-bytes lots\n",
+ 		} {
+ 			if status, err := s.Program.StartWith(config, 5*time.Second); err != nil || status == 0 {
+ 				s.Errorf("%s: exit status %d, %v", name, status, err)
+ 			}
+ 		}
+-		if _, err := s.Program.StartWith(good, time.Second); err == nil {
++		if _, err := s.Program.StartWith(good+"sha1-signatures no\n", time.Second); err == nil {
+ 			s.Errorf("a correct configuration was refused")
+ 		}
+ 	}},
 diff --git a/internal/dnstest/program.go b/internal/dnstest/program.go
 index 685157b..170d14f 100644
 --- a/internal/dnstest/program.go
@@ -190,19 +224,21 @@ index 64bb038..1beeb73 100644
  		return nil, err
  	}
 diff --git a/internal/faults/faults.go b/internal/faults/faults.go
-index 1005482..a35349d 100644
+index 1005482..310ef90 100644
 --- a/internal/faults/faults.go
 +++ b/internal/faults/faults.go
-@@ -57,6 +57,8 @@ var All = []Fault{
+@@ -57,6 +57,10 @@ var All = []Fault{
  	{"never-authentic", "unbound", "algorithm/SHA-384-digests"},
  	{"accept-bogus", "unbound", "algorithm/SHA-384-digest-of-another-key"},
  	{"demand-signatures", "unbound", "algorithm/only-an-unknown-digest"},
 +	{"accept-bogus", "unbound-no-sha1", "algorithm/a-SHA-1-signature-does-not-replace-a-supported-one"},
++	{"validate-sha1", "unbound-no-sha1", "algorithm/a-SHA-1-signature-does-not-replace-a-supported-one"},
++	{"validate-sha1", "unbound-no-sha1", "algorithm/a-trust-anchor-for-SHA-1-signatures-is-ignored-unless-the-configuration-says-so"},
 +	{"validate-sha1", "unbound-no-sha1", "algorithm/SHA-1-signatures-do-not-count-unless-the-configuration-says-so"},
  	{"accept-bogus", "unbound", "algorithm/a-key-that-is-not-for-signing-zones"},
  	{"accept-bogus", "unbound", "algorithm/a-key-for-another-protocol"},
  	{"accept-bogus", "unbound", "algorithm/a-signature-with-more-labels-than-the-name"},
-@@ -98,7 +100,7 @@ var All = []Fault{
+@@ -98,7 +102,7 @@ var All = []Fault{
  	{"keep-nothing", "unbound", "cache/answers-are-reused-until-they-expire"},
  	{"keep-nothing", "unbound", "cache/names-match-in-any-case"},
  	{"keep-nothing", "unbound", "cache/missing-types-are-remembered-per-type"},
