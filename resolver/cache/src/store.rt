@@ -32,7 +32,8 @@ impl Store {
     /// Uses `size` bytes, but at most 4 GB.
     pub fn new(size: usize) -> Store
         ensures empty { specs.entries result ≡ [] }
-        ensures memory { result.ring.room + 4 * result.most ≤ size }
+        ensures index { result.most ≡ min size 4294967295 / 64 }
+        ensures memory { result.ring.room + 4 * result.most ≡ min size 4294967295 }
     {
         let size = size.min(PLACES - 1);
         let most = size / BYTES_FOR_EACH;
@@ -92,7 +93,8 @@ impl Store {
                     × (specs.entries self.new
                         ≡ drop n (specs.entries self.old) ++ [ record { key = key.now; value = value.now; } ])
                     × ((m : ℕ) → m < n
-                        → ¬ (specs.HasRoom self.old (drop m (specs.entries self.old)) key.now value.now))
+                        → ¬ (specs.HasRoom self.old (drop m (specs.entries self.old)) key.now
+                            (specs.size_of key.now value.now)))
             ]
         }
         ensures memory { (self.new.ring.room ≡ self.old.ring.room) × (self.new.most ≡ self.old.most) }
@@ -100,15 +102,12 @@ impl Store {
         if self.most == 0 || key.len() >= KEY_LIMIT || value.len() >= PLACES {
             return false;
         }
-        let entry = encode(key, value);
-        if entry.len() > self.ring.room() {
+        let size = HEAD + key.len() + value.len();
+        if size > self.ring.room() {
             return false;
         }
-        'full: while self.ring.room() - self.ring.len() < entry.len() || self.index.len() == self.most {
-            prove! {
-                (¬ (specs.entries self.old ≡ []))
-                × (¬ (specs.HasRoom args.self.old (specs.entries self.old) key.now value.now))
-            };
+        'full: while !self.has_room(key, size) {
+            prove! { ¬ (specs.entries self.old ≡ []) };
             self.drop_oldest();
         }
         let place = self.search(key);
@@ -117,15 +116,30 @@ impl Store {
         }
         let new = (self.front + self.ring.len()) % PLACES;
         insert(&mut self.index, place, new as u32);
-        self.ring.append(&entry);
+        self.ring.append(&encode(key, value));
         prove! {
             (n : ℕ)
             × specs.IsStored self.old
                 (drop n (specs.entries args.self.old) ++ [ record { key = key.now; value = value.now; } ])
             × ((m : ℕ) → m < n
-                → ¬ (specs.HasRoom args.self.old (drop m (specs.entries args.self.old)) key.now value.now))
+                → ¬ (specs.HasRoom args.self.old (drop m (specs.entries args.self.old)) key.now
+                    (specs.size_of key.now value.now)))
         };
         true
+    }
+
+    /// Whether an entry of `size` bytes with this key fits without dropping another. A key that the index has already
+    /// needs no new place in it.
+    fn has_room(&self, key: &[u8], size: usize) -> bool
+        ensures { result ≡ true ↔ specs.HasRoom self.now (specs.entries self.now) key.now size }
+    {
+        if self.ring.room() - self.ring.len() < size {
+            return false;
+        }
+        if self.index.len() < self.most {
+            return true;
+        }
+        self.is_at(self.search(key), key)
     }
 
     /// Drops the oldest entry, and its place in the index if no newer one has its key.

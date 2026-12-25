@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cache.crate.given use store-impl-Store-add-given, store-impl-Store-search-given
-from Rattle.cache.specs.Store use HasAt, HasDropped, Indexes, Less, Slot, by_key, entries
+from Rattle.cache.specs.Store use HasAt, HasDropped, Indexes, Less, Slot, by_key, entries, size_of
 from native.List use length
 from std.List use List
 from std.Path use ◌≡◌
@@ -20,6 +20,6 @@ store-impl-Store-search = record {
 
 abbrev pub store-impl-Store-add {𝓁} : store-impl-Store-add-given {𝓁, _}
 store-impl-Store-add = record {
-  full = λ now. HasDropped now.args.self.old now.self.old now.args.key.now now.args.value.now;
+  full = λ now. HasDropped now.args.self.old now.self.old now.args.key.now (size_of now.args.key.now now.args.value.now);
   full-measure = λ now. length (entries now.self);
 }

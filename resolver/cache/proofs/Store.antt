@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cache.crate.proofs.Entries use encode_size
 from Rattle.cache.crate.proofs.Slots use at_same, cut, gap_miss, index_size
 from Rattle.cache.crate.proofs.Stores use
-    Indexed, added, all_after, closed, cut_size, dropped, entries_are, find_at, first_here, first_sized, full_store,
+    Indexed, added, all_after, closed, dropped, entries_are, find_at, count_with_new, count_with_old, few_with, first_here, first_sized, knows_key,
     head_of, index_hit, index_miss, index_with, index_without, is_sound, last_before, last_is_same, less_up_to,
     none_there, not_empty, not_less_from, moved, one_more, opened, read_fits, read_key, read_key_size, read_value,
     read_value_size, replaced, some_length
@@ -15,7 +15,7 @@ from Rattle.cache.specs.Store use
     encode, encode_all, entries, places, size_of
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
-from Rattle.core.specs.Lemmas.Traits.Cmp use list_partial
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool, list_partial
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.core.specs.Sequences.Slice.Bound use end_index, first_index
@@ -509,47 +509,31 @@ store-impl-Store-drop_oldest-returns-clause-drops known =
 
 -- ---- add
 
-pub store-impl-Store-add-returns-then-len-room-clause-adds : needs.store-impl-Store-add-returns-then-len-room-clause-adds-goal
-store-impl-Store-add-returns-then-len-room-clause-adds known =
-    let size = ap length known.encode-entry.ensures.value
-      ∙ encode_size (record { key = known.args.key.now; value = known.args.value.now; }) in
-    (known.end-self, rw known.fields_of-self.is
-      (inr (inr (inr (omega (known.if-len-room.is, known.room.ensures.value, known.len-2.ensures.value, size))))))
-
 entry_size : (key value : List ℕ) {entry : List ℕ} → entry ≡ encode (record { key = key; value = value; })
     → length entry ≡ size_of key value
 entry_size key value is = ap length is ∙ encode_size (record { key = key; value = value; })
 
--- Why the loop goes on.
 pub store-impl-Store-add-prove : needs.store-impl-Store-add-prove-goal
 store-impl-Store-add-prove known =
-    let key = known.args.key.now in
-    let value = known.args.value.now in
     let before = known.full.invariant in
-    let sound : IsSound known.full.self = rw known.fields_of-self-2.is known.invariant_of-self-2.sound in
     let start_is = known.fields_of-self.is in
-    let full : (known.full.self.ring.room - length known.full.self.ring.bytes < size_of key value)
-        ⊎ (length known.full.self.index ≡ known.full.self.most) =
-      rw known.fields_of-self-2.is (elim known.after-if-room-len-2.branch [
-        | inl way ↦ inl (omega (way.if-room-len.is, known.room-2.ensures.value, known.len-3.ensures.value,
-            known.len-4.ensures.value, entry_size key value known.encode-entry.ensures.value))
-        | inr way ↦ inr (sym way.len-else-room-len.ensures.value ∙ way.if-len-most.is)
-      ]) in
-    (not_empty sound key value full
-        (λ none. known.if-most-eq0.is (sym (before.same_most ∙ ap (λ m. m.most) start_is) ∙ none))
-        (omega (known.if-len-room.is, known.len-2.ensures.value, known.room.ensures.value, before.same_room,
-          ap (λ m. m.ring.room) start_is, entry_size key value known.encode-entry.ensures.value)),
-      full_store sound key value full {before = known.args.self.old} before.same_room before.same_most)
+    not_empty known.args.key.now known.size.result
+      (λ room. absurd (cc only (sym known.full-test.is, known.has_room.ensures.value.1 room)))
+      (λ none. known.if-most-eq0.is (sym (before.same_most ∙ ap (λ m. m.most) start_is) ∙ none))
+      (omega (known.if-size-room.is, known.room.ensures.value, before.same_room, ap (λ m. m.ring.room) start_is))
 
 pub store-impl-Store-add-full-preserved : needs.store-impl-Store-add-full-preserved-goal
 store-impl-Store-add-full-preserved known =
     let (room, most) = known.drop_oldest.ensures.memory in
-    one_more known.full.invariant known.prove.1 known.drop_oldest.ensures.drops room most
+    let size : known.size.result ≡ size_of known.args.key.now known.args.value.now = omega (known.size.is, known.len-2.ensures.value, known.len-3.ensures.value) in
+    one_more known.full.invariant
+      (rw (← size) λ enough. absurd (cc only (sym known.full-test.is, known.has_room.ensures.value.1 enough)))
+      known.drop_oldest.ensures.drops room most
 
 pub store-impl-Store-add-full-smaller : needs.store-impl-Store-add-full-smaller-goal
 store-impl-Store-add-full-smaller known =
     omega (ap length known.drop_oldest.ensures.drops, length-drop 1 (entries known.full.self),
-      some_length (entries known.full.self) known.prove.0)
+      some_length (entries known.full.self) known.prove)
 
 pub store-impl-Store-add-prove-2 : needs.store-impl-Store-add-prove-2-goal
 store-impl-Store-add-prove-2 known =
@@ -562,10 +546,9 @@ store-impl-Store-add-prove-2 known =
     let splits = rw known.fields_of-self-2.is at known.search-place.ensures.splits in
     let same = rw known.fields_of-self-2.is at known.is_at.ensures.same in
     let here = (it.front + length it.ring.bytes) % places in
-    let new_is : known.new.result ≡ here = known.new.is ∙ ap (λ n. (it.front + n) % places) known.len-5.ensures.value in
-    let size = entry_size new.key new.value known.encode-entry.ensures.value in
-    let (longer, indexed) : (length known.borrow-insert.new ≤ length it.index + 1)
-        × Indexed (entries it ++ [ new ]) it.front known.borrow-insert.new =
+    let new_is : known.new.result ≡ here = known.new.is ∙ ap (λ n. (it.front + n) % places) known.len-4.ensures.value in
+    let room = rw known.fields_of-self-2.is at (known.has_room.ensures.value.0 known.full-test.is) in
+    let indexed : Indexed (entries it ++ [ new ]) it.front known.borrow-insert.new =
       elim known.if-is_at.branch [
         | inl way ↦
             let small : place < length it.index = rw known.fields_of-self-2.is at (known.is_at.ensures.inside way.if-is_at.is) in
@@ -574,17 +557,15 @@ store-impl-Store-add-prove-2 known =
               ∙ ap (λ l. take place l ++ [ known.new.result ] ++ drop place l) (way.self-index-is ∙ way.remove.ensures.value)
               ∙ replaced it.index place known.new.result small
               ∙ ap (λ n. cut place (place + 1) [ n ] it.index) new_is in
-            (omega (ap length index_is, cut_size place (place + 1) here it.index, small),
-              rw index_is (index_hit sound new place inside splits small λ slots at_slots x at_x.
-                (same slots at_slots x at_x).0 way.if-is_at.is))
+            rw index_is (index_hit sound new place inside splits small λ slots at_slots x at_x.
+                (same slots at_slots x at_x).0 way.if-is_at.is)
         | inr way ↦
             let index_is : known.borrow-insert.new ≡ cut place place [ here ] it.index =
               known.insert.ensures.value
               ∙ ap (λ l. take place l ++ [ known.new.result ] ++ drop place l) way.self-index-is
               ∙ ap (λ n. cut place place [ n ] it.index) new_is in
-            (omega (ap length index_is, cut_size place place here it.index, inside),
-              rw index_is (index_miss sound new place inside splits λ slots at_slots x at_x keys.
-                absurd (cc only (sym way.if-is_at.is, (same slots at_slots x at_x).1 keys))))
+            rw index_is (index_miss sound new place inside splits λ slots at_slots x at_x keys.
+                absurd (cc only (sym way.if-is_at.is, (same slots at_slots x at_x).1 keys)))
       ] in
     let made = known.append.ensures.value in
     let after : Memory = record { ring = known.borrow-append.new; index = known.borrow-insert.new; most = it.most;
@@ -592,13 +573,13 @@ store-impl-Store-add-prove-2 known =
     let stored = added sound new place inside splits {after = after}
         (omega (known.if-len-ge65536.is, known.len.ensures.value),
           omega (known.if-len-ge4294967296.is, known.len-else-len-ge65536.ensures.value))
-        (omega (known.if-room-len.is, known.room-2.ensures, known.len-3.ensures.value, known.len-4.ensures.value, size,
+        (omega (room.0, ap length sound.laid, known.size.is, known.len-2.ensures.value, known.len-3.ensures.value,
           encode_size new))
-        (omega (known.if-len-most.is, known.len-else-room-len.ensures.value, sound.few))
+        room.1
         (ap (λ q. q.room) made)
         (ap (λ q. q.bytes) made
-          ∙ ap (λ l. it.ring.bytes ++ l) (known.deref.ensures.value ∙ known.encode-entry.ensures.value))
-        refl refl longer indexed in
+          ∙ ap (λ l. it.ring.bytes ++ l) (known.deref.ensures.value ∙ known.encode.ensures.value))
+        refl refl indexed in
     let before = known.full.invariant in
     let left = ap entries (sym known.fields_of-self-2.is) ∙ before.left in
     (before.count, subst (λ l. IsStored after (l ++ [ new ])) left stored, before.needed)
@@ -610,3 +591,46 @@ pub store-impl-Store-add-returns-clause-adds : needs.store-impl-Store-add-return
 store-impl-Store-add-returns-clause-adds known =
     let (count, stored, needed) = known.prove-2 in
     (count, rw known.end-self (entries_are _ _ stored.laid stored.sized), needed)
+
+pub store-impl-Store-add-append-requires : needs.store-impl-Store-add-append-requires-goal
+store-impl-Store-add-append-requires known =
+    let (enough, _) = rw known.fields_of-self-2.is at (known.has_room.ensures.value.0 known.full-test.is) in
+    let size = entry_size known.args.key.now known.args.value.now
+      (known.deref.ensures.value ∙ known.encode.ensures.value) in
+    omega (enough, ap length known.invariant_of-self-2.sound.laid, known.size.is, known.len-2.ensures.value,
+      known.len-3.ensures.value, size)
+
+-- ---- has_room
+
+pub store-impl-Store-has_room-returns-then-room-size : needs.store-impl-Store-has_room-returns-then-room-size-goal
+store-impl-Store-has_room-returns-then-room-size known =
+    (λ yes. absurd (cc only yes),
+      λ (enough, _). absurd (omega (rw known.fields_of-self.is at enough, ap length known.invariant_of-self.sound.laid,
+        known.invariant_of-self.sound.fits, known.if-room-size.is, known.room.ensures.value, known.len.ensures.value)))
+
+pub store-impl-Store-has_room-returns-then-len-most : needs.store-impl-Store-has_room-returns-then-len-most-goal
+store-impl-Store-has_room-returns-then-len-most known =
+    let sound = known.invariant_of-self.sound in
+    (λ _. rw known.fields_of-self.is
+      (omega (ap length sound.laid, sound.fits, known.if-room-size.is, known.room.ensures.value, known.len.ensures.value),
+        few_with _ known.args.key.now known.fields_of-self.most
+          (omega (sound.counted, known.if-len-most.is, known.len-2.ensures.value))),
+      λ _. refl)
+
+pub store-impl-Store-has_room-returns : needs.store-impl-Store-has_room-returns-goal
+store-impl-Store-has_room-returns known =
+    let it = known.args.self.now in
+    let key = known.args.key.now in
+    let sound : IsSound it = rw known.fields_of-self.is known.invariant_of-self.sound in
+    let full : it.most ≤ length it.index =
+      rw known.fields_of-self.is (omega (known.if-len-most.is, known.len-2.ensures.value)) in
+    let enough : length (encode_all (entries it)) + known.args.size ≤ it.ring.room =
+      let inner = known.invariant_of-self.sound in
+      rw known.fields_of-self.is (omega (ap length inner.laid, inner.fits, known.if-room-size.is,
+        known.room.ensures.value, known.len.ensures.value)) in
+    let (slots, indexed) = sound.indexed in
+    let knows = knows_key indexed known.search.ensures.inside (known.search.ensures.splits slots indexed)
+      known.is_at.result known.is_at.ensures.inside (known.is_at.ensures.same slots indexed) in
+    (λ yes. (enough, omega (count_with_old (entries it) key (knows ∙ yes), sound.counted, sound.few)),
+      λ (_, few). by_bool known.is_at.result (λ is. is)
+        λ no. absurd (omega (count_with_new (entries it) key (knows ∙ no), few, full, sound.counted)))

@@ -38,14 +38,14 @@ The cache only has its memory so far, the `Store`. The rules C1 to C11 come on t
 
 - `find` gives the newest value for a key, or `None` if there is none.
 - `find_before` gives the last key that is at most the given one, in the order of their bytes, with its newest value.
-- `add` puts an entry at the end. It drops the oldest entries, and only as many as it has to. It refuses an entry only if it can't fit in an empty store, or if its key is over 65,535 bytes or its value over 4 GB.
-- The block for the entries and the places in the index together never need more bytes than `new` was given.
+- `add` puts an entry at the end. It drops the oldest entries, and only as many as it has to, for their bytes or for a place in the index. A key that is already in the index needs no new place. It refuses an entry only if it can't fit in an empty store, or if its key is over 65,535 bytes or its value over 4 GB.
+- `new` gives an empty store. Of its size, up to 4 GB, a sixteenth is for the index, 4 bytes for each key, and the rest for the entries. Neither part ever needs more.
 
 All of it ends without a panic, and the proofs have no axioms.
 
 **Not proven:** the speed, that the index never moves to a larger block, and what the allocator adds. While it works, `add` also needs a copy of the new entry, and of a key that it drops.
 
-**Tested:** `storetest` compares random steps on stores of many sizes with a plain list. With `-speed`, it measures a store of 16 MB with 40-byte values: about 10 µs for adding one entry and 1 µs for finding one, on the computer where it was written.
+**Tested:** `storetest` compares random steps on stores of many sizes with a plain list, and tries the longest keys and long values. With `-speed`, it measures a store of 16 MB with 40-byte values: about 10 µs for adding one entry and 1 µs for finding one, on the computer where it was written.
 
 ## Running it
 

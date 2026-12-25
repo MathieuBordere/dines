@@ -99,6 +99,10 @@ unfoldable pub count_keys : List Entry → ℕ
 count_keys [] = 0
 count_keys (first ∷ others) = if has_key others first.key then count_keys others else 1 + count_keys others
 
+-- The same, once there is an entry with this key too.
+unfoldable pub count_with : List Entry → (key : List ℕ) → ℕ
+count_with list key = if has_key list key then count_keys list else 1 + count_keys list
+
 -- What the index knows of an entry: which one it is, and its key.
 pub record Slot : Type 0 where
   pub number : ℕ
@@ -144,14 +148,13 @@ IsTooLarge it key value =
     (it.most ≡ 0) ⊎ (65536 ≤ length key) ⊎ (places ≤ length value) ⊎ (it.ring.room < size_of key value)
 
 -- There would be room for the new entry if the store had only these entries.
-abbrev pub HasRoom : Memory → List Entry → (key value : List ℕ) → Type 0
-HasRoom it list key value =
-    (length (encode_all list) + size_of key value ≤ it.ring.room) × (count_keys list < it.most)
+abbrev pub HasRoom : Memory → List Entry → (key : List ℕ) → (size : ℕ) → Type 0
+HasRoom it list key size = (length (encode_all list) + size ≤ it.ring.room) × (count_with list key ≤ it.most)
 
 -- What is left after some of the oldest entries went, each because there was no room yet.
-pub record HasDropped (before after : Memory) (key value : List ℕ) : Type 0 where
+pub record HasDropped (before after : Memory) (key : List ℕ) (size : ℕ) : Type 0 where
   pub same_room : after.ring.room ≡ before.ring.room
   pub same_most : after.most ≡ before.most
   pub count : ℕ
   pub left : entries after ≡ drop count (entries before)
-  pub needed : (n : ℕ) → n < count → ¬ (HasRoom before (drop n (entries before)) key value)
+  pub needed : (n : ℕ) → n < count → ¬ (HasRoom before (drop n (entries before)) key size)

@@ -11,6 +11,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"flag"
 	"fmt"
 	"math/rand/v2"
@@ -59,7 +60,7 @@ func run(show string, seed uint64, count int) error {
 		total, found, dropped = total+steps, found+m.found, dropped+m.dropped
 	}
 	fmt.Printf("%d steps on %d stores went as expected; %d found something, and %d entries were dropped\n", total, count, found, dropped)
-	return nil
+	return limits(show)
 }
 
 func ask(show string, input []byte) ([]byte, error) {
@@ -86,7 +87,7 @@ func (m *model) add(key, value []byte) bool {
 	if most == 0 || len(key) > 65535 || size > room {
 		return false
 	}
-	for m.used+size > room || m.keys() == most {
+	for m.used+size > room || m.keysWith(key) > most {
 		m.used -= 6 + len(m.entries[0].key) + len(m.entries[0].value)
 		m.entries = m.entries[1:]
 		m.dropped++
@@ -96,8 +97,9 @@ func (m *model) add(key, value []byte) bool {
 	return true
 }
 
-func (m *model) keys() int {
-	keys := map[string]bool{}
+// keysWith counts the different keys, once there is an entry with this one too.
+func (m *model) keysWith(key []byte) int {
+	keys := map[string]bool{string(key): true}
 	for _, e := range m.entries {
 		keys[string(e.key)] = true
 	}
@@ -115,9 +117,44 @@ func (m *model) find(key []byte) *entry {
 	return best
 }
 
+// limits has the longest key, one that is a byte too long, and values with a size
+// of more than 2 bytes.
+func limits(show string) error {
+	m := &model{size: 1 << 20}
+	input := binary.BigEndian.AppendUint32(nil, uint32(m.size))
+	var want []byte
+	block := bytes.Repeat([]byte{1, 2, 3, 4, 5, 6, 7}, 1<<18)
+	for _, sizes := range [][2]int{{65535, 5}, {65536, 5}, {3, 65535}, {4, 65536}, {5, 70000}, {65535, 70000}, {6, 1 << 20}} {
+		key, value := block[:sizes[0]], block[:sizes[1]]
+		input = put(put(append(input, 'A'), key), value)
+		want = append(want, 0)
+		if m.add(key, value) {
+			want[len(want)-1] = 1
+		}
+		input = put(append(input, 'F'), key)
+		if e := m.find(key); e != nil && bytes.Equal(e.key, key) {
+			want = put(append(want, 1), e.value)
+		} else {
+			want = append(want, 0)
+		}
+	}
+	got, err := ask(show, input)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return errors.New("the longest keys and values give another result")
+	}
+	return nil
+}
+
+// put adds bytes after their size.
+func put(out, b []byte) []byte {
+	return append(binary.BigEndian.AppendUint32(out, uint32(len(b))), b...)
+}
+
 func (m *model) run(random *rand.Rand, steps int) (input, want []byte) {
 	input = binary.BigEndian.AppendUint32(nil, uint32(m.size))
-	put := func(out, b []byte) []byte { return append(binary.BigEndian.AppendUint32(out, uint32(len(b))), b...) }
 	some := func(most int) []byte {
 		b := make([]byte, random.IntN(most+1))
 		for i := range b {
