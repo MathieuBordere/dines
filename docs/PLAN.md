@@ -33,7 +33,7 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 ### 4. DNSSEC
 - Builds the chain from a trust anchor through DS and DNSKEY records to the answer. Checks NSEC and NSEC3 proofs, wildcards and expiry dates.
 - Labels each result secure, insecure or bogus. Limits all signatures and hashes per question, whatever their key tags.
-- **Proven:** "secure" only with a complete, valid chain or proof. "Insecure" only if the parent proves that there is no DS record, if all DS records use unsupported algorithms or digests, or if the configuration says so. NSEC3 proofs that are too costly are never secure.
+- **Proven:** "secure" only with a complete, valid chain or proof. "Insecure" only if the parent proves that there is no DS record, if all DS records use unsupported algorithms or digests, if a gap with the opt-out flag may hide an unsigned domain, for signatures themselves, or if the configuration says so. NSEC3 proofs that are too costly are never secure.
 
 ### 5. Crypto
 - SHA-1, SHA-256, SHA-384 and SHA-512; RSA; ECDSA P-256 and P-384; Ed25519. It only checks signatures, so there are no secrets that timing could leak.

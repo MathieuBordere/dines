@@ -4,9 +4,9 @@ What the resolver guarantees, in plain language. This is a draft for step 2 of t
 
 These rules say what must never go wrong. That the resolver finds answers, and is fast enough, is left to the tests. Where the [contract](CONTRACT.md) says more, the contract holds too.
 
-## Decisions for the owner
+## Decisions
 
-The RFCs and the contract leave these open. The rules below assume the choice described here.
+The RFCs and the contract leave these open. The owner approved these choices on 25 December 2026.
 
 1. **NSEC3 records with more than 50 extra hash rounds are ignored,** so what they should prove fails. RFC 9276 (section 3.2) also allows "insecure", but warns that it leaves such domains open to attack. BIND's limit is 50 as well.
 2. **RSA exponents have at most 5 bytes,** as in BIND. Longer ones make a check up to hundreds of times slower. 4 bytes would be too few: real keys in the frozen scenarios use 2^32 + 1.
@@ -15,7 +15,7 @@ The RFCs and the contract leave these open. The rules below assume the choice de
 5. **Multiplying a point is defined as the plain double-and-add** that the code does. Then the proof doesn't need the group law, at the price of speed. See the [trial](../trial/README.md).
 6. **The closest trust anchor decides,** if several apply to a name. RFC 6840 (section 5.10) suggests accepting any that works, but then a broken anchor goes unnoticed. At or below an `insecure-domain` nothing is validated, even if an anchor lies deeper. DS records belong to the parent, so for them only what lies above the name counts.
 7. **Limits per question:** 60 signature checks, whatever their result. An honest question needs about 3 for each signed domain on its way. The number is final after the trial's speed measurement.
-8. **"Insecure" gets two reasons** that the plan doesn't list: gaps with the opt-out flag, and questions for signatures themselves. See D11.
+8. **"Insecure" has two reasons besides the usual ones:** gaps with the opt-out flag, and questions for signatures themselves. See D11.
 
 ## Packets
 
