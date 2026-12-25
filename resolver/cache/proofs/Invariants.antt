@@ -4,15 +4,17 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cache.crate.given use
     cache-impl-Cache-answer-given, cache-impl-Cache-referral-given, cache-with_ttl-given, key-escaped-given,
-    key-ordered-given, life-has_soa-given, life-lowest-given, life-lowest_minimum-given, life-lowest_ttl-given, store-impl-Store-add-given,
-    store-impl-Store-search-given
-from Rattle.cache.specs.Cache use FindsNone, answer_keys, with_ttl
+    key-ordered-given, life-has_soa-given, life-lowest-given, life-lowest_minimum-given, life-lowest_ttl-given,
+    store-impl-Store-add-given, store-impl-Store-search-given
+from Rattle.cache.specs.Cache use Finds, FindsNone, answer_keys, with_ttl
+from Rattle.cache.specs.Items use Item, rank
 from Rattle.cache.specs.Keys use escaped, labels_in, ordered_labels, referral_key, upwards, zones_above
 from Rattle.cache.specs.Life use has_soa, lowest, lowest_minimum, lowest_ttl
 from Rattle.packet.specs.Canonical use lower
 from Rattle.cache.specs.Store use HasAt, HasDropped, Indexes, Less, Slot, by_key, entries, size_of
 from native.List use drop, length
 from std.List use List, ◌++◌
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- What the rest gives goes after what is there.
@@ -37,13 +39,19 @@ cache-with_ttl = record {
       with_ttl now.args.ttl now.args.records ≡ now.out ++ with_ttl now.args.ttl now.record-iterator;
 }
 
--- The keys so far have nothing valid.
+-- The best of the keys so far.
 abbrev pub cache-impl-Cache-answer {𝓁} : cache-impl-Cache-answer-given {𝓁, _}
 cache-impl-Cache-answer = record {
   loop-i = λ now.
-      (n : ℕ) (key : List ℕ) → n < now.i
-      → HasAt (answer_keys now.args.checking_disabled now.args.kind now.args.name.now) n key
-      → FindsNone now.args.self.now now.args.now key;
+      let keys = answer_keys now.args.checking_disabled now.args.kind now.args.name.now in
+      elim now.best [
+        | none ↦ (n : ℕ) (key : List ℕ) → n < now.i → HasAt keys n key → FindsNone now.args.self.now now.args.now key
+        | some it ↦ (n : ℕ) × (n < now.i) × (key : List ℕ) × HasAt keys n key
+            × Finds now.args.self.now now.args.now key it
+            × ((m : ℕ) (other : List ℕ) (found : Item) → m < now.i → HasAt keys m other
+              → Finds now.args.self.now now.args.now other found
+              → (rank found ≤ rank it) × (m < n → rank found < rank it))
+      ];
 }
 
 -- The zones so far have nothing valid, and this one is the next.

@@ -120,7 +120,8 @@ func proofPlace(s step) string {
 	return "proof " + strconv.Itoa(int(s.kind)) + s.names[0].key()
 }
 
-// places gives the keys where an answer or referral can be, in this order.
+// places gives the keys where an answer or referral can be. The closest zone
+// counts, and the highest rank of an answer. Of equal ones, the first counts.
 func places(s step) []string {
 	if s.letter == 'a' {
 		n := s.names[0]
@@ -152,12 +153,15 @@ func (m *model) find(s step) (int, *entry) {
 		}
 		return 0, best
 	}
+	place := 0
+	var best *entry
 	for i, key := range places(s) {
-		if e, ok := m.held[key]; ok && e.validAt(s.now) {
-			return i, &e
+		e, ok := m.held[key]
+		if ok && e.validAt(s.now) && (best == nil || s.letter == 'a' && e.rank() > best.rank()) {
+			place, best = i, &e
 		}
 	}
-	return 0, nil
+	return place, best
 }
 
 // expected writes an entry as cacheshow does, with the lifetime that is left

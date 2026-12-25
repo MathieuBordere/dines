@@ -72,6 +72,14 @@ func cases(show string) error {
 			return fmt.Errorf("%s: %s instead of %s", c.about, got, c.want)
 		}
 	}
+	for _, label := range []byte{insecure, bogus} {
+		missing, answer := add(100, secure, missingName, nil, []record{soa(60, 60)}), add(100, label, records, address(600), nil)
+		for _, steps := range [][]step{{missing, answer}, {answer, missing}} {
+			if err := ranks(show, append(steps, ask(101, 1, 0))); err != nil {
+				return err
+			}
+		}
+	}
 	return hides(show, add(100, 3, 0, address(60), nil), ask(110, 1, 0), ask(110, 1, 1))
 }
 
@@ -105,6 +113,20 @@ func results(show string, steps []step) ([]result, error) {
 		all = append(all, one)
 	}
 	return all, nil
+}
+
+// ranks checks that lower data doesn't come before a secure proof that the name
+// is missing, whichever of the two was added first.
+func ranks(show string, steps []step) error {
+	got, err := results(show, steps)
+	if err != nil {
+		return err
+	}
+	last := got[2].shown
+	if !got[0].yes || !got[1].yes || len(last) < 18 || last[16] != secure || last[17] != missingName {
+		return errors.New("C8: lower data hides higher data with another key")
+	}
+	return nil
 }
 
 // hides checks that data that failed validation is a failure without records,

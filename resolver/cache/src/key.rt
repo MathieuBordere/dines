@@ -20,7 +20,7 @@ pub fn entry_key(label: Label, nature: Nature, kind: u16, name: &[u8]) -> Vec<u8
     plain(space, kind, name)
 }
 
-/// The keys where an answer can be, in this order. Unchecked data is only for clients that disable checking.
+/// The keys where an answer can be. Unchecked data is only for clients that disable checking.
 pub fn answer_keys(checking_disabled: bool, kind: u16, name: &[u8]) -> Vec<Vec<u8>>
     ensures { result ≡ specs.answer_keys checking_disabled kind name.now }
 {

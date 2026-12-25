@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Cache {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.cache.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cache.crate.proofs.Slots use at_dropped, at_same, key_equal, map_at, at_map
 from Rattle.cache.crate.proofs.Key use goes
 from Rattle.cache.crate.proofs.Entries use take_all
@@ -10,11 +10,10 @@ from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Lemmas.Traits.Cmp use by_ordering, flipped, text_total
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Cmp use Greater, Less, is_eq, list_eq, nat_cmp
-from Rattle.cache.specs.Cache use FindsProof, answer_keys, with_ttl
+from Rattle.cache.specs.Cache use FindsProof, with_ttl
 from Rattle.cache.specs.Items use Item, is_valid, item
 from Rattle.cache.specs.Keys use after_first, plain, proof_key, referral_key, upwards, zones_above
 from Rattle.cache.specs.Store use Entry, HasAt, IsLastBefore, IsNewest, Memory, by_key, entries
-from RattleLanguage.Target use address_space
 from native.List use drop, get_elem?, length, length-drop, take, take-append-drop
 from std.Bool use true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -58,39 +57,6 @@ pub cache-with_ttl-returns : needs.cache-with_ttl-returns-goal
 cache-with_ttl-returns known =
     let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
     sym (rw none_left at known.loop-record.invariant ∙ append-nil known.loop-record.out)
-
--- ---- answer
-
-pub cache-impl-Cache-answer-returns-in-Some : needs.cache-impl-Cache-answer-returns-in-Some-goal
-cache-impl-Cache-answer-returns-in-Some known =
-    let keys_are = known.deref.ensures.value ∙ known.answer_keys-keys.ensures.value
-      ∙ ap (answer_keys known.args.checking_disabled known.args.kind) known.bytes.ensures.same in
-    let here = sym (ap (λ l. get_elem? l known.loop-i.i) keys_are) ∙ known.element-value.is in
-    let found = rw (known.in-Some.is, known.deref-2.ensures.value) at known.look.ensures.value in
-    (known.loop-i.i, known.in-Some.field-0,
-      (known.element-value.value, here, found, λ m other before there. known.loop-i.invariant m other before there),
-      known.shown.ensures.value)
-
-pub cache-impl-Cache-answer-loop-i-preserved : needs.cache-impl-Cache-answer-loop-i-preserved-goal
-cache-impl-Cache-answer-loop-i-preserved known n key before there =
-    let keys_are = known.deref.ensures.value ∙ known.answer_keys-keys.ensures.value
-      ∙ ap (answer_keys known.args.checking_disabled known.args.kind) known.bytes.ensures.same in
-    let here = sym (ap (λ l. get_elem? l known.loop-i.i) keys_are) ∙ known.element-value.is in
-    let next : (known.loop-i.i + 1) % address_space known.target ≡ known.loop-i.i + 1 = grind_qf in
-    let which : (n < known.loop-i.i) ⊎ (n ≡ known.loop-i.i) = omega (before, next) in
-    elim which [
-      | inl earlier ↦ known.loop-i.invariant n key earlier there
-      | inr same ↦
-          let one = known.deref-2.ensures.value ∙ at_same (sym same) here there in
-          rw (known.in-None.is, one) at known.look.ensures.value
-    ]
-
-pub cache-impl-Cache-answer-returns : needs.cache-impl-Cache-answer-returns-goal
-cache-impl-Cache-answer-returns known n key there =
-    let keys_are = known.answer_keys-keys.ensures.value
-      ∙ ap (answer_keys known.args.checking_disabled known.args.kind) known.bytes.ensures.same in
-    known.loop-i.invariant n key
-      (omega (at_bound _ n there, known.loop-i-test.is, known.len.ensures.value, ap length keys_are)) there
 
 -- ---- referral
 

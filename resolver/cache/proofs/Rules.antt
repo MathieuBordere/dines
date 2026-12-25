@@ -3,8 +3,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.cache.crate.proofs.Lifetimes use by_kind, by_label, lowest_each, lowest_low, minimum_each, minimum_low, not_bogus
 from Rattle.cache.crate.proofs.Slots use at_dropped
-from Rattle.cache.specs.Cache use Finds, Holds, IsOutranked, Puts, aged, answer_keys, failing, shown, with_ttl
-from Rattle.cache.specs.Items use Item, Label, Nature, is_valid, item
+from Rattle.cache.specs.Cache use Finds, FindsBest, Holds, IsOutranked, Puts, aged, answer_keys, failing, shown, with_ttl
+from Rattle.cache.specs.Items use Item, Label, Nature, is_valid, item, rank
 from Rattle.cache.specs.Keys use entry_key, plain, proof_key, referral_key, space_of
 from Rattle.cache.specs.Life use
     briefly, four_at, has_soa, lifetime, lowest, lowest_ttl, minimum_in, missing_life, record_life, ttl_of, until
@@ -201,6 +201,11 @@ pub higher_stays : {before after : Memory} {key : List ℕ} {it : Item} {result 
     → Puts before after key it result → IsOutranked before key it → (result ≡ false) × (after ≡ before)
 higher_stays {result = true} (_, not_outranked, _) outranked = absurd (not_outranked outranked)
 higher_stays {result = false} (same, _) _ = (refl, same)
+
+-- Nor does lower data hide higher data that has another key, such as a secure proof that the name doesn't exist.
+pub highest_is_given : {memory : Memory} {now n m : ℕ} {keys : List (List ℕ)} {it higher : Item} {key : List ℕ}
+    → FindsBest memory now keys n it → HasAt keys m key → Finds memory now key higher → rank higher ≤ rank it
+highest_is_given {m} {higher} {key} (_, _, _, best) there found = (best m key higher there found).0
 
 -- ---- What is found was added
 

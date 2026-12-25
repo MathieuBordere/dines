@@ -30,6 +30,13 @@ FindsFirst memory now keys n it =
     (key : List ℕ) × HasAt keys n key × Finds memory now key it
     × ((m : ℕ) (other : List ℕ) → m < n → HasAt keys m other → FindsNone memory now other)
 
+-- What the highest ranked valid data for these keys is, and of equals the first: C8.
+abbrev pub FindsBest : Memory → (now : ℕ) → (keys : List (List ℕ)) → (n : ℕ) → Item → Type 0
+FindsBest memory now keys n it =
+    (key : List ℕ) × HasAt keys n key × Finds memory now key it
+    × ((m : ℕ) (other : List ℕ) (found : Item) → HasAt keys m other → Finds memory now other found
+      → (rank found ≤ rank it) × (m < n → rank found < rank it))
+
 abbrev pub FindsNoneOf : Memory → (now : ℕ) → (keys : List (List ℕ)) → Type 0
 FindsNoneOf memory now keys = (n : ℕ) (key : List ℕ) → HasAt keys n key → FindsNone memory now key
 
@@ -96,7 +103,7 @@ shown true now it = aged now it
 shown false now it =
     elim (is_open it.label) [ true ↦ aged now it | false ↦ record it { nature = Failure; answers = []; authority = []; } ]
 
--- Where an answer can be, in this order.
+-- Where an answer can be. Of equal ranks, the first one counts.
 abbrev pub answer_keys : (checking_disabled : Bool) (kind : ℕ) (name : List ℕ) → List (List ℕ)
 answer_keys true kind name = [ plain 0 kind name, plain 1 0 name, plain 2 kind name, plain 3 kind name ]
 answer_keys false kind name = [ plain 0 kind name, plain 1 0 name, plain 3 kind name ]

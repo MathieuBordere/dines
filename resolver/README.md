@@ -45,7 +45,7 @@ A `Cache` keeps items under keys in a `Store`. An item has its arrival, lifetime
 - **C4:** failures and failed validation live from 1 second to 5 minutes.
 - **C5:** every TTL that is given is the lifetime that is left.
 - **C7:** the entries and their index together never need more than the size that `new` got, up to 4 GB.
-- **C8:** `add` changes nothing if there is higher data that is still valid.
+- **C8:** `add` changes nothing if there is higher data under the same key that is still valid. An answer for a type and a name that doesn't exist have different keys, so `answer` gives the highest of all that is valid.
 - **C9, C10:** adding a referral changes no answer, and adding an answer or a proof changes no referral.
 - **C11:** data keeps its label. Without CD, `answer` gives no records of bogus or unchecked data, and adding unchecked data changes nothing that it finds.
 
@@ -53,14 +53,14 @@ Also, however long a cache was used, whatever it finds was added under the same 
 
 **Not proven:** C6, that an answer built from several entries only uses valid ones. Each lookup only gives valid entries, but the resolver has to pass the same `now` to all of them. The caller must also give the right label, and records that belong to the name. That the keys of proofs have the order of names isn't proven either. A mistake there would hide proofs, but the resolver has to check in any case that a proof covers its name.
 
-**Tested:** `cachetest` compares random steps with a model in Go that was written from the rules, and has cases with fixed results for each rule except C6 and C7. In caches that are too small, it checks that whatever they give was added and is still valid. With `-speed`, it measures a cache of 8 MB: about 3 µs for adding an address and 1 µs for finding one, on the computer where it was written.
+**Tested:** `cachetest` compares random steps with a model in Go that was written from the rules, and has cases with fixed results for each rule except C6 and C7. In caches that are too small, it checks that whatever they give was added and is still valid. With `-speed`, it measures a cache of 8 MB: about 3 µs for adding an address and as much for finding one, on the computer where it was written.
 
 **Choices that the rules leave open,** for the owner to approve:
 
 - **Bogus data ranks below all other data, and failures come last.** So a failed validation never hides a valid answer, and the next valid answer replaces it.
 - **Bogus data lives by the TTLs of its records, from 1 second to 5 minutes,** and the end of its signature doesn't count. Otherwise data with an expired signature could never be remembered as failed.
-- **Unchecked data has a place of its own.** Clients that set CD get checked data first.
-- **A missing name holds for all types only if it is secure or insecure.** A bogus or unchecked one only counts for the type that was asked. What is known of the type itself goes first.
+- **Unchecked data has a place of its own.** Clients that set CD get the highest rank of both. Unchecked data ranks as insecure, and of equals the checked one comes first.
+- **A missing name holds for all types only if it is secure or insecure.** A bogus or unchecked one only counts for the type that was asked. Of equal ranks, what is known of the type itself goes first.
 - **A referral lives as long as its shortest record,** the addresses included.
 - **Every entry with an NSEC or NSEC3 record lives for 3 hours at most,** also a positive answer that needs one.
 - **A proof is only found if it is the last one at or before the name.** If that one is over, an older one before it isn't tried. For NSEC3, the resolver has to look at the end of the zone itself if nothing comes before the name.

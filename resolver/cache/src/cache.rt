@@ -112,24 +112,32 @@ impl Cache {
     }
 
     /// What is known of a name and a type. `checking_disabled` is the CD flag of the client: without it, data that
-    /// failed validation counts as a failure.
+    /// failed validation counts as a failure. A name that doesn't exist and an answer for a type have different keys, so
+    /// the highest rank decides between them.
     pub fn answer(&self, now: u64, kind: u16, name: &Name, checking_disabled: bool) -> Option<Item>
         ensures {
             elim result [
                 | None ↦ specs.FindsNoneOf self.now now (specs.answer_keys checking_disabled kind name.now)
                 | Some given ↦ (n : ℕ) × (it : specs.Item)
-                    × specs.FindsFirst self.now now (specs.answer_keys checking_disabled kind name.now) n it
+                    × specs.FindsBest self.now now (specs.answer_keys checking_disabled kind name.now) n it
                     × (given ≡ specs.shown checking_disabled now it)
             ]
         }
     {
         let keys = answer_keys(checking_disabled, kind, name.bytes());
+        let mut best: Option<Item> = None;
         for i in 0..keys.len() {
             if let Some(item) = self.look(now, &keys[i]) {
-                return Some(shown(checking_disabled, now, item));
+                let is_better = match &best {
+                    Some(other) => item.rank() > other.rank(),
+                    None => true,
+                };
+                if is_better {
+                    best = Some(item);
+                }
             }
         }
-        None
+        Some(shown(checking_disabled, now, best?))
     }
 
     /// The servers of the closest zone at or above a name, and how many labels that zone is above it.
