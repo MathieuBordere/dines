@@ -1,0 +1,12 @@
+-- A big number is a list of words of 64 bits, the lowest first.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub value : List ℕ → ℕ
+value [] = 0
+value (word ∷ rest) = word + 2 ^ 64 * value rest
+
+-- What a 1 in word `n` counts.
+abbrev pub weight : ℕ → ℕ
+weight n = (2 ^ 64) ^ n

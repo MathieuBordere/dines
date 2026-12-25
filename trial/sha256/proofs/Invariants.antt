@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌/◌, ◌≤◌
+from Rattle.sha256.crate.given use compress-given, pad-given, schedule-given, sha256-given
+from Rattle.sha256.crate.proofs.Steps use IsExtending, IsLoading
+from Rattle.sha256.specs use chain, rounds
+from native.List use length, replicate
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub sha256 {𝓁} : sha256-given {𝓁, _}
+sha256 = record {
+  blocks = λ now.
+      (now.state ≡ chain now.done now.message) × (now.done ≤ length now.message / 64);
+  blocks-measure = λ now. length now.message / 64 - now.done;
+}
+
+abbrev pub pad {𝓁} : pad-given {𝓁, _}
+pad = record {
+  fill = λ now.
+      (now.message ≡ now.data.now ++ [ 0x80 ] ++ replicate now.done 0) × (now.done ≤ now.zeros);
+  fill-measure = λ now. now.zeros - now.done;
+}
+
+abbrev pub schedule {𝓁} : schedule-given {𝓁, _}
+schedule = record {
+  load = λ now. IsLoading now.block.now now.words now.i;
+  load-measure = λ now. 16 - now.i;
+  extend = λ now. IsExtending now.block.now now.words now.i;
+  extend-measure = λ now. 64 - now.i;
+}
+
+abbrev pub compress {𝓁} : compress-given {𝓁, _}
+compress = record {
+  rounds = λ now.
+      ((now.a, now.b, now.c, now.d, now.e, now.f, now.g, now.h)
+        ≡ rounds now.i now.words now.args.state)
+      × (now.i ≤ 64);
+  rounds-measure = λ now. 64 - now.i;
+}

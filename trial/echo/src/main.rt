@@ -1,0 +1,288 @@
+//! Sends back what arrives over UDP and TCP, until SIGTERM. The arguments are the addresses, such as `127.0.0.1:5300`
+//! and `[::1]:5300`.
+//!
+//! It makes every kind of system call that the resolver's shell needs, in the same single event loop, and reports when
+//! the calendar moves differently than the monotonic clock.
+
+#![targets("x86_64-linux")]
+
+use std::env;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::signal::{Signal, Signals};
+use std::time::{Duration, Instant, SystemTime};
+
+const EPOLL_CLOEXEC: u32 = 0x8_0000;
+const EPOLL_CTL_ADD: u32 = 1;
+const EPOLL_CTL_MOD: u32 = 3;
+const EPOLLIN: u32 = 1;
+const EPOLLOUT: u32 = 4;
+const EVENT_SIZE: usize = 12;
+const EVENTS: usize = 64;
+
+/// The calendar is read at least this often.
+const LONGEST_WAIT_MS: u32 = 1000;
+
+/// How much one source may do before the others get their turn.
+const TURNS: usize = 64;
+const MAX_SOURCES: usize = 256;
+
+/// What an event refers to: this, or else an index in `sources`.
+const SIGNALS: u64 = u64::MAX;
+
+enum Source {
+    Datagrams(UdpSocket),
+    Listener(TcpListener),
+    Connection(Connection),
+}
+
+impl Drop for Source {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self);
+}
+
+struct Connection {
+    stream: TcpStream,
+    /// What the client doesn't take yet. Nothing more is read until it does, so this stays small.
+    waiting: Vec<u8>,
+}
+
+impl Drop for Connection {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self);
+}
+
+fn checked(answer: isize) -> io::Result<usize> {
+    // Linux's error numbers are at most 4095.
+    if answer >= -4095 && answer < 0 {
+        return Err(io::Error::from_raw_os_error(-answer as i32));
+    }
+    Ok(answer.cast_unsigned())
+}
+
+fn descriptor(answer: usize) -> u32 {
+    // No contract says that Linux's descriptors are this small.
+    u32::try_from(answer).unwrap_or(u32::MAX)
+}
+
+fn event(events: u32, token: u64) -> [u8; EVENT_SIZE] {
+    let [a, b, c, d] = events.to_le_bytes();
+    let [e, f, g, h, i, j, k, l] = token.to_le_bytes();
+    [a, b, c, d, e, f, g, h, i, j, k, l]
+}
+
+#[unconfined]
+fn watch(epoll: u32, descriptor: i32, events: u32, token: u64) -> io::Result<()> {
+    checked(linux::epoll_ctl_add(epoll, EPOLL_CTL_ADD, descriptor.cast_unsigned(), Some(&event(events, token))))?;
+    Ok(())
+}
+
+#[unconfined]
+fn change(epoll: u32, descriptor: i32, events: u32, token: u64) -> io::Result<()> {
+    checked(linux::epoll_ctl_mod(epoll, EPOLL_CTL_MOD, descriptor.cast_unsigned(), Some(&event(events, token))))?;
+    Ok(())
+}
+
+#[unconfined]
+fn random() -> io::Result<u64> {
+    let mut bytes = [0; 8];
+    loop {
+        match checked(linux::getrandom(&mut bytes, 0)) {
+            Ok(8) => return Ok(u64::from_le_bytes(bytes)),
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[unconfined]
+fn echo_datagrams(socket: &UdpSocket, buffer: &mut [u8]) {
+    for _ in 0..TURNS {
+        let Ok((count, sender)) = socket.recv_from(buffer) else {
+            return;
+        };
+        // The library doesn't promise that the count fits.
+        let Some(data) = buffer.get(..count) else {
+            return;
+        };
+        // A client that can't be reached is no reason to stop.
+        let _ = socket.send_to(data, sender);
+    }
+}
+
+/// Returns whether the connection stays open.
+#[unconfined]
+fn echo_stream(epoll: u32, token: u64, connection: &mut Connection, buffer: &mut [u8]) -> bool {
+    let had_waiting = !connection.waiting.is_empty();
+    for _ in 0..TURNS {
+        while !connection.waiting.is_empty() {
+            match (&connection.stream).write(&connection.waiting) {
+                Ok(0) => return false,
+                Ok(count) => {
+                    let count = count.min(connection.waiting.len());
+                    connection.waiting.drain(..count);
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    return had_waiting || change(epoll, connection.stream.as_raw_fd(), EPOLLOUT, token).is_ok();
+                }
+                Err(_) => return false,
+            }
+        }
+        match (&connection.stream).read(buffer) {
+            Ok(0) => return false,
+            Ok(count) => {
+                let Some(data) = buffer.get(..count) else {
+                    return false;
+                };
+                connection.waiting.extend_from_slice(data);
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                return !had_waiting || change(epoll, connection.stream.as_raw_fd(), EPOLLIN, token).is_ok();
+            }
+            Err(_) => return false,
+        }
+    }
+    // Epoll reports what is left again. With something waiting, that takes a watch for room instead of data.
+    let events = if connection.waiting.is_empty() { EPOLLIN } else { EPOLLOUT };
+    change(epoll, connection.stream.as_raw_fd(), events, token).is_ok()
+}
+
+#[unconfined]
+fn accept(listener: &TcpListener) -> Option<TcpStream> {
+    let (stream, _peer) = listener.accept().ok()?;
+    stream.set_nonblocking(true).ok()?;
+    Some(stream)
+}
+
+#[unconfined]
+fn insert(epoll: u32, sources: &mut Vec<Option<Source>>, source: Source) -> io::Result<()> {
+    let mut index = 0;
+    while index < sources.len() && sources[index].is_some() {
+        index += 1;
+    }
+    if index == MAX_SOURCES {
+        // Dropping the source closes it.
+        return Ok(());
+    }
+    let descriptor = match &source {
+        Source::Datagrams(socket) => socket.as_raw_fd(),
+        Source::Listener(listener) => listener.as_raw_fd(),
+        Source::Connection(connection) => connection.stream.as_raw_fd(),
+    };
+    watch(epoll, descriptor, EPOLLIN, index as u64)?;
+    if index == sources.len() {
+        sources.push(Some(source));
+    } else {
+        sources[index] = Some(source);
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn serve(epoll: u32, sources: &mut Vec<Option<Source>>, token: u64, buffer: &mut [u8]) -> io::Result<()> {
+    let index = token as usize;
+    if index >= sources.len() {
+        return Ok(());
+    }
+    let mut accepted = None;
+    let stays = match &mut sources[index] {
+        // Closed by an earlier event of the same batch.
+        None => true,
+        Some(Source::Datagrams(socket)) => {
+            echo_datagrams(socket, buffer);
+            true
+        }
+        Some(Source::Listener(listener)) => {
+            accepted = accept(listener);
+            true
+        }
+        Some(Source::Connection(connection)) => echo_stream(epoll, token, connection, buffer),
+    };
+    if !stays {
+        sources[index] = None;
+    }
+    if let Some(stream) = accepted {
+        insert(epoll, sources, Source::Connection(Connection { stream, waiting: Vec::new() }))?;
+    }
+    Ok(())
+}
+
+/// How far the calendar moved beyond the monotonic clock, in whole seconds.
+fn jump(before: SystemTime, now: SystemTime, passed: Duration) -> i64 {
+    let moved = match now.duration_since(before) {
+        Ok(forward) => seconds(forward),
+        Err(error) => 0i64.saturating_sub(seconds(error.duration())),
+    };
+    moved.saturating_sub(seconds(passed))
+}
+
+fn seconds(duration: Duration) -> i64 {
+    i64::try_from(duration.as_secs()).unwrap_or(i64::MAX)
+}
+
+#[unconfined]
+fn run() -> io::Result<()> {
+    let signals = Signals::new(&[Signal::Terminate])?;
+    let epoll = descriptor(checked(linux::epoll_create1(EPOLL_CLOEXEC))?);
+    watch(epoll, signals.as_raw_fd(), EPOLLIN, SIGNALS)?;
+
+    let mut sources: Vec<Option<Source>> = Vec::new();
+    for address in env::args().skip(1) {
+        let socket = UdpSocket::bind(address.as_str())?;
+        socket.set_nonblocking(true)?;
+        insert(epoll, &mut sources, Source::Datagrams(socket))?;
+        let listener = TcpListener::bind(address.as_str())?;
+        listener.set_nonblocking(true)?;
+        insert(epoll, &mut sources, Source::Listener(listener))?;
+    }
+    println!("ready, random number {}", random()?);
+
+    let mut buffer: Vec<u8> = Vec::zeroed(65535);
+    let mut events = [0; EVENT_SIZE * EVENTS];
+    let mut calendar = SystemTime::now();
+    let mut clock = Instant::now();
+    loop {
+        let count = match checked(linux::epoll_wait(epoll, &mut events, EVENTS as u32, LONGEST_WAIT_MS)) {
+            // Nor that it reports at most as many events as there is room for.
+            Ok(count) => count.min(EVENTS),
+            Err(error) if error.kind() == ErrorKind::Interrupted => 0,
+            Err(error) => return Err(error),
+        };
+
+        let (calendar_now, clock_now) = (SystemTime::now(), Instant::now());
+        let seconds = jump(calendar, calendar_now, clock_now.duration_since(clock));
+        if seconds > 1 || seconds < -1 {
+            println!("the calendar jumped by {} seconds", seconds);
+        }
+        (calendar, clock) = (calendar_now, clock_now);
+
+        for i in 0..count {
+            let mut token = [0; 8];
+            token.copy_from_slice(&events[EVENT_SIZE * i + 4..EVENT_SIZE * i + 12]);
+            let token = u64::from_le_bytes(token);
+            if token == SIGNALS {
+                println!("stopping");
+                return Ok(());
+            }
+            serve(epoll, &mut sources, token, &mut buffer)?;
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    match run() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("echo: {}", error);
+            1
+        }
+    }
+}

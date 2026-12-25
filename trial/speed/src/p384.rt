@@ -1,0 +1,240 @@
+//! ECDSA signatures on P-384 (FIPS 186-5, section 6.4.2).
+//!
+//! Points have Jacobian coordinates: `(x, y, z)` stands for `(x / z^2, y / z^3)`, and `z` is 0 at infinity.
+
+use crate::modular::{Modulus, add, bit, is_less, is_zero, subtract};
+use number::multiply;
+
+type Words = [u64; 6];
+
+const PRIME: Words = [
+    0x00000000ffffffff,
+    0xffffffff00000000,
+    0xfffffffffffffffe,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+];
+
+const ORDER: Words = [
+    0xecec196accc52973,
+    0x581a0db248b0a77a,
+    0xc7634d81f4372ddf,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+    0xffffffffffffffff,
+];
+
+const B: Words = [
+    0x2a85c8edd3ec2aef,
+    0xc656398d8a2ed19d,
+    0x0314088f5013875a,
+    0x181d9c6efe814112,
+    0x988e056be3f82d19,
+    0xb3312fa7e23ee7e4,
+];
+
+const GENERATOR_X: Words = [
+    0x3a545e3872760ab7,
+    0x5502f25dbf55296c,
+    0x59f741e082542a38,
+    0x6e1d3b628ba79b98,
+    0x8eb1c71ef320ad74,
+    0xaa87ca22be8b0537,
+];
+
+const GENERATOR_Y: Words = [
+    0x7a431d7c90ea0e5f,
+    0x0a60b1ce1d7e819d,
+    0xe9da3113b5f0b8c0,
+    0xf8f41dbd289a147c,
+    0x5d9e98bf9292dc29,
+    0x3617de4a96262c6f,
+];
+
+#[derive(Clone, Copy)]
+struct Point {
+    x: Words,
+    y: Words,
+    z: Words,
+}
+
+#[derive(Drop)]
+pub struct Curve {
+    prime: Modulus,
+    order: Modulus,
+    b: Words,
+    generator: Point,
+    infinity: Point,
+}
+
+fn product(modulus: &Modulus, a: &Words, b: &Words) -> Words {
+    let mut long = [0; 12];
+    multiply(a, b, &mut long);
+    let mut result = [0; 6];
+    modulus.reduce(&mut long, &mut result);
+    result
+}
+
+fn enter(modulus: &Modulus, number: &Words) -> Words {
+    let mut square = [0; 6];
+    square.copy_from_slice(modulus.square());
+    product(modulus, number, &square)
+}
+
+fn leave(modulus: &Modulus, number: &Words) -> Words {
+    product(modulus, number, &[1, 0, 0, 0, 0, 0])
+}
+
+/// By Fermat's little theorem, since the modulus is prime.
+fn invert(modulus: &Modulus, number: &Words) -> Words {
+    let mut exponent = [0; 6];
+    exponent.copy_from_slice(modulus.words());
+    subtract(&mut exponent, &[2, 0, 0, 0, 0, 0]);
+    let mut power = *number;
+    let mut i = 383;
+    while i > 0 {
+        i -= 1;
+        power = product(modulus, &power, &power);
+        if bit(&exponent, i) {
+            power = product(modulus, &power, number);
+        }
+    }
+    power
+}
+
+impl Curve {
+    pub fn new() -> Curve {
+        let prime = Modulus::new(PRIME.to_vec());
+        let order = Modulus::new(ORDER.to_vec());
+        let one = enter(&prime, &[1, 0, 0, 0, 0, 0]);
+        let generator = Point { x: enter(&prime, &GENERATOR_X), y: enter(&prime, &GENERATOR_Y), z: one };
+        let infinity = Point { x: one, y: one, z: [0; 6] };
+        let b = enter(&prime, &B);
+        Curve { prime, order, b, generator, infinity }
+    }
+
+    fn times(&self, a: &Words, b: &Words) -> Words {
+        product(&self.prime, a, b)
+    }
+
+    fn plus(&self, a: &Words, b: &Words) -> Words {
+        let mut sum = *a;
+        self.prime.add(&mut sum, b);
+        sum
+    }
+
+    fn minus(&self, a: &Words, b: &Words) -> Words {
+        let mut rest = *a;
+        self.prime.subtract(&mut rest, b);
+        rest
+    }
+
+    fn double(&self, p: &Point) -> Point {
+        let zz = self.times(&p.z, &p.z);
+        let yy = self.times(&p.y, &p.y);
+        // 3 * x^2 - 3 * z^4, since the curve's `a` is -3
+        let third = self.times(&self.minus(&p.x, &zz), &self.plus(&p.x, &zz));
+        let slope = self.plus(&self.plus(&third, &third), &third);
+        let xyy = self.times(&p.x, &yy);
+        let xyy2 = self.plus(&xyy, &xyy);
+        let xyy4 = self.plus(&xyy2, &xyy2);
+        let x = self.minus(&self.times(&slope, &slope), &self.plus(&xyy4, &xyy4));
+        let yy2 = self.plus(&yy, &yy);
+        let y4 = self.times(&yy2, &yy2);
+        let y = self.minus(&self.times(&slope, &self.minus(&xyy4, &x)), &self.plus(&y4, &y4));
+        let yz = self.times(&p.y, &p.z);
+        Point { x, y, z: self.plus(&yz, &yz) }
+    }
+
+    fn sum(&self, p: &Point, q: &Point) -> Point {
+        if is_zero(&p.z) {
+            return *q;
+        }
+        if is_zero(&q.z) {
+            return *p;
+        }
+        let pzz = self.times(&p.z, &p.z);
+        let qzz = self.times(&q.z, &q.z);
+        let px = self.times(&p.x, &qzz);
+        let qx = self.times(&q.x, &pzz);
+        let py = self.times(&p.y, &self.times(&q.z, &qzz));
+        let qy = self.times(&q.y, &self.times(&p.z, &pzz));
+        let across = self.minus(&qx, &px);
+        let up = self.minus(&qy, &py);
+        if is_zero(&across) {
+            return if is_zero(&up) { self.double(p) } else { self.infinity };
+        }
+        let across2 = self.times(&across, &across);
+        let across3 = self.times(&across, &across2);
+        let middle = self.times(&px, &across2);
+        let x = self.minus(&self.minus(&self.times(&up, &up), &across3), &self.plus(&middle, &middle));
+        let y = self.minus(&self.times(&up, &self.minus(&middle, &x)), &self.times(&py, &across3));
+        Point { x, y, z: self.times(&self.times(&p.z, &q.z), &across) }
+    }
+
+    /// The slowest and plainest way: double, and add where the factor has a 1.
+    fn multiple(&self, factor: &Words, p: &Point) -> Point {
+        let mut total = self.infinity;
+        let mut i = 384;
+        while i > 0 {
+            i -= 1;
+            total = self.double(&total);
+            if bit(factor, i) {
+                total = self.sum(&total, p);
+            }
+        }
+        total
+    }
+
+    /// The public key and the signature are two numbers of 48 bytes, the highest byte first.
+    pub fn verify(&self, key: &[u8], digest: &[u8], signature: &[u8]) -> bool {
+        if key.len() != 96 || signature.len() != 96 || digest.len() != 48 {
+            return false;
+        }
+        let (x, y) = (six(&key[..48]), six(&key[48..]));
+        let (r, s) = (six(&signature[..48]), six(&signature[48..]));
+        let (prime, order) = (&self.prime, &self.order);
+        if !is_less(&x, prime.words()) || !is_less(&y, prime.words()) {
+            return false;
+        }
+        if is_zero(&r) || is_zero(&s) || !is_less(&r, order.words()) || !is_less(&s, order.words()) {
+            return false;
+        }
+        let key = Point { x: enter(prime, &x), y: enter(prime, &y), z: self.generator.z };
+        let three = self.plus(&self.plus(&key.z, &key.z), &key.z);
+        let right = self.plus(&self.times(&key.x, &self.minus(&self.times(&key.x, &key.x), &three)), &self.b);
+        if self.times(&key.y, &key.y) != right {
+            return false;
+        }
+
+        let mut hash = six(digest);
+        if !is_less(&hash, order.words()) {
+            subtract(&mut hash, order.words());
+        }
+        // One factor of each product is in Montgomery's form, so the results aren't.
+        let inverse = invert(order, &enter(order, &s));
+        let first = product(order, &hash, &inverse);
+        let second = product(order, &r, &inverse);
+        let point = self.sum(&self.multiple(&first, &self.generator), &self.multiple(&second, &key));
+        if is_zero(&point.z) {
+            return false;
+        }
+
+        // Comparing x with r * z^2 saves an inversion. The curve's x may also be r + order, if that is below the prime.
+        let zz = self.times(&point.z, &point.z);
+        if self.times(&enter(prime, &r), &zz) == point.x {
+            return true;
+        }
+        let mut other = r;
+        !add(&mut other, order.words())
+            && is_less(&other, prime.words())
+            && self.times(&enter(prime, &other), &zz) == point.x
+    }
+}
+
+fn six(bytes: &[u8]) -> Words {
+    let mut result = [0; 6];
+    result.copy_from_slice(&crate::words(bytes, 6));
+    result
+}

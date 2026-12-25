@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Only a measurement, so nothing is proven, not even what `number` promises.
+rattle_binary(
+    name = "speed",
+    o3 = True,
+    proved = False,
+    whole_program = True,
+    deps = [
+        "//number",
+        "@rattle//library/std",
+    ],
+)

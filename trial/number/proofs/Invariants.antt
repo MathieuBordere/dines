@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌
+from Rattle.number.crate.given use add_multiple-given, multiply-given
+from Rattle.number.crate.proofs.Values use IsAdding, IsMultiplying
+from native.List use length
+
+abbrev pub add_multiple {𝓁} : add_multiple-given {𝓁, _}
+add_multiple = record {
+  words = λ now. IsAdding now.args.sum.old now.sum.old now.other.now now.factor now.i now.carry;
+  words-measure = λ now. length now.args.sum - now.i;
+}
+
+abbrev pub multiply {𝓁} : multiply-given {𝓁, _}
+multiply = record {
+  rows = λ now. IsMultiplying now.a.now now.b.now now.product.old now.i;
+  rows-measure = λ now. length now.a - now.i;
+}

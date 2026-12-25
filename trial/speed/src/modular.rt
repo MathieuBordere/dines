@@ -1,0 +1,148 @@
+//! Arithmetic modulo an odd number, after Montgomery: a number `x` is stored as `x * 2^(64 * words) mod m`.
+//!
+//! The arguments are below the modulus and have as many words.
+
+use number::{add_multiple, multiply};
+
+#[derive(Drop)]
+pub struct Modulus {
+    words: Vec<u64>,
+    /// -1 / words[0] modulo 2^64
+    inverse: u64,
+    /// 2^(128 * words) modulo the modulus
+    square: Vec<u64>,
+}
+
+pub fn is_less(a: &[u64], b: &[u64]) -> bool {
+    let mut i = a.len();
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    false
+}
+
+pub fn is_zero(a: &[u64]) -> bool {
+    for &word in a {
+        if word != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn add(sum: &mut [u64], other: &[u64]) -> bool {
+    let mut carry = false;
+    for i in 0..sum.len() {
+        let (word, over) = sum[i].carrying_add(other[i], carry);
+        sum[i] = word;
+        carry = over;
+    }
+    carry
+}
+
+pub fn subtract(rest: &mut [u64], other: &[u64]) -> bool {
+    let mut borrow = false;
+    for i in 0..rest.len() {
+        let (word, under) = rest[i].borrowing_sub(other[i], borrow);
+        rest[i] = word;
+        borrow = under;
+    }
+    borrow
+}
+
+pub fn count_bits(a: &[u64]) -> usize {
+    let mut i = a.len();
+    while i > 0 {
+        i -= 1;
+        if a[i] != 0 {
+            return 64 * i + 64 - a[i].leading_zeros() as usize;
+        }
+    }
+    0
+}
+
+pub fn bit(a: &[u64], i: usize) -> bool {
+    a[i / 64] >> (i % 64) & 1 == 1
+}
+
+impl Modulus {
+    /// The modulus has to be odd and above 1, and its highest word can't be 0.
+    pub fn new(words: Vec<u64>) -> Modulus {
+        let lowest = words[0];
+        // Correct in 3 bits, and each turn doubles that.
+        let mut inverse = lowest;
+        for _ in 0..5 {
+            inverse = inverse.wrapping_mul(2u64.wrapping_sub(lowest.wrapping_mul(inverse)));
+        }
+
+        let count = words.len();
+        let bits = count_bits(&words);
+        let mut power: Vec<u64> = Vec::zeroed(count);
+        power[(bits - 1) / 64] = 1 << ((bits - 1) % 64);
+        let mut modulus = Modulus { words, inverse: inverse.wrapping_neg(), square: Vec::new() };
+        // From 2^(bits - 1) to 2^(65 * count), which stands for 2^count. Six squarings raise that to 2^(64 * count).
+        for _ in 0..65 * count - (bits - 1) {
+            modulus.double(&mut power);
+        }
+        let mut product: Vec<u64> = Vec::zeroed(2 * count);
+        for _ in 0..6 {
+            multiply(&power, &power, &mut product);
+            modulus.reduce(&mut product, &mut power);
+        }
+        modulus.square = power;
+        modulus
+    }
+
+    pub fn words(&self) -> &[u64] {
+        &self.words
+    }
+
+    pub fn square(&self) -> &[u64] {
+        &self.square
+    }
+
+    pub fn add(&self, sum: &mut [u64], other: &[u64]) {
+        let carry = add(sum, other);
+        self.subtract_once(sum, carry);
+    }
+
+    pub fn subtract(&self, rest: &mut [u64], other: &[u64]) {
+        if subtract(rest, other) {
+            add(rest, &self.words);
+        }
+    }
+
+    pub fn double(&self, number: &mut [u64]) {
+        let mut carry = false;
+        for i in 0..number.len() {
+            let word = number[i];
+            number[i] = word << 1 | carry as u64;
+            carry = word >> 63 == 1;
+        }
+        self.subtract_once(number, carry);
+    }
+
+    fn subtract_once(&self, number: &mut [u64], carry: bool) {
+        if carry || !is_less(number, &self.words) {
+            subtract(number, &self.words);
+        }
+    }
+
+    /// `result` becomes `product / 2^(64 * words)`. The product has twice as many words, and is overwritten.
+    pub fn reduce(&self, product: &mut [u64], result: &mut [u64]) {
+        let count = self.words.len();
+        let mut over = false;
+        for i in 0..count {
+            let factor = product[i].wrapping_mul(self.inverse);
+            let carry = add_multiple(&mut product[i..i + count], factor, &self.words);
+            let (word, next) = product[i + count].carrying_add(carry, over);
+            product[i + count] = word;
+            over = next;
+        }
+        result.copy_from_slice(&product[count..2 * count]);
+        self.subtract_once(result, over);
+    }
+}

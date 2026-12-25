@@ -1,0 +1,8 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Values
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.number.crate.proofs.Values use
+    added, adds_nothing, adds_on, multiplies_nothing, multiplies_on
+
+pub ruleset default_tactic = (auto, added, adds_nothing, adds_on, multiplies_nothing, multiplies_on)

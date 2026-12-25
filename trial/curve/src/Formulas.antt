@@ -1,0 +1,118 @@
+-- The formulas for points in `speed/src/p384.rt` compute the group law that AnTT's Mathlib proves.
+
+from mathlib.Algebra.Arithmetic.NatCast use #◌
+from mathlib.Algebra.Ring.Defs use CommRing
+from mathlib.AlgebraicGeometry.EllipticCurve.Jacobian.Basic.WeierstrassCurve.Jacobian use Equation
+from mathlib.AlgebraicGeometry.EllipticCurve.Jacobian.Formula.WeierstrassCurve.Jacobian use
+    add_x, add_x-eq', add_y, add_z, dbl_u-eq, dbl_x, dbl_y, dbl_z, neg_add_y, neg_add_y-eq',
+    neg_dbl_y, neg_y, neg_y-eq
+from mathlib.AlgebraicGeometry.EllipticCurve.Weierstrass use WeierstrassCurve
+from mathlib.Instances.Ring use all_rings
+from mathlib.Prelude.Base use #', Coded, Fin, 𝟘, -◌, ◌*◌, ◌+◌, ◌-◌, ◌^ₙ◌
+from mathlib.SolverAdapter.Calls use by_default, by_ring, terms
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+mod _ {ℓ} {R : Type ℓ} ⦃cR : Coded R⦄ ⦃rR : CommRing R⦄ where
+  -- y² = x³ - 3x + b, as for P-256 and P-384
+  abbrev pub curve : R → WeierstrassCurve R
+  curve b = record { a₁ = 𝟘; a₂ = 𝟘; a₃ = 𝟘; a₄ = - # 3; a₆ = b }
+
+  -- ---- `double`
+
+  mod _ (x y z : R) where
+    abbrev pub slope : R
+    slope = (x - z * z) * (x + z * z) + (x - z * z) * (x + z * z) + (x - z * z) * (x + z * z)
+
+    abbrev pub xyy4 : R
+    xyy4 = x * (y * y) + x * (y * y) + (x * (y * y) + x * (y * y))
+
+    abbrev pub double_x : R
+    double_x = slope * slope - (xyy4 + xyy4)
+
+    abbrev pub double_y : R
+    double_y =
+        slope * (xyy4 - double_x)
+        - ((y * y + y * y) * (y * y + y * y) + (y * y + y * y) * (y * y + y * y))
+
+    abbrev pub double_z : R
+    double_z = y * z + y * z
+
+  mod _ (b : R) (P : Fin 3 → R) where
+    pub double_x-fits : double_x (P (#' 0)) (P (#' 1)) (P (#' 2)) ≡ dbl_x (curve b) P
+    unfolding dbl_x neg_y
+    double_x-fits = rw (dbl_u-eq {W' = curve b} P) (by_ring (reify terms) tt)
+
+    neg_double_y : neg_dbl_y (curve b) P ≡ - double_y (P (#' 0)) (P (#' 1)) (P (#' 2))
+    unfolding dbl_x neg_dbl_y neg_y
+    neg_double_y = rw (dbl_u-eq {W' = curve b} P) (by_ring (reify terms) tt)
+
+    dbl_y_is :
+        dbl_y (curve b) P
+        ≡ - neg_dbl_y (curve b) P
+          - 𝟘 * dbl_x (curve b) P * dbl_z (curve b) P
+          - 𝟘 * dbl_z (curve b) P ^ₙ 3
+    unfolding dbl_y
+    dbl_y_is = neg_y-eq (dbl_x (curve b) P) (neg_dbl_y (curve b) P) (dbl_z (curve b) P)
+
+    pub double_y-fits : double_y (P (#' 0)) (P (#' 1)) (P (#' 2)) ≡ dbl_y (curve b) P
+    double_y-fits = rw (dbl_y_is, neg_double_y) (by_ring (reify terms) tt)
+
+    pub double_z-fits : double_z (P (#' 0)) (P (#' 1)) (P (#' 2)) ≡ dbl_z (curve b) P
+    unfolding dbl_z neg_y
+    double_z-fits = by_ring (reify terms) tt
+
+  -- ---- `sum`, for two points that aren't at infinity and have different x
+
+  mod _ (P Q : Fin 3 → R) where
+    abbrev pub px : R
+    px = P (#' 0) * (Q (#' 2) * Q (#' 2))
+
+    abbrev pub py : R
+    py = P (#' 1) * (Q (#' 2) * (Q (#' 2) * Q (#' 2)))
+
+    abbrev pub across : R
+    across = Q (#' 0) * (P (#' 2) * P (#' 2)) - px
+
+    abbrev pub up : R
+    up = Q (#' 1) * (P (#' 2) * (P (#' 2) * P (#' 2))) - py
+
+    abbrev pub middle : R
+    middle = px * (across * across)
+
+    abbrev pub sum_x : R
+    sum_x = up * up - across * (across * across) - (middle + middle)
+
+    abbrev pub sum_y : R
+    sum_y = up * (middle - sum_x) - py * (across * (across * across))
+
+    abbrev pub sum_z : R
+    sum_z = P (#' 2) * Q (#' 2) * across
+
+    -- Jacobian coordinates (u² x, u³ y, u z) stand for the same point as (x, y, z).
+    abbrev pub unit : R
+    unit = - (P (#' 2) * Q (#' 2))
+
+    pub sum_z-fits : sum_z ≡ unit * add_z P Q
+    unfolding add_z
+    sum_z-fits = by_ring (reify terms) tt
+
+    mod _ (b : R) (on_curve : Equation (curve b) P) (also : Equation (curve b) Q) where
+      sum_x_is : sum_x ≡ add_x (curve b) P Q * (P (#' 2) * Q (#' 2)) ^ₙ 2
+      unfolding add_z
+      sum_x_is = rw (add_x-eq' {W' = curve b} on_curve also) (by_ring (reify terms) tt)
+
+      pub sum_x-fits : sum_x ≡ unit ^ₙ 2 * add_x (curve b) P Q
+      sum_x-fits = sum_x_is ∙ by_ring (reify terms) tt
+
+      neg_sum_y : neg_add_y (curve b) P Q * (P (#' 2) * Q (#' 2)) ^ₙ 3 ≡ sum_y
+      unfolding add_z
+      neg_sum_y = neg_add_y-eq' {W' = curve b} P Q ∙ rw (← sum_x_is) (by_ring (reify terms) tt)
+
+      add_y_is :
+          add_y (curve b) P Q
+          ≡ - neg_add_y (curve b) P Q - 𝟘 * add_x (curve b) P Q * add_z P Q - 𝟘 * add_z P Q ^ₙ 3
+      unfolding add_y
+      add_y_is = neg_y-eq (add_x (curve b) P Q) (neg_add_y (curve b) P Q) (add_z P Q)
+
+      pub sum_y-fits : sum_y ≡ unit ^ₙ 3 * add_y (curve b) P Q
+      sum_y-fits = sym neg_sum_y ∙ rw add_y_is (by_ring (reify terms) tt)

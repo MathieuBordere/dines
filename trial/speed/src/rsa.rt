@@ -1,0 +1,62 @@
+//! RSA signatures with PKCS #1 v1.5 padding and SHA-256 (RFC 8017, section 8.2.2).
+
+use crate::modular::{Modulus, count_bits, bit, is_less};
+use number::multiply;
+
+/// The DER prefix of a SHA-256 digest (RFC 8017, section 9.2).
+const PREFIX: [u8; 19] = [
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+];
+
+/// The whole padded message is built and compared, so nothing in the signature has to be parsed.
+fn padded(digest: &[u8], size: usize) -> Vec<u8> {
+    let mut message = Vec::with_capacity(size);
+    message.push(0);
+    message.push(1);
+    for _ in 0..size - 3 - PREFIX.len() - digest.len() {
+        message.push(0xff);
+    }
+    message.push(0);
+    message.extend_from_slice(&PREFIX);
+    message.extend_from_slice(digest);
+    message
+}
+
+/// The numbers are bytes, the highest first.
+pub fn verify(modulus: &[u8], exponent: &[u8], digest: &[u8], signature: &[u8]) -> bool {
+    let size = modulus.len();
+    if size < 64 || modulus[0] == 0 || modulus[size - 1] & 1 == 0 || signature.len() != size {
+        return false;
+    }
+    let count = size.div_ceil(8);
+    let signature = crate::words(signature, count);
+    let modulus = Modulus::new(crate::words(modulus, count));
+    if !is_less(&signature, modulus.words()) {
+        return false;
+    }
+    let exponent = crate::words(exponent, exponent.len().div_ceil(8));
+    let bits = count_bits(&exponent);
+    if bits == 0 {
+        return false;
+    }
+
+    let mut product: Vec<u64> = Vec::zeroed(2 * count);
+    let mut base: Vec<u64> = Vec::zeroed(count);
+    multiply(&signature, modulus.square(), &mut product);
+    modulus.reduce(&mut product, &mut base);
+    let mut power = base.clone();
+    let mut i = bits - 1;
+    while i > 0 {
+        i -= 1;
+        multiply(&power, &power, &mut product);
+        modulus.reduce(&mut product, &mut power);
+        if bit(&exponent, i) {
+            multiply(&power, &base, &mut product);
+            modulus.reduce(&mut product, &mut power);
+        }
+    }
+    product.fill(0);
+    product[..count].copy_from_slice(&power);
+    modulus.reduce(&mut product, &mut power);
+    power == crate::words(&padded(digest, size), count)
+}

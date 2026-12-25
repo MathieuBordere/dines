@@ -1,0 +1,41 @@
+//! Big numbers as slices of 64-bit words, the lowest first.
+//!
+//! `add_multiple` is the only inner loop. Products use it, and so does reducing them for RSA and the curves.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Adds `factor * other` to `sum`, and returns what is carried out.
+pub fn add_multiple(sum: &mut [u64], factor: u64, other: &[u64]) -> u64
+    requires { length sum.old ≡ length other.now }
+    ensures length { length sum.new ≡ length sum.old }
+    ensures value {
+        specs.value sum.new + result * specs.weight (length sum.old)
+        ≡ specs.value sum.old + factor * specs.value other.now
+    }
+{
+    let mut carry = 0;
+    let mut i = 0;
+    'words: while i < sum.len() {
+        let (low, high) = factor.carrying_mul_add(other[i], sum[i], carry);
+        sum[i] = low;
+        carry = high;
+        i += 1;
+    }
+    carry
+}
+
+/// Whatever `product` held before is overwritten.
+pub fn multiply(a: &[u64], b: &[u64], product: &mut [u64])
+    requires { length product.old ≡ length a.now + length b.now }
+    ensures length { length product.new ≡ length product.old }
+    ensures value { specs.value product.new ≡ specs.value a.now * specs.value b.now }
+{
+    product.fill(0);
+    let mut i = 0;
+    'rows: while i < a.len() {
+        let carry = add_multiple(&mut product[i..i + b.len()], a[i], b);
+        product[i + b.len()] = carry;
+        i += 1;
+    }
+}

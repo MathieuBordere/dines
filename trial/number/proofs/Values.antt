@@ -1,0 +1,164 @@
+-- The mathematics of the two loops. Nothing here mentions the program.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, take_next, written_next
+from Rattle.number.specs use value, weight
+from native.List use
+    drop, drop-drop, drop-set_of_lt, get_elem?, length, length-append, length-drop,
+    length-replicate, length-set, length-take_of_le, replicate, set, take, take-add, take-length,
+    take-replicate, take_left
+from native.Nat use pow-add
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub weight-add : (n m : ℕ) → weight (n + m) ≡ weight n * weight m
+weight-add n m = pow-add (2 ^ 64) n m
+
+pub weight-suc : (n : ℕ) → weight (n + 1) ≡ weight n * 2 ^ 64
+weight-suc n = pow-add (2 ^ 64) n 1
+
+pub value-append : (xs ys : List ℕ) → value (xs ++ ys) ≡ value xs + weight (length xs) * value ys
+value-append [] ys = omega
+value-append (x ∷ xs) ys = grind (value-append xs ys, weight-suc (length xs))
+
+pub value-replicate : (n : ℕ) → value (replicate n 0) ≡ 0
+unfolding replicate
+value-replicate zero = refl
+value-replicate (suc n) = omega (value-replicate n)
+
+-- The first i + 1 words of a list whose word `i` is known.
+value_next : (xs : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? xs i ≡ some x
+    → value (take (i + 1) xs) ≡ value (take i xs) + weight i * x
+value_next xs i {x} found =
+    let inside = at_bound xs i found in
+    let size : length (take i xs) ≡ i = length-take_of_le i xs (omega inside) in
+    rw (take_next xs i found, value-append (take i xs) [ x ], size) omega
+
+value_written : (xs : List ℕ) (i x : ℕ)
+    → i < length xs
+    → value (take (i + 1) (set xs i x)) ≡ value (take i xs) + weight i * x
+value_written xs i x inside =
+    let size : length (take i xs) ≡ i = length-take_of_le i xs (omega inside) in
+    rw (written_next xs i x inside, value-append (take i xs) [ x ], size) omega
+
+-- ---- The loop of `add_multiple`
+
+-- The first `i` words are done, and `carry` belongs to the next one.
+abbrev pub IsAdding : (old new other : List ℕ) (factor i carry : ℕ) → Type 0
+IsAdding old new other factor i carry =
+    (length new ≡ length old)
+    × (i ≤ length old)
+    × (drop i new ≡ drop i old)
+    × (value (take i new) + carry * weight i ≡ value (take i old) + factor * value (take i other))
+
+pub adds_nothing : (old other : List ℕ) (factor : ℕ) → IsAdding old old other factor 0 0
+adds_nothing _ _ _ = (refl, omega, refl, omega)
+
+add_step : (new old other w low high factor x y carry : ℕ)
+    → low + high * 2 ^ 64 ≡ factor * y + x + carry
+    → new + carry * w ≡ old + factor * other
+    → new + w * low + high * (w * 2 ^ 64) ≡ old + w * x + factor * (other + w * y)
+add_step new old other w low high factor x y carry word known =
+    omega only (ap (λ n. w * n) word, known)
+
+pub adds_on : (old new other : List ℕ) (factor i carry low high : ℕ) {x y : ℕ}
+    → get_elem? new i ≡ some x
+    → get_elem? other i ≡ some y
+    → low + high * 2 ^ 64 ≡ factor * y + x + carry
+    → IsAdding old new other factor i carry
+    → IsAdding old (set new i low) other factor (i + 1) high
+adds_on old new other factor i carry low high {x} {y} at_x at_y word (same, _, rest, sum) =
+    let inside = at_bound new i at_x in
+    let old_x : get_elem? old i ≡ some x =
+      sym (at_drop old i) ∙ ap (λ l. get_elem? l 0) (sym rest) ∙ at_drop new i ∙ at_x in
+    (length-set new i low ∙ same, omega (same, inside),
+      drop-set_of_lt (i + 1) new i low omega
+        ∙ sym (drop-drop 1 i new)
+        ∙ ap (drop 1) rest
+        ∙ drop-drop 1 i old,
+      rw (value_written new i low inside, value_next old i old_x, value_next other i at_y,
+          weight-suc i)
+        (add_step _ _ _ (weight i) low high factor x y carry word sum))
+
+pub added : (old new other : List ℕ) (factor carry : ℕ)
+    → length old ≡ length other
+    → IsAdding old new other factor (length new) carry
+    → value new + carry * weight (length old) ≡ value old + factor * value other
+added old new other factor carry same (length_new, _, _, sum) =
+    let whole : (xs : List ℕ) → length xs ≡ length new → take (length new) xs ≡ xs =
+      λ xs e. ap (λ n. take n xs) (sym e) ∙ take-length xs in
+    subst (λ n. value new + carry * weight n ≡ value old + factor * value other) length_new
+      (rw (whole new refl, whole old (sym length_new), whole other (sym same ∙ sym length_new)) at
+        sum)
+
+-- ---- The loop of `multiply`
+
+-- The first `i` rows are done.
+abbrev pub IsMultiplying : (a b product : List ℕ) (i : ℕ) → Type 0
+IsMultiplying a b product i =
+    (length product ≡ length a + length b)
+    × (i ≤ length a)
+    × (value (take (i + length b) product) ≡ value (take i a) * value b)
+
+pub multiplies_nothing : (a b : List ℕ) (count : ℕ)
+    → count ≡ length a + length b
+    → IsMultiplying a b (replicate count 0) 0
+multiplies_nothing a b count size = (length-replicate count 0 ∙ size, omega,
+    let from_zero : 0 + length b ≡ length b = omega in
+      ap (λ n. value (take n (replicate count 0))) from_zero
+      ∙ ap value (take-replicate (length b) count 0)
+      ∙ value-replicate (min (length b) count)
+      ∙ omega)
+
+multiply_step : (done w wb old new carry x y row : ℕ)
+    → new + carry * wb ≡ old + x * y
+    → done + w * old ≡ row * y
+    → done + w * new + w * wb * carry ≡ (row + w * x) * y
+multiply_step done w wb old new carry x y row step known = omega only (ap (λ n. w * n) step, known)
+
+-- What a list is after the words from `i` were lent as a slice, which became `part`.
+abbrev pub replaced : (xs part : List ℕ) (i : ℕ) → List ℕ
+replaced xs part i = take i xs ++ part ++ drop (i + length part) xs
+
+pub multiplies_on : (a b product part : List ℕ) (i carry : ℕ) {x : ℕ}
+    → get_elem? a i ≡ some x
+    → length part ≡ length b
+    → value part + carry * weight (length b)
+      ≡ value (take (length b) (drop i product)) + x * value b
+    → IsMultiplying a b product i
+    → IsMultiplying a b (set (replaced product part i) (i + length b) carry) (i + 1)
+multiplies_on a b product part i carry {x} at_x same row (size, _, known) =
+    let inside = at_bound a i at_x in
+    let front : length (take i product) ≡ i = length-take_of_le i product (omega (size, inside)) in
+    let rest = drop (i + length part) product in
+    let both = take i product ++ part in
+    let both_size : length both ≡ i + length b =
+      length-append (take i product) part ∙ omega only (front, same) in
+    let whole : length (both ++ rest) ≡ length product =
+      length-append both rest
+      ∙ omega (length-drop (i + length part) product, both_size, same, size, inside) in
+    let room : i + length b < length (both ++ rest) = omega only (whole, size, inside) in
+    let written : take (i + length b + 1) (set (both ++ rest) (i + length b) carry)
+        ≡ both ++ [ carry ] =
+      written_next (both ++ rest) (i + length b) carry room
+      ∙ ap (λ l. l ++ [ carry ])
+          (ap (λ n. take n (both ++ rest)) (sym both_size) ∙ take_left both rest) in
+    let new_value : value (both ++ [ carry ])
+        ≡ value (take i product) + weight i * value part + weight i * weight (length b) * carry =
+      rw (value-append both [ carry ], value-append (take i product) part, both_size, front,
+          weight-add i (length b))
+        omega in
+    let old_value : value (take (i + length b) product)
+        ≡ value (take i product) + weight i * value (take (length b) (drop i product)) =
+      rw (take-add i (length b) product,
+          value-append (take i product) (take (length b) (drop i product)), front)
+        refl in
+    let count : i + 1 + length b ≡ i + length b + 1 = omega in
+    (length-set (both ++ rest) (i + length b) carry ∙ whole ∙ size, omega inside,
+      ap (λ n. value (take n (set (both ++ rest) (i + length b) carry))) count
+        ∙ ap value written
+        ∙ new_value
+        ∙ multiply_step _ (weight i) _ _ _ carry x _ _ row (sym old_value ∙ known)
+        ∙ ap (λ v. v * value b) (sym (value_next a i at_x)))

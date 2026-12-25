@@ -1,0 +1,120 @@
+//! Checks the official test signatures, and prints how long that takes. Nothing here is proven.
+//!
+//! Each line of the input is `rsa KEY EXPONENT DIGEST SIGNATURE VERDICT` or `p384 KEY DIGEST SIGNATURE VERDICT`, in
+//! hexadecimal, with `valid` or `invalid` as the verdict. An empty field is `-`.
+
+#![targets("x86_64-linux")]
+
+mod modular;
+mod p384;
+mod rsa;
+
+use std::io::{self, Read};
+use std::time::{Duration, Instant};
+
+const REPEATS: u32 = 20;
+
+/// Words of 64 bits, the lowest first, from bytes, the highest first. The bytes have to fit.
+fn words(bytes: &[u8], count: usize) -> Vec<u64> {
+    let mut result: Vec<u64> = Vec::zeroed(count);
+    for i in 0..bytes.len() {
+        result[i / 8] |= (bytes[bytes.len() - 1 - i] as u64) << (8 * (i % 8));
+    }
+    result
+}
+
+fn digit(byte: u8) -> u8 {
+    match byte {
+        b'0'..=b'9' => byte - b'0',
+        b'a'..=b'f' => byte - b'a' + 10,
+        _ => 0,
+    }
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    let digits = hex.as_bytes();
+    let mut result = Vec::with_capacity(digits.len() / 2);
+    for i in 0..digits.len() / 2 {
+        result.push(digit(digits[2 * i]) << 4 | digit(digits[2 * i + 1]));
+    }
+    result
+}
+
+#[derive(Drop)]
+struct Report {
+    name: &'static str,
+    right: u32,
+    wrong: u32,
+    /// Of the valid signatures, since many others are refused early.
+    valid: u32,
+    total: Duration,
+    slowest: Duration,
+}
+
+impl Report {
+    fn new(name: &'static str) -> Report {
+        Report { name, right: 0, wrong: 0, valid: 0, total: Duration::ZERO, slowest: Duration::ZERO }
+    }
+
+    fn add(&mut self, verdict: bool, expected: bool, time: Duration) {
+        if verdict == expected {
+            self.right += 1;
+        } else {
+            self.wrong += 1;
+        }
+        if expected {
+            self.valid += 1;
+            self.total = self.total + time;
+            if time > self.slowest {
+                self.slowest = time;
+            }
+        }
+    }
+
+    #[unconfined]
+    fn print(&self) {
+        let average = if self.valid == 0 { 0 } else { self.total.as_micros() / self.valid as u128 };
+        println!(
+            "{}: {} right, {} wrong, {} us on average and {} us at most for each of {} valid signatures",
+            self.name, self.right, self.wrong, average, self.slowest.as_micros(), self.valid
+        );
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut input = String::new();
+    if io::stdin().read_to_string(&mut input).is_err() {
+        return 1;
+    }
+    let curve = p384::Curve::new();
+    let mut rsa_report = Report::new("RSA-4096");
+    let mut p384_report = Report::new("P-384");
+    for line in input.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let expected = fields[fields.len() - 1] == "valid";
+        let is_rsa = fields[0] == "rsa";
+        let mut numbers: Vec<Vec<u8>> = Vec::new();
+        for i in 1..fields.len() - 1 {
+            numbers.push(bytes(fields[i]));
+        }
+        let start = Instant::now();
+        let mut verdict = false;
+        for _ in 0..REPEATS {
+            verdict = if is_rsa {
+                rsa::verify(&numbers[0], &numbers[1], &numbers[2], &numbers[3])
+            } else {
+                curve.verify(&numbers[0], &numbers[1], &numbers[2])
+            };
+        }
+        let time = start.elapsed() / REPEATS;
+        if is_rsa {
+            rsa_report.add(verdict, expected, time);
+        } else {
+            p384_report.add(verdict, expected, time);
+        }
+    }
+    rsa_report.print();
+    p384_report.print();
+    if rsa_report.wrong + p384_report.wrong == 0 && rsa_report.right > 0 && p384_report.right > 0 { 0 } else { 1 }
+}
