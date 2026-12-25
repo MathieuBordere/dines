@@ -3,8 +3,8 @@
 Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: proposal, for review. The Rattle compiler is being built.
 
 ## Design
-- **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) is one function: a state and an event go in, a new state and a list of actions come out. Time, random numbers and packets are part of the event. That makes it provable without a model of the network.
-- **One thread.** The shell (network, operation) runs a single event loop without blocking calls. Data races can't exist, and one thread is enough: Unbound passes the load tests with one.
+- **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) is one function: a state and an event go in, a new state and a list of actions come out. Time, random numbers and packets, with their sender, are part of the event. That makes it provable without a model of the network. The access list, the root key warning and reading the configuration are in the core too.
+- **One thread.** The shell only moves packets, reads the clock and writes log lines, in a single event loop without blocking calls. Data races can't exist, and one thread is enough: Unbound passes the load tests with one.
 - **Work in small portions.** Expensive checks, such as many signatures, are cut into bounded pieces, so that one question never holds up the others.
 - **Written to be proven.** Bounded loops and explicit limits from the start, no open-ended recursion.
 - **x86-64 only.** Rattle's proofs only cover x86-64 Linux, and the tests need the same processor as the program. Building and testing happen on the home server, not on the ARM Mac.
@@ -14,12 +14,12 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 ### 1. Packets
 - Reads and writes messages, names and records, including compression, EDNS and all DNSSEC records. Unknown record types pass through unchanged.
 - Produces the exact form of records that signatures cover. Names inside records become lowercase only for the types that require it, so not for NSEC (RFC 4034, section 6.2; RFC 6840, section 5.1).
-- Never writes compressed names in newer record types, and only accepts them where RFC 3597 allows it.
+- Writes names inside records without compression, which is always allowed and keeps the proof simple. Only the names in front of records are compressed. Accepts compressed names inside records only where RFC 3597 allows it.
 - **Proven:** never crashes or reads outside a packet, always finishes, and reads back what it wrote.
 
 ### 2. Cache
 - Stores answers, missing names, failures and data that failed validation, each with its own longest lifetime from the contract.
-- One block of memory, reserved at the start. That bounds the cache, and avoids memory that is freed but not returned to Linux.
+- One block of memory, reserved at the start: 16 MB if `cache-bytes` is not set. That bounds the cache, and avoids memory that is freed but not returned to Linux.
 - Two ways to search: by name and type, and by range for NSEC and NSEC3 proofs. The second answers missing names and wildcards, also with aliases (RFC 8198).
 - Data that a client fetched with checking disabled is kept apart.
 - **Proven:** never returns expired data, nothing outlives its signature, memory stays within `cache-bytes`, less trusted data never replaces more trusted data, and unchecked data never reaches a client that wants it checked.
@@ -42,23 +42,25 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 - **Proven last:** a signature is accepted exactly when the standard's formulas accept it. Rattle's library already has the group law for curves like P-256 and P-384, which saves much of that work; I found none for Ed25519. If this costs too much, the owner decides whether tests are enough for a curve.
 
 ### 6. Network
-- UDP and TCP over IPv4 and IPv6, for clients and towards name servers. A new random port and ID for each query, from the kernel's random generator. Access list, truncation, large replies over TCP.
+- UDP and TCP over IPv4 and IPv6, for clients and towards name servers. A new random port and ID for each query, from the kernel's random generator. Truncation, large replies over TCP.
 - Wakes at least once a second to read the calendar. Timeouts use the monotonic clock.
-- **Proven:** clients outside the access list get no answer, and limits on open connections and questions hold.
+- The core checks the access list: the shell passes on each packet with its sender, and only sends what the core returns.
+- **Proven:** the core never returns an answer for a client outside the access list, and limits on open connections and questions hold.
 
 ### 7. Operation
-- Reads the configuration, writes the log, warns daily about unknown root keys, and starts and stops cleanly.
-- **Proven:** never crashes on any configuration. The rest is only tested.
+- Reads the configuration, writes the log, warns daily about unknown root keys, and starts and stops cleanly. The core decides when to warn.
+- **Proven:** never crashes on any configuration, warns about each unknown root key once a day, and never about known, revoked or zone-signing keys. The rest is only tested.
 
 ## Order
 1. **Trial, aimed at what could fail:**
-   - A static program that echoes UDP and TCP, reads both clocks and stops on SIGTERM, run by the test harness's clock.
+   - A static program that echoes UDP and TCP over IPv4 and IPv6, reads both clocks, gets random numbers and stops on SIGTERM: every system call that the shell needs. It runs under the simulated clock of the tests.
    - SHA-256 and big-number multiplication, both proven.
    - The speed of RSA-4096 and P-384 checks, not proven yet.
+   - Whether the group law in Rattle's library fits P-256 and P-384 as we would write them. It is a theorem, not code: we write the arithmetic, and need the theorem to prove it.
 
    *Result: a decision to continue or switch to Go, and a real estimate of the effort.*
 2. **Rules:** write what each component guarantees, in plain language next to the formal version, with the RFC sections. This also settles unclear cases, such as Ed25519's edge cases. *Result: rules that the owner approved; proofs rely on nothing else.*
-3. **Resolver with its proofs:** packets, cache, resolving, then DNSSEC. Each is proven as it is written, because code that was only written to pass tests is hard to prove later. Crypto gets its first group of proofs. *Result: all frozen tests pass, and the main rules hold if the crypto is right.*
+3. **Resolver with its proofs:** packets, cache, resolving, DNSSEC, network, then operation. Each is proven as it is written, because code that was only written to pass tests is hard to prove later. Crypto gets its first group of proofs. *Result: all frozen tests pass, and the main rules hold if the crypto is right.*
 4. **The rest of the crypto proofs:** RSA, ECDSA, Ed25519. *Result: that condition is gone.*
 5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes.
 6. **Use:** a comparison with Unbound on real domains, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
