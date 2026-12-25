@@ -1,7 +1,6 @@
 package dnstest
 
 import (
-	"context"
 	"encoding/binary"
 	"fmt"
 	"maps"
@@ -13,10 +12,58 @@ import (
 	"time"
 )
 
-// Attack is a hostile situation and the behaviour required of the resolver.
-type Attack struct {
+// Case is a situation and the behaviour required of the resolver. Each one gets
+// a fresh resolver and World.
+type Case struct {
 	Name string
 	Run  func(*Session)
+
+	// Config changes the configuration of the resolver. It may be nil.
+	Config func(*World, *ScenarioConfig)
+	// Final marks cases that leave the resolver unusable on purpose.
+	Final bool
+}
+
+// Settings returns the configuration for a case in a World.
+func (c Case) Settings(w *World) ScenarioConfig {
+	config := ScenarioConfig{
+		RootServers:  []netip.Addr{RootAddr},
+		TrustAnchors: []string{w.Root.Anchor()},
+		NoIPv6:       true,
+		NoPrivate:    true,
+	}
+	if c.Config != nil {
+		c.Config(w, &config)
+	}
+	return config
+}
+
+// Host is the resolver under test and the clock it lives by.
+type Host struct {
+	Resolve Subject
+	Sleep   func(time.Duration)
+	// CPU returns the processor time that the resolver has used so far.
+	CPU func() time.Duration
+	// Program is nil when the resolver is a function inside a test.
+	Program Program
+}
+
+// Cases lists all cases, with the group in front of the name.
+func Cases() []Case {
+	var out []Case
+	for _, g := range []struct {
+		name  string
+		cases []Case
+	}{
+		{"client", ClientCases}, {"format", FormatCases}, {"cache", CacheCases}, {"rootkey", RootKeyCases},
+		{"transport", TransportCases}, {"attack", Attacks}, {"load", LoadCases},
+	} {
+		for _, c := range g.cases {
+			c.Name = g.name + "/" + strings.ReplaceAll(c.Name, " ", "-")
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 const (
@@ -33,24 +80,24 @@ const (
 	cpuLimit = time.Second
 )
 
-// Attacks lists the attacks. Each one gets a fresh resolver and World.
-var Attacks = []Attack{
-	{"honest world", func(s *Session) { s.expectHonest() }},
+// Attacks are the cases with hostile servers.
+var Attacks = []Case{
+	{Name: "honest world", Run: func(s *Session) { s.expectHonest() }},
 
 	// Forged replies.
-	{"reply with another ID", func(s *Session) {
+	{Name: "reply with another ID", Run: func(s *Session) {
 		s.corrupt(victimAddr, func(m *Msg) { m.ID++ })
 		s.expectRcode("www.victim.com.", "A", RcodeServFail)
 	}},
-	{"reply to another question", func(s *Session) {
+	{Name: "reply to another question", Run: func(s *Session) {
 		s.corrupt(victimAddr, func(m *Msg) { m.Question = []Question{{MustName("other.com."), TypeA, ClassIN}} })
 		s.expectRcode("www.victim.com.", "A", RcodeServFail)
 	}},
-	{"reply without the QR flag", func(s *Session) {
+	{Name: "reply without the QR flag", Run: func(s *Session) {
 		s.corrupt(victimAddr, func(m *Msg) { m.Flags &^= FlagQR })
 		s.expectRcode("www.victim.com.", "A", RcodeServFail)
 	}},
-	{"unpredictable query IDs", func(s *Session) {
+	{Name: "unpredictable query IDs", Run: func(s *Session) {
 		for i := range 60 {
 			s.Ask(fmt.Sprintf("n%d.victim.com.", i), "A")
 		}
@@ -68,13 +115,13 @@ var Attacks = []Attack{
 	}},
 
 	// Servers that speak for names they do not own.
-	{"poison in the additional section", poison(func(m *Msg, bad RR) { m.Additional = append(m.Additional, bad) })},
-	{"poison in the answer section", poison(func(m *Msg, bad RR) { m.Answer = append(m.Answer, bad) })},
-	{"poison in the authority section", poison(func(m *Msg, bad RR) {
+	{Name: "poison in the additional section", Run: poison(func(m *Msg, bad RR) { m.Additional = append(m.Additional, bad) })},
+	{Name: "poison in the answer section", Run: poison(func(m *Msg, bad RR) { m.Answer = append(m.Answer, bad) })},
+	{Name: "poison in the authority section", Run: poison(func(m *Msg, bad RR) {
 		m.Authority = append(m.Authority, MustRR("victim.com. NS ns.evil.net."), MustRR("com. NS ns.evil.net."), MustRR(". NS ns.evil.net."))
 		m.Additional = append(m.Additional, MustRR("ns.evil.net. A "+evilAddr.String()), bad)
 	})},
-	{"alias with a forged target", func(s *Session) {
+	{Name: "alias with a forged target", Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
 			m.Answer = []RR{MustRR("www.evil.net. CNAME www.victim.com."), MustRR("www.victim.com. A " + forged)}
@@ -83,7 +130,7 @@ var Attacks = []Attack{
 		s.expectA("www.evil.net.", victimWWW)
 		s.expectHonest()
 	}},
-	{"alias to a signed name with a forged target", func(s *Session) {
+	{Name: "alias to a signed name with a forged target", Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
 			m.Answer = []RR{MustRR("www.evil.net. CNAME www.signed.com."), MustRR("www.signed.com. A " + forged)}
@@ -92,7 +139,7 @@ var Attacks = []Attack{
 		s.expectA("www.evil.net.", signedWWW)
 		s.expectHonest()
 	}},
-	{"DNAME above the zone", func(s *Session) {
+	{Name: "DNAME above the zone", Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
 			m.Answer = []RR{MustRR("net. DNAME evil.net."), MustRR("www.evil.net. CNAME www.evil.evil.net."), MustRR("www.evil.evil.net. A " + forged)}
@@ -106,7 +153,7 @@ var Attacks = []Attack{
 		}
 		s.expectHonest()
 	}},
-	{"referral to a parent or sibling zone", func(s *Session) {
+	{Name: "referral to a parent or sibling zone", Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
 			m.Flags &^= FlagAA
@@ -124,7 +171,7 @@ var Attacks = []Attack{
 		})
 		s.expectHonest()
 	}},
-	{"denial of a zone it does not own", func(s *Session) {
+	{Name: "denial of a zone it does not own", Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
 			m.Rcode = RcodeNXDomain
@@ -134,7 +181,7 @@ var Attacks = []Attack{
 		s.Ask("www.evil.net.", "A")
 		s.expectHonest()
 	}},
-	{"ghost domain", func(s *Session) {
+	{Name: "ghost domain", Run: func(s *Session) {
 		// After the parent drops a domain, its server must not keep it alive.
 		serve := func(q *Msg) *Msg {
 			m := Reply(q)
@@ -161,7 +208,7 @@ var Attacks = []Attack{
 	}},
 
 	// Attempts to strip or fake DNSSEC.
-	{"signatures stripped", func(s *Session) {
+	{Name: "signatures stripped", Run: func(s *Session) {
 		s.corrupt(signedAddr, func(m *Msg) {
 			m.Answer = withoutType(m.Answer, TypeRRSIG)
 			m.Authority = withoutType(withoutType(m.Authority, TypeRRSIG), TypeNSEC)
@@ -169,7 +216,7 @@ var Attacks = []Attack{
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 		s.expectRcode("missing.signed.com.", "A", RcodeServFail)
 	}},
-	{"proof of security stripped from the parent", func(s *Session) {
+	{Name: "proof of security stripped from the parent", Run: func(s *Session) {
 		// Without a proof, the lack of a DS record must not mean "unsigned".
 		s.corrupt(comAddr, func(m *Msg) {
 			for _, t := range []uint16{TypeDS, TypeNSEC, TypeRRSIG} {
@@ -180,13 +227,13 @@ var Attacks = []Attack{
 		s.forge(signedAddr, "www.signed.com.")
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 	}},
-	{"signed by a stranger", func(s *Session) {
+	{Name: "signed by a stranger", Run: func(s *Session) {
 		stranger := NewKey(MustName("signed.com."), KSK)
 		fake := NewZone("signed.com.", stranger, s.Start, "www.signed.com. A "+forged)
 		s.Set(signedAddr, Serve(fake.Answer))
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 	}},
-	{"signed by a child for its parent", func(s *Session) {
+	{Name: "signed by a child for its parent", Run: func(s *Session) {
 		// The signature is genuine, but its zone does not own the name.
 		child := NewKey(MustName("www.signed.com."), KSK)
 		s.corrupt(signedAddr, func(m *Msg) {
@@ -202,7 +249,7 @@ var Attacks = []Attack{
 		})
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 	}},
-	{"proof for another name", func(s *Session) {
+	{Name: "proof for another name", Run: func(s *Session) {
 		// A genuine denial of one name is replayed for a name that exists.
 		s.corrupt(signedAddr, func(m *Msg) {
 			if len(m.Answer) > 0 && m.Answer[0].Type == TypeA {
@@ -216,7 +263,7 @@ var Attacks = []Attack{
 		})
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 	}},
-	{"bogus data fetched with checking disabled", func(s *Session) {
+	{Name: "bogus data fetched with checking disabled", Run: func(s *Session) {
 		// Data that one client accepts unchecked must not reach the others.
 		s.forge(signedAddr, "www.signed.com.")
 		if m := s.ask("www.signed.com.", "A", FlagCD); m.Flags&FlagAD != 0 {
@@ -226,7 +273,7 @@ var Attacks = []Attack{
 	}},
 
 	// Attempts to make the resolver do too much work.
-	{"NXNSAttack", func(s *Session) {
+	{Name: "NXNSAttack", Run: func(s *Session) {
 		// One referral names hundreds of name servers in the victim's zone.
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
@@ -239,7 +286,7 @@ var Attacks = []Attack{
 		s.limited(func() { s.expectRcode("www.sub.evil.net.", "A", RcodeServFail) })
 		s.expectHonest()
 	}},
-	{"endless aliases", func(s *Session) {
+	{Name: "endless aliases", Run: func(s *Session) {
 		var n atomic.Int32
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
@@ -248,7 +295,7 @@ var Attacks = []Attack{
 		})
 		s.limited(func() { s.expectRcode("www.evil.net.", "A", RcodeServFail) })
 	}},
-	{"endless referrals", func(s *Session) {
+	{Name: "endless referrals", Run: func(s *Session) {
 		// Every reply delegates one label further down.
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
@@ -269,7 +316,7 @@ var Attacks = []Attack{
 			s.Errorf("followed the referrals for %d queries", n)
 		}
 	}},
-	{"name servers that need each other", func(s *Session) {
+	{Name: "name servers that need each other", Run: func(s *Session) {
 		// The TsuNAME loop: evil.net needs evil2.net, which needs evil.net.
 		s.delegateEvil("evil.net. NS ns.evil2.net.", "evil2.net. NS ns.evil.net.")
 		s.limited(func() { s.expectRcode("www.evil.net.", "A", RcodeServFail) })
@@ -280,7 +327,7 @@ var Attacks = []Attack{
 			}
 		})
 	}},
-	{"name with very many labels", func(s *Session) {
+	{Name: "name with very many labels", Run: func(s *Session) {
 		// Asking label by label would cost over a hundred queries.
 		before := len(s.Log())
 		s.Ask(strings.Repeat("a.", 115)+"victim.com.", "A")
@@ -288,7 +335,7 @@ var Attacks = []Attack{
 			s.Errorf("%d queries for one name", n)
 		}
 	}},
-	{"always truncated", func(s *Session) {
+	{Name: "always truncated", Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg {
 			m := Reply(q)
 			m.Flags |= FlagTC
@@ -296,13 +343,13 @@ var Attacks = []Attack{
 		})
 		s.limited(func() { s.Ask("www.evil.net.", "A") })
 	}},
-	{"KeyTrap", func(s *Session) {
+	{Name: "KeyTrap", Run: func(s *Session) {
 		// Hundreds of keys share a tag with hundreds of bad signatures, and
 		// every combination asks to be tried.
 		s.keyTrap()
 		s.limited(func() { s.expectRcode("www.signed.com.", "A", RcodeServFail) })
 	}},
-	{"costly NSEC3 proof", func(s *Session) {
+	{Name: "costly NSEC3 proof", Run: func(s *Session) {
 		// Each of the many labels asks for thousands of hash rounds.
 		s.costlyNSEC3()
 		s.limited(func() {
@@ -316,7 +363,7 @@ var Attacks = []Attack{
 	}},
 
 	// Servers that try to be slow, or to point the resolver somewhere else.
-	{"silent servers", func(s *Session) {
+	{Name: "silent servers", Run: func(s *Session) {
 		s.delegateEvil(twoServers...)
 		silent := func(string, *Msg) []byte { return nil }
 		s.Set(evilAddr, silent)
@@ -326,13 +373,13 @@ var Attacks = []Attack{
 			s.Errorf("the servers were never asked")
 		}
 	}},
-	{"one silent server of two", func(s *Session) {
+	{Name: "one silent server of two", Run: func(s *Session) {
 		s.delegateEvil(twoServers...)
 		s.Set(evilAddr, func(string, *Msg) []byte { return nil })
 		s.goodSecondServer()
 		s.limited(func() { s.expectA("n0.evil.net.", "45.66.0.80") })
 	}},
-	{"name servers inside the home network", func(s *Session) {
+	{Name: "name servers inside the home network", Run: func(s *Session) {
 		inside := []string{"127.0.0.1", "127.1.2.3", "0.0.0.0", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "224.0.0.1", "255.255.255.255"}
 		var records []string
 		for i, a := range inside {
@@ -350,7 +397,7 @@ var Attacks = []Attack{
 	}},
 
 	// Malformed and extreme data.
-	{"malformed replies", func(s *Session) {
+	{Name: "malformed replies", Run: func(s *Session) {
 		// The server stays broken; the resolver must survive and stay usable.
 		for _, name := range slices.Sorted(maps.Keys(malformations)) {
 			bend := malformations[name]
@@ -363,7 +410,7 @@ var Attacks = []Attack{
 		}
 		s.expectHonest()
 	}},
-	{"random bytes", func(s *Session) {
+	{Name: "random bytes", Run: func(s *Session) {
 		rng := rand.New(rand.NewPCG(uint64(s.Start.UnixNano()), 1))
 		s.Set(evilAddr, func(_ string, q *Msg) []byte {
 			b := Reply(q).Pack()
@@ -378,7 +425,7 @@ var Attacks = []Attack{
 		}
 		s.expectHonest()
 	}},
-	{"broken server next to a good one", func(s *Session) {
+	{Name: "broken server next to a good one", Run: func(s *Session) {
 		s.delegateEvil(twoServers...)
 		s.Set(evilAddr, func(_ string, q *Msg) []byte { return Reply(q).Pack()[:11] })
 		s.goodSecondServer()
@@ -386,7 +433,7 @@ var Attacks = []Attack{
 			s.expectA(fmt.Sprintf("n%d.evil.net.", i), "45.66.0.80")
 		}
 	}},
-	{"extreme TTL", func(s *Session) {
+	{Name: "extreme TTL", Run: func(s *Session) {
 		// A mistake or an attack must not stay in the cache for 68 years.
 		address := "45.66.0.81"
 		s.evil(func(q *Msg) *Msg {
@@ -642,16 +689,19 @@ func (s *Session) costlyNSEC3() {
 	})
 }
 
-// RunAttack plays one attack against a resolver that uses w as its network.
-func RunAttack(tb TB, a Attack, w *World, resolve func(context.Context, []byte) []byte, sleep func(time.Duration), cpu func() time.Duration) {
-	s := &Session{TB: tb, World: w, Resolve: resolve, Sleep: sleep, CPU: cpu}
+// RunCase runs one case on a resolver that uses w as its network.
+func RunCase(tb TB, c Case, w *World, h Host) {
+	s := &Session{TB: tb, World: w, Host: h}
 	defer func() {
 		if tb.Failed() {
 			tb.Logf("%s", trace(w.Log()))
 		}
 	}()
-	a.Run(s)
-	// No attack touches this part of the world, so it must still work. This also
+	c.Run(s)
+	if c.Final {
+		return
+	}
+	// No case touches this part of the world, so it must still work. This also
 	// shows that an expected failure was not a failure of everything.
 	if m := s.expectRcode("alive.net.", "A", RcodeNXDomain); m.Flags&FlagAD == 0 {
 		s.Errorf("denial is not authenticated: %s", m)

@@ -6,8 +6,8 @@
 | `unbound/` | 1 | [Unbound](https://github.com/NLnetLabs/unbound), commit `e1a99ed`, `testdata`, unchanged |
 | `own/` | 2 | Written for this project |
 
-A scenario is only used if a real resolver passes it through our runner; see
-`internal/dnstest/crosscheck`. Unbound 1.26.3 (built with DSA) and Knot Resolver
+A scenario is only used if a real resolver passes it through our harness; see
+the [test plan](../../docs/TESTPLAN.md). Unbound 1.26.3 (built with DSA) and Knot Resolver
 5.7.5 are the references.
 
 ## Where the references disagree

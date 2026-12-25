@@ -7,11 +7,12 @@ RUN curl -sfLO https://nlnetlabs.nl/downloads/unbound/unbound-1.26.3.tar.gz \
 	&& tar xzf unbound-1.26.3.tar.gz --strip-components 1 \
 	&& ./configure --prefix=/usr --enable-dsa --disable-shared && make -j4 && make install DESTDIR=/out
 COPY clock.c .
-RUN gcc -shared -fPIC -O2 -Wall -Werror -o /out/clock.so clock.c
+RUN gcc -static -O2 -Wall -Werror -o /out/clock clock.c
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends knot-resolver iproute2 libssl3t64 libexpat1
 COPY --from=unbound /out/usr/sbin/unbound /usr/sbin/unbound
-COPY --from=unbound /out/clock.so /usr/lib/clock.so
-COPY crosscheck /usr/local/bin/crosscheck
-ENTRYPOINT ["/usr/local/bin/crosscheck"]
+COPY --from=unbound /out/clock /usr/local/bin/clock
+COPY harness reference /usr/local/bin/
+COPY scenarios /scenarios
+ENTRYPOINT ["harness", "-scenarios", "/scenarios"]

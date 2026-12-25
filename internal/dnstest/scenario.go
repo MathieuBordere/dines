@@ -29,7 +29,9 @@ type ScenarioConfig struct {
 	Start           time.Time // Zero when the scenario does not depend on the date.
 	NoMinimisation  bool
 	NoIPv4, NoIPv6  bool
-	NoPrivate       bool     // Servers at private addresses must be avoided.
+	NoPrivate       bool           // Servers at private addresses must be avoided.
+	Allow           []netip.Prefix // Clients that may ask. The default is 127.0.0.1.
+	CacheBytes      int64
 	Unsupported     []string // Settings with no counterpart in the resolver.
 }
 
@@ -178,6 +180,10 @@ func (p *parser) scenario() (*Scenario, error) {
 	}
 	if p.fields[0] != "SCENARIO_BEGIN" {
 		return nil, fmt.Errorf("expected SCENARIO_BEGIN, found %q", p.fields[0])
+	}
+	if len(s.Config.RootServers) == 0 {
+		// Some originals rely on the root servers built into a resolver.
+		s.Config.RootServers = []netip.Addr{RootAddr}
 	}
 	s.Title = strings.Join(p.fields[1:], " ")
 

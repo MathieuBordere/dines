@@ -276,7 +276,7 @@ func TestAttacksCatchGullibleResolver(t *testing.T) {
 				}()
 				w := NewWorld(time.Now())
 				g := &gullible{w: w, cache: map[string][]RR{}}
-				RunAttack(rec, a, w, g.resolve, time.Sleep, processorTime)
+				RunCase(rec, a, w, Host{Resolve: g.resolve, Sleep: time.Sleep, CPU: processorTime})
 			})
 			_, ok := survives[a.Name]
 			switch {

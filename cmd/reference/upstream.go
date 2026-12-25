@@ -1,0 +1,139 @@
+//go:build linux
+
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/MathieuBordere/recurse/internal/dnstest"
+)
+
+// upstream stands between a reference resolver and the server of evil.net, to
+// make mistakes in the queries that the resolver sends.
+type upstream struct {
+	fault  string
+	listen netip.AddrPort
+}
+
+// evilServer is the address of evil.net's server.
+const evilServer = "45.66.0.1:53"
+
+// settings make Unbound send its queries for evil.net here.
+func (u upstream) settings() string {
+	return fmt.Sprintf("\tdo-not-query-localhost: no\nstub-zone:\n\tname: \"evil.net\"\n\tstub-addr: %s@%d\n", u.listen.Addr(), u.listen.Port())
+}
+
+// upstreamFaults are the mistakes made here. The control passes through as well.
+var upstreamFaults = map[string]bool{"none": true, "any-sender": true, "tcp-one-segment": true, "tcp-32k": true, "ask-tenfold": true}
+
+func (u upstream) serve() error {
+	udp, err := net.ListenPacket("udp", u.listen.String())
+	if err != nil {
+		return err
+	}
+	tcp, err := net.Listen("tcp", u.listen.String())
+	if err != nil {
+		return err
+	}
+	go func() {
+		b := make([]byte, 65535)
+		for {
+			n, from, err := udp.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			q := append([]byte(nil), b[:n]...)
+			go func() {
+				if reply := u.udp(q); reply != nil {
+					udp.WriteTo(reply, from)
+				}
+			}()
+		}
+	}()
+	go func() {
+		for {
+			c, err := tcp.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				var size uint16
+				if binary.Read(c, binary.BigEndian, &size) != nil {
+					return
+				}
+				q := make([]byte, size)
+				if _, err := io.ReadFull(c, q); err != nil {
+					return
+				}
+				if reply := u.tcp(q); reply != nil {
+					c.Write(dnstest.Frame(reply))
+				}
+			}()
+		}
+	}()
+	return nil
+}
+
+func (u upstream) udp(q []byte) []byte {
+	c, err := net.ListenUDP("udp", nil)
+	if err != nil {
+		return nil
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	server := netip.MustParseAddrPort(evilServer)
+	times := 1
+	if u.fault == "ask-tenfold" {
+		times = 10
+	}
+	for range times {
+		c.WriteToUDPAddrPort(q, server)
+	}
+	b := make([]byte, 65535)
+	for {
+		n, from, err := c.ReadFromUDPAddrPort(b)
+		if err != nil {
+			return nil
+		}
+		from = netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
+		if from == server || u.fault == "any-sender" {
+			return b[:n]
+		}
+	}
+}
+
+func (u upstream) tcp(q []byte) []byte {
+	c, err := net.Dial("tcp", evilServer)
+	if err != nil {
+		return nil
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	c.Write(dnstest.Frame(q))
+	if u.fault == "tcp-one-segment" {
+		b := make([]byte, 65535)
+		n, err := c.Read(b)
+		if err != nil || n < 2 {
+			return nil
+		}
+		return b[2:n]
+	}
+	var size uint16
+	if binary.Read(c, binary.BigEndian, &size) != nil {
+		return nil
+	}
+	if u.fault == "tcp-32k" {
+		size &= 0x7FFF
+	}
+	b := make([]byte, size)
+	if _, err := io.ReadFull(c, b); err != nil {
+		return nil
+	}
+	return b
+}

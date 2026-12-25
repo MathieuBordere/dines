@@ -3,8 +3,10 @@ package dnstest
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -26,7 +28,7 @@ func Serve(f func(q *Msg) *Msg) Server {
 }
 
 // World is a simulated internet whose servers are Go functions, so that they
-// can misbehave in any way. It has the method set of the resolver's Transport.
+// can misbehave in any way.
 type World struct {
 	Start time.Time
 	Root  *Key
@@ -34,9 +36,14 @@ type World struct {
 	keys     map[string]*Key       // By zone.
 	original map[netip.Addr]Server // The servers that NewWorld installed.
 
+	rootRecords []string
+
 	mu      sync.Mutex
 	servers map[netip.Addr]Server
+	packets map[netip.Addr]func(network string, q *Msg) []Packet
+	streams map[netip.Addr]func(c net.Conn, query []byte)
 	log     []Exchange
+	clients []netip.AddrPort
 	faults  []error
 }
 
@@ -77,25 +84,28 @@ var netRecords = []string{
 // has no server until a test adds one.
 func NewWorld(now time.Time) *World {
 	key := func(zone string) *Key { return NewKey(MustName(zone), KSK) }
-	root, com, net, signed := key("."), key("com."), key("net."), key("signed.com.")
-	w := &World{Start: now, Root: root, servers: map[netip.Addr]Server{}}
+	root, com, dotNet, signed := key("."), key("com."), key("net."), key("signed.com.")
+	w := &World{Start: now, Root: root, servers: map[netip.Addr]Server{},
+		packets: map[netip.Addr]func(string, *Msg) []Packet{}, streams: map[netip.Addr]func(net.Conn, []byte){}}
 	zone := func(at netip.Addr, name string, k *Key, records ...string) {
 		w.Set(at, Serve(NewZone(name, k, now, records...).Answer))
 	}
-	zone(RootAddr, ".", root,
-		". NS a.root-servers.net.", "a.root-servers.net. A "+RootAddr.String(),
-		"com. NS a.nic.com.", "a.nic.com. A "+comAddr.String(), com.ds(),
-		"net. NS a.nic.net.", "a.nic.net. A "+netAddr.String(), net.ds())
+	w.rootRecords = []string{
+		". NS a.root-servers.net.", "a.root-servers.net. A " + RootAddr.String(),
+		"com. NS a.nic.com.", "a.nic.com. A " + comAddr.String(), com.ds(),
+		"net. NS a.nic.net.", "a.nic.net. A " + netAddr.String(), dotNet.ds(),
+	}
+	zone(RootAddr, ".", root, w.rootRecords...)
 	zone(comAddr, "com.", com,
 		"com. NS a.nic.com.", "a.nic.com. A "+comAddr.String(),
 		"victim.com. NS ns.victim.com.", "ns.victim.com. A "+victimAddr.String(),
 		"signed.com. NS ns.signed.com.", "ns.signed.com. A "+signedAddr.String(), signed.ds())
-	zone(netAddr, "net.", net, append(netRecords, "evil.net. NS ns.evil.net.", "ns.evil.net. A "+evilAddr.String())...)
+	zone(netAddr, "net.", dotNet, append(netRecords, "evil.net. NS ns.evil.net.", "ns.evil.net. A "+evilAddr.String())...)
 	zone(victimAddr, "victim.com.", nil,
 		"victim.com. NS ns.victim.com.", "ns.victim.com. A "+victimAddr.String(), "www.victim.com. A "+victimWWW)
 	zone(signedAddr, "signed.com.", signed,
 		"signed.com. NS ns.signed.com.", "ns.signed.com. A "+signedAddr.String(), "www.signed.com. A "+signedWWW)
-	w.keys = map[string]*Key{"com.": com, "net.": net, "signed.com.": signed}
+	w.keys = map[string]*Key{"com.": com, "net.": dotNet, "signed.com.": signed}
 	w.original = maps.Clone(w.servers)
 	return w
 }
@@ -161,6 +171,62 @@ func (w *World) Exchange(ctx context.Context, network string, server netip.AddrP
 	}
 }
 
+// SetPackets makes a server answer UDP queries with any number of packets.
+func (w *World) SetPackets(at netip.Addr, f func(network string, q *Msg) []Packet) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.packets[at] = f
+}
+
+// SetStream makes a server handle its TCP connections by itself. F gets the
+// connection after the first query.
+func (w *World) SetStream(at netip.Addr, f func(c net.Conn, query []byte)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.streams[at] = f
+}
+
+// Packets returns the reply of a server that sends packets of its own making.
+func (w *World) Packets(server, client netip.AddrPort, query []byte) ([]Packet, bool) {
+	q, err := Unpack(query)
+	w.mu.Lock()
+	w.clients = append(w.clients, client)
+	f := w.packets[server.Addr()]
+	if f == nil || err != nil || len(q.Question) != 1 {
+		w.mu.Unlock()
+		return nil, false
+	}
+	w.log = append(w.log, Exchange{Server: server, Network: "udp", Query: q, Result: "own packets"})
+	w.mu.Unlock()
+	return f("udp", q), true
+}
+
+// Stream lets a server handle a connection by itself, if it wants to.
+func (w *World) Stream(server netip.AddrPort, c net.Conn, query []byte) bool {
+	w.mu.Lock()
+	f := w.streams[server.Addr()]
+	if q, err := Unpack(query); f != nil && err == nil {
+		w.log = append(w.log, Exchange{Server: server, Network: "tcp", Query: q, Result: "own stream"})
+	}
+	w.mu.Unlock()
+	if f != nil {
+		f(c, query)
+	}
+	return f != nil
+}
+
+// Clients lists the address and port that each UDP query came from.
+func (w *World) Clients() []netip.AddrPort {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.clients)
+}
+
+// Frame adds the length that precedes a message over TCP.
+func Frame(b []byte) []byte {
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(b))), b...)
+}
+
 // summary describes a reply in a few words.
 func summary(reply []byte) string {
 	if reply == nil {
@@ -187,12 +253,10 @@ type TB interface {
 type Session struct {
 	TB
 	*World
-	Resolve Subject
-	Sleep   func(time.Duration)
-	// CPU returns the processor time that the resolver has used so far.
-	CPU func() time.Duration
+	Host
 
-	id uint16
+	id   uint16
+	seen int // Length of the program's output that was already examined.
 }
 
 // Ask sends a query with DNSSEC OK set and requires a well-formed answer.

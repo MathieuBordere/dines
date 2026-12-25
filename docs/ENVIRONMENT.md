@@ -18,8 +18,8 @@ The router asks this resolver first and falls back to its encrypted resolvers.
 
 ## What this requires of the program
 
-- One static binary (`CGO_ENABLED=0`) that writes no files and starts without a network.
-- Listens on an unprivileged port, or on sockets it is given.
+- One static binary that writes no files and starts without a network.
+- Listens on an unprivileged port.
 - Logs to standard output and stops cleanly on SIGTERM.
 - Respects its memory limit.
 
