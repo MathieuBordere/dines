@@ -22,6 +22,7 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 - **DNAME and KX records are checked as well,** though P5 doesn't list them. Both have a name, which may not be compressed.
 - **More than one OPT record,** one outside the additional records, or one that the root doesn't own, damages the message (RFC 6891, section 6.1.1).
 - **Lists of types in NSEC and NSEC3** must have their windows in rising order, with 1 to 32 bytes each (RFC 4034, section 4.1.2). Zeros at the end of a window are accepted, although senders must leave them out.
+- **The data is checked by type only,** as P5 says, whatever the class. Some layouts, such as the one of A, are only defined for class IN. The resolver uses no other class, so the difference is that a message with, say, an A record of 0 bytes in class ANY is damaged. DNS updates have those, and only get an error anyway.
 
 ## Running it
 

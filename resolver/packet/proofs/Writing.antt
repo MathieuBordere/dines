@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.packet.crate.proofs.Back use
     Holds, fitting_back, holds_first, holds_pair, holds_quad, holds_second, name_back
-from Rattle.packet.crate.proofs.Reading use ok, required, then_gave
+from Rattle.packet.crate.proofs.Reading use both, ok, required, then_gave
 from Rattle.packet.crate.proofs.Stable use Stable, stable_name, stable_question, stable_resource, stable_times
 from Rattle.packet.specs.Messages use
     Message, Question, Record, are_small, can_write, contents, four_bytes, header, message, one_options, question,
@@ -137,10 +137,6 @@ mod _ {old named new : List ℕ} {owner : List ℕ} {kind class : ℕ}
         ∙ ap (λ n. some (record { owner = owner; kind = kind; class = class; ttl = ttl; rdata = found; }, n)) (sym size))
 
 -- ---- Whole messages
-
-pub both : {a b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
-both {a = true} is = (refl, is)
-both {a = false} is = absurd (cc only is)
 
 mod _ {first : Record} {others : List Record} where
   unfolding are_small

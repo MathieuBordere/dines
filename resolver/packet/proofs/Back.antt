@@ -4,10 +4,10 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from Rattle.packet.crate.proofs.Fields use
-    data_ends, data_gives, good_bitmap, good_options, plain, some_rest
+    data_ends, data_gives, enough_counted, good_bitmap, good_options, plain, some_rest
 from Rattle.packet.crate.proofs.Names use at_end, at_label, finish, gives_written, starts
 from Rattle.packet.crate.proofs.Reading use
-    after_byte, byte_at, enough, is_number, no, ok, required, sized, sized_inside, then_gave, yes
+    after_byte, both, byte_at, enough, is_number, no, ok, required, sized, sized_inside, then_gave, yes
 from Rattle.packet.specs.Names use AreLabels, IsName, most_steps, name, name_from, written
 from Rattle.packet.specs.Rdata use
     Fits, are_options, counted, field, fields, is_bitmap, layout, rdata
@@ -22,7 +22,7 @@ from native.List use
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- Bytes at a place
@@ -158,14 +158,14 @@ abbrev pub IsField : Field → List ℕ → Type 0
 IsField (Fixed count) found = length found ≡ count
 IsField Name found = IsName found
 IsField PlainName found = IsName found
-IsField Counted found = (counted : List ℕ) × (found ≡ length counted ∷ counted)
-IsField Bitmap found = is_bitmap found ≡ true
+IsField (Counted least) found = (counted : List ℕ) × (found ≡ length counted ∷ counted) × (least ≤ length counted)
+IsField (Bitmap least) found = (least ≤ length found) × (is_bitmap found ≡ true)
 IsField Options found = are_options found ≡ true
 IsField Rest _ = Unit
 
 -- The fields that take all bytes that are left.
 abbrev pub TakesAll : Field → Type 0
-TakesAll Bitmap = Unit
+TakesAll (Bitmap _) = Unit
 TakesAll Options = Unit
 TakesAll Rest = Unit
 TakesAll _ = ⊥
@@ -176,6 +176,13 @@ kept : (holds : Bool) {packet : List ℕ} {at : ℕ} {rest found : List ℕ} {ne
 unfolding if◌then◌else◌ and_then
 kept true is = (refl, cc only is)
 kept false is = absurd (cc only is)
+
+not_none : (wrong : Bool) {A : Type 0} {read : Option A} {found : A}
+    → (if wrong then none else read) ≡ some found
+    → (wrong ≡ false) × (read ≡ some found)
+unfolding if◌then◌else◌
+not_none true is = absurd (cc only is)
+not_none false is = (refl, is)
 
 pub rest_back : {packet : List ℕ} {at : ℕ} {found : List ℕ}
     → Holds packet at found
@@ -198,8 +205,9 @@ field_gives Name is = gives_name is
 field_gives PlainName {packet} {at} is =
     let (rest, last, read, more) = then_gave (name packet at) _ is in
     rw (kept _ more).1 (gives_name read)
-field_gives Counted {packet} {at} {found} is =
-    let (count, _, first, read) = then_gave (number 1 packet at) _ is in
+field_gives (Counted least) {packet} {at} {found} is =
+    let (count, _, first, allowed) = then_gave (number 1 packet at) _ is in
+    let (enough_said, read) = not_none (count <? least) allowed in
     let inside = sized_inside packet at read in
     let (byte, got) = has_some packet at (omega inside) in
     let same : count ≡ byte = cc only (sym first ∙ byte_at packet at got) in
@@ -212,10 +220,12 @@ field_gives Counted {packet} {at} {found} is =
       length-take_of_le count after (omega (length-drop (at + 1) packet, inside)) in
     (take count after,
       whole ∙ ap (take (count + 1)) (drop_next packet at got) ∙ next
-        ∙ ap (λ n. n ∷ take count after) (sym same ∙ sym size))
-field_gives Bitmap {packet} {at} is =
+        ∙ ap (λ n. n ∷ take count after) (sym same ∙ sym size),
+      grind only (enough_said, size))
+field_gives (Bitmap least) {packet} {at} is =
     let (rest, last, read, more) = then_gave (rest_of packet at) _ is in
-    rw (kept _ more).1 (kept _ more).0
+    let (long, good) = both (kept _ more).0 in
+    rw (kept _ more).1 (grind only long, good)
 field_gives Options {packet} {at} is =
     let (rest, last, read, more) = then_gave (rest_of packet at) _ is in
     rw (kept _ more).1 (kept _ more).0
@@ -231,11 +241,11 @@ field_back (Fixed count) {packet} {at} {found} size holds _ =
     rw (← size) (holds_bytes holds)
 field_back Name is holds _ = name_back is holds
 field_back PlainName is holds _ = plain (name_back is holds) refl
-field_back Counted {packet} {at} {found} (counted, is) holds _ =
+field_back (Counted least) {packet} {at} {found} (counted, is, long) holds _ =
     let listed = rw is at holds in
     let size : length counted + 1 ≡ length found = omega (ap length is) in
-    ok (holds_byte listed) ∙ ap (λ n. bytes n packet at) size ∙ holds_bytes holds
-field_back Bitmap is holds all = good_bitmap (rest_back holds (all tt)) is
+    enough_counted (holds_byte listed) long ∙ ap (λ n. bytes n packet at) size ∙ holds_bytes holds
+field_back (Bitmap _) (long, is) holds all = good_bitmap (rest_back holds (all tt)) long is
 field_back Options is holds all = good_options (rest_back holds (all tt)) is
 field_back Rest _ holds all = rest_back holds (all tt)
 
@@ -315,15 +325,15 @@ is_proper_layout kind =
     (either _ {one = [ Fixed 2, Name, Name ]} (proper (id, (id, tt)))
     (either _ {one = [ Name, Rest ]} (proper (id, tt))
     (either _ {one = [ Fixed 6, Name ]} (proper (id, tt))
-    (either _ {one = [ Fixed 4, Counted, Counted, Counted, Name ]} (proper (id, (id, (id, (id, tt)))))
+    (either _ {one = [ Fixed 4, Counted 0, Counted 0, Counted 0, Name ]} (proper (id, (id, (id, (id, tt)))))
     (either _ {one = [ Fixed 2, PlainName ]} (proper (id, tt))
     (either _ (proper tt)
     (either _ (proper tt)
     (either _ {one = [ Fixed 4, Rest ]} (proper (id, tt))
     (either _ {one = [ Fixed 18, PlainName, Rest ]} (proper (id, (id, tt)))
-    (either _ {one = [ PlainName, Bitmap ]} (proper (id, tt))
-    (either _ {one = [ Fixed 4, Counted, Counted, Bitmap ]} (proper (id, (id, (id, tt))))
-    (either _ {one = [ Fixed 4, Counted ]} (proper (id, tt)) (proper tt)))))))))))))))))))
+    (either _ {one = [ PlainName, Bitmap 1 ]} (proper (id, tt))
+    (either _ {one = [ Fixed 4, Counted 0, Counted 1, Bitmap 0 ]} (proper (id, (id, (id, tt))))
+    (either _ {one = [ Fixed 4, Counted 0 ]} (proper (id, tt)) (proper tt)))))))))))))))))))
 
 proper_layout : (kind : ℕ) → Proper (layout kind)
 proper_layout kind = elim (is_proper_layout kind) [ proper is ↦ is ]

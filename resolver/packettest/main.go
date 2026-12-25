@@ -143,7 +143,9 @@ const (
 	packed               // a name that may be compressed
 	plain                // a name that may not
 	counted              // bytes after their number
-	bitmap               // the types of NSEC and NSEC3
+	filled               // the same, but at least one
+	bitmap               // the types of NSEC3
+	listed               // those of NSEC, at least one
 	options              // EDNS options
 	rest                 // any bytes
 )
@@ -179,9 +181,9 @@ var fields = map[uint16][]field{
 	39:  {plain},                                       // DNAME
 	43:  fixed(4, rest),                                // DS
 	46:  fixed(18, plain, rest),                        // RRSIG
-	47:  {plain, bitmap},                               // NSEC
+	47:  {plain, listed},                               // NSEC
 	48:  fixed(4, rest),                                // DNSKEY
-	50:  fixed(4, counted, counted, bitmap),            // NSEC3
+	50:  fixed(4, counted, filled, bitmap),             // NSEC3
 	51:  fixed(4, counted),                             // NSEC3PARAM
 	65:  {rest},                                        // HTTPS
 	999: {rest},                                        // unknown
@@ -287,11 +289,18 @@ func (w *writer) data(layout []field) []byte {
 			name := w.name()
 			w.write(name, f == packed)
 			want = append(want, name...)
-		case counted:
+		case counted, filled:
 			b := w.bytes(w.IntN(9))
+			if f == filled {
+				b = w.bytes(1 + w.IntN(40))
+			}
 			want = append(want, w.raw(append([]byte{byte(len(b))}, b...))...)
-		case bitmap:
-			for window := w.IntN(300); window < 256; window += 1 + w.IntN(200) {
+		case bitmap, listed:
+			most := 300
+			if f == listed {
+				most = 256
+			}
+			for window := w.IntN(most); window < 256; window += 1 + w.IntN(200) {
 				b := w.bytes(1 + w.IntN(32))
 				want = append(want, w.raw(append([]byte{byte(window), byte(len(b))}, b...))...)
 			}
@@ -500,11 +509,14 @@ func fits(layout []field, data []byte) bool {
 			if !take(1) {
 				return false
 			}
-		case counted:
-			if len(data) == 0 || !take(1+int(data[0])) {
+		case counted, filled:
+			if len(data) == 0 || f == filled && data[0] == 0 || !take(1+int(data[0])) {
 				return false
 			}
-		case bitmap:
+		case bitmap, listed:
+			if f == listed && len(data) == 0 {
+				return false
+			}
 			for last := -1; len(data) > 0; {
 				if len(data) < 2 || int(data[0]) <= last || data[1] == 0 || data[1] > 32 {
 					return false
@@ -631,9 +643,9 @@ func cases() []check {
 			case packed, plain:
 				written, want = append(written, pointer(12)...), append(want, a...)
 				refused = refused || f == plain
-			case counted:
+			case counted, filled:
 				written, want = append(written, 1, 5), append(want, 1, 5)
-			case bitmap:
+			case bitmap, listed:
 				written, want = append(written, 0, 1, 1), append(want, 0, 1, 1)
 			}
 		}
@@ -675,6 +687,19 @@ func cases() []check {
 	owner("a pointer to its own label", join([]byte("\x01b"), pointer(19)), nil)
 	owner("a pointer ahead", pointer(21), nil)
 	owner("a pointer past the end", pointer(0x3FFF), nil)
+	// The data of an unknown record, which starts at 30, ends with a pointer.
+	// The next owner points there, so that its name has several jumps.
+	hops := func(about string, data, want []byte) {
+		packet := join(header(2, 0), record(root, 999, data), record(pointer(30+len(data)-2), 999, nil))
+		if want != nil {
+			want = join(header(2, 0), shown(root, 999, data), shown(want, 999, nil))
+		}
+		add(about, packet, want)
+	}
+	x := []byte("\x01x\x00")
+	hops("two pointers back", join(x, pointer(30), pointer(33)), x)
+	hops("a later pointer that goes ahead", join(pointer(32), x, pointer(30)), nil)
+	hops("a later pointer to itself", join(pointer(30), x, pointer(30)), nil)
 	owner("half a pointer", []byte{0xC0}, nil)
 	owner("a label of type 01", []byte{0x41, 'a', 0}, nil)
 	owner("a label of type 10", []byte{0x81, 'a', 0}, nil)
@@ -764,7 +789,7 @@ func cases() []check {
 		}
 		add(about, join(header(1, 0), record(a, 47, data)), message)
 	}
-	list_of("no types", "", true)
+	list_of("no types", "", false)
 	list_of("two windows", "00 01 40 ff 01 80", true)
 	list_of("32 bytes", "00 20"+strings.Repeat("01", 32), true)
 	list_of("33 bytes", "00 21"+strings.Repeat("01", 33), false)
@@ -773,5 +798,17 @@ func cases() []check {
 	list_of("windows in the wrong order", "01 01 40 00 01 80", false)
 	list_of("half a window", "00", false)
 	list_of("a window that is cut off", "00 02 40", false)
+	// NSEC3 may list no types, but has a hash (RFC 6840, section 6.4; RFC 5155, section 3.1.6).
+	nsec3 := func(about, data string, good bool) {
+		var message []byte
+		if good {
+			message = join(header(1, 0), shown(a, 50, unhex(data)))
+		}
+		add(about, join(header(1, 0), record(a, 50, unhex(data))), message)
+	}
+	nsec3("NSEC3 without types", "01 00 0000 00 01 aa", true)
+	nsec3("NSEC3 with a salt", "01 00 0000 01 55 01 aa", true)
+	nsec3("NSEC3 without a hash", "01 00 0000 00 00", false)
+	nsec3("NSEC3 with types but no hash", "01 00 0000 00 00 00 01 40", false)
 	return list
 }

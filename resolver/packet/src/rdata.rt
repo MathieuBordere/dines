@@ -56,14 +56,20 @@ fn field(field: Field, packet: &[u8], at: usize, out: &mut Vec<u8>) -> Option<us
             out.extend_from_slice(found);
             Some(next)
         }
-        Field::Counted => {
+        Field::Counted(least) => {
             let (count, _) = byte(packet, at)?;
+            if count < least {
+                return None;
+            }
             let (found, next) = bytes(packet, at, count as usize + 1)?;
             out.extend_from_slice(found);
             Some(next)
         }
-        Field::Bitmap => {
+        Field::Bitmap(least) => {
             let found = rest(packet, at)?;
+            if found.len() < least {
+                return None;
+            }
             if !is_bitmap(found) {
                 return None;
             }

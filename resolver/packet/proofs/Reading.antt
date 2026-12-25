@@ -7,7 +7,7 @@ from Rattle.packet.specs.Reader use
     Read, Reader, and_then, bytes, number, pure, require, times, if◌then◌else◌, ◌>>=◌, ◌≤?◌
 from native.Bool use leb
 from native.List use drop, drop-take, get_elem?, length, length-drop, length-take_of_le, take
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -21,6 +21,10 @@ mod _ {X : Type 0} {c : Bool} {x y : X} where
 
   pub no : c ≡ false → (if c then x else y) ≡ y
   no is = ap (λ b. if b then x else y) is
+
+pub both : {a b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both {a = true} is = (refl, is)
+both {a = false} is = absurd (cc only is)
 
 mod _ {A X : Type 0} {K : A → ℕ → Option X} {read : Read A} where
   unfolding and_then

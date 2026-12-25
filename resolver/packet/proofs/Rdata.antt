@@ -4,10 +4,10 @@ use Rattle.packet.crate.needs {𝓁} as needs
 from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.packet.crate.proofs.Fields use
-    bad_bitmap, bad_options, data_cut_off, data_damaged, data_ends, data_ends_wrong, good_bitmap,
+    bad_bitmap, bad_options, data_cut_off, data_damaged, data_ends, data_ends_wrong, enough_counted, good_bitmap,
     fields_end, fields_fail, fields_go_on, good_options, name_starts_inside,
     no_bitmap, no_options, no_plain, no_rest, not_plain, options_end, options_go_on, options_short,
-    options_wrong, plain, some_rest, windows_end, windows_go_on, windows_short, windows_wrong
+    options_wrong, plain, short_bitmap, some_rest, too_few_counted, windows_end, windows_go_on, windows_short, windows_wrong
 from Rattle.packet.crate.proofs.Reading use err, joined_starts, ok
 from Rattle.packet.specs.Rdata use field
 from Rattle.packet.specs.Reader use and_then
@@ -106,21 +106,33 @@ unfolding field
 rdata-field-returns-in_err-count known =
     rw known.in-Counted.is (err (sym known.byte-count.ensures.value ∙ known.in_err-count.is))
 
+pub rdata-field-returns-then-count-least : needs.rdata-field-returns-then-count-least-goal
+rdata-field-returns-then-count-least known =
+    rw known.in-Counted.is
+      (too_few_counted (sym known.byte-count.ensures.value ∙ known.in_ok-count.is) known.if-count-least.is)
+
 pub rdata-field-returns-in_err-found-4 : needs.rdata-field-returns-in_err-found-4-goal
 unfolding field
 rdata-field-returns-in_err-found-4 known =
     rw known.in-Counted.is
-      (ok (sym known.byte-count.ensures.value ∙ known.in_ok-count.is)
+      (enough_counted (sym known.byte-count.ensures.value ∙ known.in_ok-count.is) known.if-count-least.is
         ∙ (rw known.in_err-found-4.is at known.bytes-found-in-Counted.ensures.value))
 
 pub rdata-field-returns-in_err-found-5 : needs.rdata-field-returns-in_err-found-5-goal
 rdata-field-returns-in_err-found-5 known =
     rw known.in-Bitmap.is (no_bitmap (rw known.in_err-found-5.is at known.rest-found.ensures.value))
 
+pub rdata-field-returns-then-len-least : needs.rdata-field-returns-then-len-least-goal
+rdata-field-returns-then-len-least known =
+    rw known.in-Bitmap.is
+      (short_bitmap (rw known.in_ok-found-5.is at known.rest-found.ensures.value)
+        (rw known.len-in-Bitmap.ensures.value at known.if-len-least.is))
+
 pub rdata-field-returns-then-not-is_bitmap : needs.rdata-field-returns-then-not-is_bitmap-goal
 rdata-field-returns-then-not-is_bitmap known =
     rw known.in-Bitmap.is
       (bad_bitmap (rw known.in_ok-found-5.is at known.rest-found.ensures.value)
+        (rw known.len-in-Bitmap.ensures.value at known.if-len-least.is)
         (sym known.is_bitmap.ensures.value ∙ known.if-not-is_bitmap.is))
 
 pub rdata-field-returns-in_err-found-6 : needs.rdata-field-returns-in_err-found-6-goal
@@ -158,12 +170,13 @@ rdata-field-returns known = elim known.match-field.branch [
             (equal_appends way.extend_from_slice-in-PlainName.ensures.value))
   | inr (inr (inr (inl way))) ↦ rw way.value-is
       (_, rw way.in-Counted.is
-          (ok (sym way.byte-count.ensures.value ∙ way.in_ok-count.is)
+          (enough_counted (sym way.byte-count.ensures.value ∙ way.in_ok-count.is) way.if-count-least.is
             ∙ (rw way.in_ok-found-4.is at way.bytes-found-in-Counted.ensures.value)),
         equal_appends way.extend_from_slice-in-Counted.ensures.value)
-  | inr (inr (inr (inr (inl way)))) ↦ rw (way.value-is, way.len-in-Bitmap.ensures.value)
+  | inr (inr (inr (inr (inl way)))) ↦ rw (way.value-is, way.len-in-Bitmap-2.ensures.value)
       (_, rw way.in-Bitmap.is
           (good_bitmap (rw way.in_ok-found-5.is at way.rest-found.ensures.value)
+            (rw way.len-in-Bitmap.ensures.value at way.if-len-least.is)
             (sym way.is_bitmap.ensures.value ∙ way.if-not-is_bitmap.is)),
         equal_appends way.extend_from_slice-in-Bitmap.ensures.value)
   | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.value-is, way.len-in-Options.ensures.value)

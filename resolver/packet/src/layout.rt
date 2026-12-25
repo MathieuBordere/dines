@@ -8,10 +8,10 @@ pub enum Field {
     Name,
     /// A name that may not be compressed
     PlainName,
-    /// At most 255 bytes, after a byte with their number
-    Counted,
-    /// The types that NSEC and NSEC3 list
-    Bitmap,
+    /// At least so many bytes and at most 255, after a byte with their number
+    Counted(u8),
+    /// The types that NSEC and NSEC3 list, in at least so many bytes
+    Bitmap(usize),
     /// The options of EDNS
     Options,
     /// All bytes that are left
@@ -43,7 +43,13 @@ pub fn layout(kind: u16) -> &'static [Field]
         // SRV
         33 => &[Field::Fixed(6), Field::Name],
         // NAPTR
-        35 => &[Field::Fixed(4), Field::Counted, Field::Counted, Field::Counted, Field::Name],
+        35 => &[
+            Field::Fixed(4),
+            Field::Counted(0),
+            Field::Counted(0),
+            Field::Counted(0),
+            Field::Name,
+        ],
         // KX
         36 => &[Field::Fixed(2), Field::PlainName],
         // DNAME
@@ -55,11 +61,11 @@ pub fn layout(kind: u16) -> &'static [Field]
         // RRSIG
         46 => &[Field::Fixed(18), Field::PlainName, Field::Rest],
         // NSEC
-        47 => &[Field::PlainName, Field::Bitmap],
+        47 => &[Field::PlainName, Field::Bitmap(1)],
         // NSEC3
-        50 => &[Field::Fixed(4), Field::Counted, Field::Counted, Field::Bitmap],
+        50 => &[Field::Fixed(4), Field::Counted(0), Field::Counted(1), Field::Bitmap(0)],
         // NSEC3PARAM
-        51 => &[Field::Fixed(4), Field::Counted],
+        51 => &[Field::Fixed(4), Field::Counted(0)],
         _ => &[Field::Rest],
     }
 }

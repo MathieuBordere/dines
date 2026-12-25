@@ -37,11 +37,19 @@ mod _ {packet : List ℕ} {at : ℕ} where
   no_plain is = err is
 
   mod _ {found : List ℕ} {last : ℕ} (read : rest packet at ≡ some (found, last)) where
-    pub good_bitmap : is_bitmap found ≡ true → field Bitmap packet at ≡ some (found, last)
-    good_bitmap is = ok read ∙ rw is refl
+    mod _ {least : ℕ} where
+      pub good_bitmap : least ≤ length found → is_bitmap found ≡ true
+          → field (Bitmap least) packet at ≡ some (found, last)
+      good_bitmap long is =
+          let enough : least ≤? length found ≡ true = grind only long in ok read ∙ rw (enough, is) refl
 
-    pub bad_bitmap : is_bitmap found ≡ false → field Bitmap packet at ≡ none
-    bad_bitmap is = ok read ∙ rw is refl
+      pub short_bitmap : length found < least → field (Bitmap least) packet at ≡ none
+      short_bitmap short =
+          let too_few : least ≤? length found ≡ false = grind only short in ok read ∙ rw too_few refl
+
+      pub bad_bitmap : least ≤ length found → is_bitmap found ≡ false → field (Bitmap least) packet at ≡ none
+      bad_bitmap long is =
+          let enough : least ≤? length found ≡ true = grind only long in ok read ∙ rw (enough, is) refl
 
     pub good_options : are_options found ≡ true → field Options packet at ≡ some (found, last)
     good_options is = ok read ∙ rw is refl
@@ -49,7 +57,14 @@ mod _ {packet : List ℕ} {at : ℕ} where
     pub bad_options : are_options found ≡ false → field Options packet at ≡ none
     bad_options is = ok read ∙ rw is refl
 
-  pub no_bitmap : rest packet at ≡ none → field Bitmap packet at ≡ none
+  mod _ {least count next : ℕ} (read : number 1 packet at ≡ some (count, next)) where
+    pub enough_counted : least ≤ count → field (Counted least) packet at ≡ bytes (count + 1) packet at
+    enough_counted is = let fine : count <? least ≡ false = grind only is in ok read ∙ rw fine refl
+
+    pub too_few_counted : count < least → field (Counted least) packet at ≡ none
+    too_few_counted is = let wrong : count <? least ≡ true = grind only is in ok read ∙ rw wrong refl
+
+  pub no_bitmap : {least : ℕ} → rest packet at ≡ none → field (Bitmap least) packet at ≡ none
   no_bitmap is = err is
 
   pub no_options : rest packet at ≡ none → field Options packet at ≡ none

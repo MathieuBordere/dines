@@ -21,6 +21,9 @@ among kind (other ∷ others) = kind == other || among kind others
 
 -- RFC 1035 (section 3.3) and the RFCs that define the later types. RFC 3597 (section 4) lists the types with a `Name`,
 -- which may be compressed. In the others a name is a `PlainName`.
+--
+-- The hash in an NSEC3 record has at least 1 byte (RFC 5155, section 3.1.6), and only NSEC3 may list no types at all
+-- (RFC 6840, section 6.4).
 unfoldable pub layout : (kind : ℕ) → List Field
 layout kind =
     if among kind [ 2, 3, 4, 5, 7, 8, 9, 12 ] then [ Name ] -- NS, MD, MF, CNAME, MB, MG, MR, PTR
@@ -33,15 +36,15 @@ layout kind =
     else if kind == 26 then [ Fixed 2, Name, Name ] -- PX
     else if kind == 30 then [ Name, Rest ] -- NXT
     else if kind == 33 then [ Fixed 6, Name ] -- SRV
-    else if kind == 35 then [ Fixed 4, Counted, Counted, Counted, Name ] -- NAPTR
+    else if kind == 35 then [ Fixed 4, Counted 0, Counted 0, Counted 0, Name ] -- NAPTR
     else if kind == 36 then [ Fixed 2, PlainName ] -- KX
     else if kind == 39 then [ PlainName ] -- DNAME
     else if kind == 41 then [ Options ] -- OPT
     else if among kind [ 43, 48 ] then [ Fixed 4, Rest ] -- DS, DNSKEY
     else if kind == 46 then [ Fixed 18, PlainName, Rest ] -- RRSIG
-    else if kind == 47 then [ PlainName, Bitmap ] -- NSEC
-    else if kind == 50 then [ Fixed 4, Counted, Counted, Bitmap ] -- NSEC3
-    else if kind == 51 then [ Fixed 4, Counted ] -- NSEC3PARAM
+    else if kind == 47 then [ PlainName, Bitmap 1 ] -- NSEC
+    else if kind == 50 then [ Fixed 4, Counted 0, Counted 1, Bitmap 0 ] -- NSEC3
+    else if kind == 51 then [ Fixed 4, Counted 0 ] -- NSEC3PARAM
     else [ Rest ]
 
 -- ---- What each field looks like
@@ -71,8 +74,9 @@ abbrev pub rest : Reader (List ℕ)
 rest packet at = if at ≤? length packet then some (drop at packet, length packet) else none
 
 -- The byte with the number is part of what is read.
-abbrev pub counted : Reader (List ℕ)
-counted packet at = and_then (number 1 packet at) λ count _. bytes (count + 1) packet at
+abbrev pub counted : (least : ℕ) → Reader (List ℕ)
+counted least packet at =
+    and_then (number 1 packet at) λ count _. if count <? least then none else bytes (count + 1) packet at
 
 -- What a field stands for, without compression.
 unfoldable pub field : Field → Reader (List ℕ)
@@ -85,8 +89,8 @@ field PlainName = do
   -- A name with a pointer is always longer than what the packet has, because no name has 2 bytes.
   require (end == start + length found)
   pure found
-field Counted = counted
-field Bitmap = do found ← rest; require (is_bitmap found); pure found
+field (Counted least) = counted least
+field (Bitmap least) = do found ← rest; require (least ≤? length found && is_bitmap found); pure found
 field Options = do found ← rest; require (are_options found); pure found
 field Rest = rest
 
