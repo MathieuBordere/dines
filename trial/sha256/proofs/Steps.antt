@@ -4,13 +4,14 @@ from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, 
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, written_next
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from Rattle.sha256.specs use
-    State, add, chain, compress, constants, extend, next, pad, round, rounds, small_sigma0,
-    small_sigma1, word_at, words, zeros
+    State, add, chain, compress, constants, extend, join, next, pad, round, rounds, schedule,
+    small_sigma0, small_sigma1, word_at, words, zeros
 from native.List use
-    drop, get_elem?, get_elem?-eq-get_or, get_or-take, length, length-append, length-replicate,
-    length-set, length-take_of_le, replicate, replicate-append-replicate, set, take
+    drop, drop-take, get_elem?, get_elem?-eq-get_or, get_or-take, length, length-append,
+    length-replicate, length-set, length-take_of_le, replicate, replicate-append-replicate, set,
+    take, take_of_length-le
 from native.Numerals use add-one
-from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -32,6 +33,10 @@ unfolding replicate
 fills front count =
     append_assoc front (replicate count 0) [ 0 ]
     ∙ ap (λ l. front ++ l) (replicate-append-replicate count 1 0)
+
+pub starts : (front : List ℕ) → front ≡ front ++ replicate 0 0
+unfolding replicate
+starts front = sym (append-nil front)
 
 -- ---- Indices
 
@@ -127,6 +132,16 @@ extends block found i at2 at7 at15 at16 below (size, above, _, same) =
         ∙ ap (λ l. l ++ [ next l ]) same
         ∙ ap (λ n. extend n (words 16 block)) count)
 
+pub extended : (block found : List ℕ) (i : ℕ)
+    → 64 ≤ i
+    → IsExtending block found i
+    → found ≡ schedule block
+extended block found i above (size, _, below, same) =
+    let last : i ≡ 64 = omega (above, below) in
+    sym (take_of_length-le found (omega (size, above)))
+    ∙ same
+    ∙ ap (λ n. extend (n - 16) (words 16 block)) last
+
 -- ---- Rounds and blocks
 
 pub rounds_next : (i : ℕ) (schedule : List ℕ) (state : State) {constant word : ℕ}
@@ -138,6 +153,21 @@ rounds_next i schedule state at_constant at_word =
     ∙ ap (λ c. round (rounds i schedule state) c (word_at schedule i))
         (word_found constants i at_constant)
     ∙ ap (round (rounds i schedule state) _) (word_found schedule i at_word)
+
+pub compressed : (words : List ℕ) (state working : State) (i : ℕ)
+    → 64 ≤ i
+    → (working ≡ rounds i words state) × (i ≤ 64)
+    → join working state ≡ join (rounds 64 words state) state
+compressed words state working i above (same, below) =
+    let last : i ≡ 64 = omega (above, below) in
+    ap (λ s. join s state) (same ∙ ap (λ n. rounds n words state) last)
+
+-- A slice of the message is the block that the standard names.
+pub one_block : (i : ℕ) (message : List ℕ)
+    → drop (64 * i) (take (64 * i + 64) message) ≡ take 64 (drop (64 * i) message)
+one_block i message =
+    let size : 64 * i + 64 - 64 * i ≡ 64 = omega in
+    drop-take (64 * i) (64 * i + 64) message ∙ ap (λ n. take n (drop (64 * i) message)) size
 
 pub chain_next : (i : ℕ) (message : List ℕ)
     → chain (i + 1) message ≡ compress (chain i message) (take 64 (drop (64 * i) message))

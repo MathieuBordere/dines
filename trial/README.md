@@ -1,6 +1,6 @@
 # The trial of Rattle
 
-Drafts for step 1 of [the plan](../docs/PLAN.md). Rattle compiles all of them, but **no program is proven yet**.
+Drafts for step 1 of [the plan](../docs/PLAN.md). Rattle compiles all of them. `sha256` is proven, **the other programs are not yet**.
 
 | Folder | What it is |
 |---|---|
@@ -16,7 +16,9 @@ Drafts for step 1 of [the plan](../docs/PLAN.md). Rattle compiles all of them, b
 
 | Part | Check | Result |
 |---|---|---|
-| Lemmas of `sha256` and `number` | AnTT | accepted, without axioms |
+| `sha256` | `bazel build //sha256` | proven: for data of less than 2^61 bytes it returns the digest that its rules define, without panics or axioms |
+| The same proof, with 10 deliberate mistakes in the code | the same | all refused |
+| Lemmas of `number` | AnTT | accepted, without axioms |
 | Rules of SHA-256 | AnTT computes 3 known digests from them | right |
 | `curve` | AnTT with its Mathlib | accepted, with 2 axioms |
 | Logic of `sha256` | as Rust, against 301 digests | all right |
@@ -31,11 +33,10 @@ What the default tactic leaves, from the first run of the `.dev` targets:
 
 | Draft | Goals |
 |---|---|
-| `sha256` | `sha256`: `blocks-preserved`. `pad`: `fill-init`. `schedule`: `extend-preserved`, `returns`. `compress`: `returns` |
 | `number` | `add_multiple`: `words-preserved`. `multiply`: `rows-preserved`, `returns` |
 | `echo` | Has no proofs yet. `checked`, `watch`, `change` and `random` have open goals, and later functions may too |
 
-All loops have their invariant, and most goals follow from it already. Next: the open goals of `sha256`, then `number`, then `echo`.
+All loops have their invariant, and most goals follow from it already. Next: the open goals of `number`, then `echo`.
 
 ## The group law
 

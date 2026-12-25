@@ -2,9 +2,94 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Examples
 pub mod Steps
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌/◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.sha256.crate.needs use
+    compress-returns-goal, pad-fill-init-goal, schedule-extend-preserved-goal,
+    schedule-returns-goal, sha256-blocks-preserved-goal
 from Rattle.sha256.crate.proofs.Steps use
-    chain_next, extends, fills, loaded, loads, rounds_next, whole_blocks
+    IsExtending, chain_next, compressed, extended, extends, fills, loaded, loads, one_block,
+    rounds_next, starts, whole_blocks
+from Rattle.sha256.specs use State, add, chain, compress, join, rounds, small_sigma0, small_sigma1
+from native.List use drop, length, set, take
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic =
     (auto, chain_next, extends, fills, loaded, loads, rounds_next, whole_blocks)
+
+pub sha256-blocks-preserved {𝓁} : sha256-blocks-preserved-goal {𝓁}
+sha256-blocks-preserved known =
+    let message = known.pad-message.result in
+    let i = known.blocks.done in
+    let block : known.index.result.now ≡ take 64 (drop (64 * i) message) =
+      known.index.ensures.value
+      ∙ ap (λ l. drop (64 * i) (take (64 * i + 64) l)) known.deref.ensures.value
+      ∙ one_block i message in
+    let state : known.compress-state.result ≡ chain known.done.result message =
+      known.compress-state.ensures.value
+      ∙ ap (λ s. compress s known.index.result.now) known.blocks.invariant.0
+      ∙ ap (compress (chain i message)) block
+      ∙ sym (chain_next i message)
+      ∙ ap (λ n. chain n message) (sym known.done.is) in
+    let inside : known.done.result ≤ length message / 64 =
+      grind only (known.done.is, known.blocks-test.is, known.len.ensures.value) in
+    (state, inside)
+
+pub pad-fill-init {𝓁} : pad-fill-init-goal {𝓁}
+pad-fill-init known =
+    let copied = equal_clones _ _ known.extend_from_slice.ensures.value.1 in
+    let message = known.args.data.now in
+    let front : known.borrow-push.new ≡ message ++ [ 0x80 ] =
+      grind only (known.push.ensures.value, known.extend_from_slice.ensures.value.2,
+        known.with_capacity-message.ensures.value, copied) in
+    (front ∙ starts (message ++ [ 0x80 ]), omega)
+
+pub schedule-extend-preserved {𝓁} : schedule-extend-preserved-goal {𝓁}
+schedule-extend-preserved known =
+    let block = known.args.block.now in
+    let found = known.extend.words in
+    let i = known.extend.i in
+    let w2 = known.element-words.value in
+    let w15 = known.element-words-2.value in
+    let w7 = known.element-words-3.value in
+    let w16 = known.element-words-4.value in
+    let word :
+      add (add (add (small_sigma1 w2) w7) (small_sigma0 w15)) w16 ≡ known.wrapping_add-words.result =
+      rw (known.wrapping_add-words.ensures.value, known.wrapping_add-2.ensures.value,
+          known.wrapping_add.ensures.value, known.sigma1.is, known.sigma0.is,
+          known.rotate_right.ensures.value, known.rotate_right-2.ensures.value,
+          known.rotate_right-3.ensures.value, known.rotate_right-4.ensures.value)
+        refl in
+    let step =
+      extends block found i known.element-words.is known.element-words-3.is known.element-words-2.is
+        known.element-words-4.is known.extend-test.is known.extend.invariant in
+    subst (λ n. IsExtending block (set found i known.wrapping_add-words.result) n)
+      (sym known.i.is)
+      (subst (λ w. IsExtending block (set found i w) (i + 1)) word step)
+
+pub schedule-returns {𝓁} : schedule-returns-goal {𝓁}
+schedule-returns known =
+    extended known.args.block.now known.extend.words known.extend.i known.extend-test.is
+      known.extend.invariant
+
+pub compress-returns {𝓁} : compress-returns-goal {𝓁}
+compress-returns known =
+    let state = known.args.state in
+    let now = known.rounds in
+    let words = known.schedule-words.result in
+    let working : State = (now.a, now.b, now.c, now.d, now.e, now.f, now.g, now.h) in
+    let result : State =
+      (known.wrapping_add-4.result, known.wrapping_add-5.result, known.wrapping_add-6.result,
+        known.wrapping_add-7.result, known.wrapping_add-8.result, known.wrapping_add-9.result,
+        known.wrapping_add-10.result, known.wrapping_add-11.result) in
+    let sums : result ≡ join working state = λ i.
+      (known.wrapping_add-4.ensures.value i, known.wrapping_add-5.ensures.value i,
+        known.wrapping_add-6.ensures.value i, known.wrapping_add-7.ensures.value i,
+        known.wrapping_add-8.ensures.value i, known.wrapping_add-9.ensures.value i,
+        known.wrapping_add-10.ensures.value i, known.wrapping_add-11.ensures.value i) in
+    sums
+    ∙ compressed words state working now.i known.rounds-test.is now.invariant
+    ∙ ap (λ w. join (rounds 64 w state) state) known.schedule-words.ensures.value
