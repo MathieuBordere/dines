@@ -20,6 +20,7 @@ The intended language is [Rattle](https://github.com/anthropics/rattle), which l
 |---|---|
 | [Plan](docs/PLAN.md) | The design, what will be proven, and in which order |
 | [Contract](docs/CONTRACT.md) | What the resolver must do, and how the tests start and configure it |
+| [Rules](docs/RULES.md) | What the proofs will guarantee, in plain language. A draft, not yet approved |
 | [Test plan](docs/TESTPLAN.md) | What is tested, how the tests themselves are checked, and what is frozen |
 | [Environment](docs/ENVIRONMENT.md) | Where the resolver will run |
 | [Scenarios](testdata/scenarios/README.md) | Where the imported tests come from, and which were left out |
