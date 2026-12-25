@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Reading
+pub mod Names
+pub mod Fields
+pub mod Layout
+pub mod Rdata
+pub mod Message
+pub mod Edns
+pub mod Reader
+pub mod Name
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

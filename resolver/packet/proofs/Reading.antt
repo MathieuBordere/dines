@@ -1,0 +1,178 @@
+-- Following a reader one step at a time. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Reader use
+    Read, Reader, and_then, bytes, number, pure, require, times, if◌then◌else◌, ◌>>=◌, ◌≤?◌
+from native.Bool use leb
+from native.List use drop, drop-take, get_elem?, length, length-drop, length-take_of_le, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {X : Type 0} {c : Bool} {x y : X} where
+  unfolding if◌then◌else◌
+
+  pub yes : c ≡ true → (if c then x else y) ≡ x
+  yes is = ap (λ b. if b then x else y) is
+
+  pub no : c ≡ false → (if c then x else y) ≡ y
+  no is = ap (λ b. if b then x else y) is
+
+mod _ {A X : Type 0} {K : A → ℕ → Option X} {read : Read A} where
+  unfolding and_then
+
+  pub ok : {x : A} {next : ℕ} → read ≡ some (x, next) → and_then read K ≡ K x next
+  ok is = ap (λ r. and_then r K) is
+
+  pub err : read ≡ none → and_then read K ≡ none
+  err is = ap (λ r. and_then r K) is
+
+pub then_gave : {A X : Type 0} (read : Read A) (K : A → ℕ → Option X) {x : X}
+    → and_then read K ≡ some x
+    → (first : A) × (next : ℕ) × (read ≡ some (first, next)) × (K first next ≡ some x)
+unfolding and_then
+then_gave none _ is = absurd cc
+then_gave (some found) _ is = (found.0, found.1, refl, is)
+
+pub reads : {A : Type 0} (packet : List ℕ) (at : ℕ) {p q : Reader A} → p ≡ q → p packet at ≡ q packet at
+reads packet at same = ap {A = Reader _} (λ p. p packet at) same
+
+pub gave : {A : Type 0} {result read : Read A} {x : A × ℕ} → result ≡ read → result ≡ some x → read ≡ some x
+gave is it = sym is ∙ it
+
+pub failed : {A : Type 0} {result read : Read A} → result ≡ read → result ≡ none → read ≡ none
+failed is it = sym is ∙ it
+
+mod _ {holds : Bool} {packet : List ℕ} {at : ℕ} where
+  unfolding if◌then◌else◌
+
+  pub required : holds ≡ true → require holds packet at ≡ some (tt, at)
+  required is = rw is refl
+
+  pub refused : holds ≡ false → require holds packet at ≡ none
+  refused is = rw is refl
+
+-- ---- Several things after each other
+
+-- The whole list, from what was read before and what is left.
+unfoldable pub joined : {A : Type 0} (before : List A) → Read (List A) → Read (List A)
+joined before left = and_then left λ more last. some (before ++ more, last)
+
+mod _ {A : Type 0} where
+  unfolding joined times and_then
+
+  pub joined_starts : (left : Read (List A)) → left ≡ joined [] left
+  joined_starts none = refl
+  joined_starts (some _) = refl
+
+  pub joined_ends : {before : List A} {at : ℕ} → joined before (some ([], at)) ≡ some (before, at)
+  joined_ends {before} {at} = ap (λ l. some (l, at)) (append-nil before)
+
+  pub joined_nothing : {before : List A} {left : Read (List A)} → left ≡ none → joined before left ≡ none
+  joined_nothing is = err is
+
+  pub joined_regroups : {before found : List A} (left : Read (List A))
+      → joined before (and_then left λ more last. some (found ++ more, last)) ≡ joined (before ++ found) left
+  joined_regroups none = refl
+  joined_regroups {before} {found} (some (more, last)) =
+      ap (λ l. some (l, last)) (sym (append_assoc before found more))
+
+  pub times_end : {read : Reader A} {packet : List ℕ} {before : List A} {at : ℕ}
+      → joined before (times zero read packet at) ≡ some (before, at)
+  times_end = joined_ends
+
+  mod _ {count : ℕ} {read : Reader A} {packet : List ℕ} {before : List A} {at : ℕ} where
+    pub times_fail : read packet at ≡ none → joined before (times (suc count) read packet at) ≡ none
+    times_fail is = joined_nothing (err is)
+
+    pub times_go_on : {next : A} {after : ℕ}
+        → read packet at ≡ some (next, after)
+        → joined before (times (suc count) read packet at)
+          ≡ joined (before ++ [ next ]) (times count read packet after)
+    times_go_on {after} is =
+        ap (joined before) (ok is) ∙ joined_regroups (times count read packet after)
+
+-- ---- Bytes
+
+-- What `&packet[at..at + count]` picks.
+pub picked : (at count : ℕ) (packet : List ℕ)
+    → drop at (take (at + count) packet) ≡ take count (drop at packet)
+picked at count packet =
+    let size : at + count - at ≡ count = omega in
+    drop-take at (at + count) packet ∙ ap (λ n. take n (drop at packet)) size
+
+mod _ (packet : List ℕ) (at : ℕ) where
+  unfolding and_then if◌then◌else◌
+
+  pub enough : (count : ℕ) → at + count ≤ length packet
+      → bytes count packet at ≡ some (take count (drop at packet), at + count)
+  enough count inside = let fits : at + count ≤? length packet ≡ true = grind only inside in rw fits refl
+
+  pub too_few : (count : ℕ) → length packet < at + count → bytes count packet at ≡ none
+  too_few count outside = let fits_not : at + count ≤? length packet ≡ false = grind only outside in rw fits_not refl
+
+  pub sized : {count : ℕ} {found : List ℕ} {next : ℕ}
+      → bytes count packet at ≡ some (found, next)
+      → (length found ≡ count) × (next ≡ at + count)
+  sized {count} {found} {next} read =
+      let cases : (at + count ≤ length packet) ⊎ (length packet < at + count) = omega in
+      elim cases [
+        | inl inside ↦
+            let same : some (take count (drop at packet), at + count) ≡ some (found, next) =
+              sym (enough count inside) ∙ read in
+            let whole : found ≡ take count (drop at packet) = cc only same in
+            (ap length whole ∙ length-take_of_le count (drop at packet) (omega (length-drop at packet, inside)),
+              cc only same)
+        | inr outside ↦ absurd (cc only (sym (too_few count outside) ∙ read))
+      ]
+
+  pub is_number : {count value next : ℕ} {found listed : List ℕ}
+      → value ≡ of_big_endian listed
+      → found ≡ listed
+      → bytes count packet at ≡ some (found, next)
+      → some (value, next) ≡ number count packet at
+  is_number {next} value_is same read =
+      sym (ok read ∙ ap (λ n. some (n, next)) (ap of_big_endian same ∙ sym value_is))
+
+  pub no_byte : length packet ≤ at → number 1 packet at ≡ none
+  no_byte outside = err (too_few 1 (omega outside))
+
+  pub byte_at : {x : ℕ} → get_elem? packet at ≡ some x → number 1 packet at ≡ some (x, at + 1)
+  byte_at {x} found =
+      let inside = at_bound packet at found in
+      let one : take 1 (drop at packet) ≡ [ x ] = ap (take 1) (drop_next packet at found) in
+      ok (enough 1 (omega inside)) ∙ ap (λ n. some (n, at + 1)) (ap of_big_endian one ∙ omega)
+
+  pub after_byte : {x next : ℕ}
+      → number 1 packet at ≡ some (x, next)
+      → (next ≡ at + 1) × (next ≤ length packet)
+  after_byte {x} {next} read =
+      let cases : (at + 1 ≤ length packet) ⊎ (length packet < at + 1) = omega in
+      elim cases [
+        | inl inside ↦
+            let same : some (of_big_endian (take 1 (drop at packet)), at + 1) ≡ some (x, next) =
+              sym (ok (enough 1 inside)) ∙ read in
+            let is : next ≡ at + 1 = cc only same in (is, omega (is, inside))
+        | inr outside ↦ absurd (cc only (sym (err (too_few 1 outside)) ∙ read))
+      ]
+
+pub two_items : {l : List ℕ} {a b : ℕ}
+    → length l ≡ 2 → get_elem? l 0 ≡ some a → get_elem? l 1 ≡ some b → l ≡ a ∷ b ∷ []
+two_items {l = []} size _ _ = absurd (omega only size)
+two_items {l = _ ∷ []} size _ _ = absurd (omega only size)
+two_items {l = _ ∷ _ ∷ []} _ first second = cc only (first, second)
+two_items {l = _ ∷ _ ∷ _ ∷ _} size _ _ = absurd (omega only size)
+
+pub four_items : {l : List ℕ} {a b c d : ℕ}
+    → length l ≡ 4
+    → get_elem? l 0 ≡ some a → get_elem? l 1 ≡ some b → get_elem? l 2 ≡ some c → get_elem? l 3 ≡ some d
+    → l ≡ a ∷ b ∷ c ∷ d ∷ []
+four_items {l = []} size _ _ _ _ = absurd (omega only size)
+four_items {l = _ ∷ []} size _ _ _ _ = absurd (omega only size)
+four_items {l = x ∷ y ∷ l} size first second third fourth =
+    let last = two_items {l = l} (omega only size) third fourth in
+    cc only (first, second, last)

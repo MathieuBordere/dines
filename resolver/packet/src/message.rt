@@ -1,0 +1,134 @@
+//! Whole messages.
+
+use crate::name::{name, Name};
+use crate::rdata::rdata;
+use crate::reader::{pair, quad};
+
+const OPT: u16 = 41;
+
+#[derive(Drop)]
+pub struct Question {
+    pub owner: Name,
+    pub kind: u16,
+    pub class: u16,
+}
+
+#[derive(Drop)]
+pub struct Record {
+    pub owner: Name,
+    pub kind: u16,
+    pub class: u16,
+    pub ttl: u32,
+    /// Its names are not compressed.
+    pub rdata: Vec<u8>,
+}
+
+#[derive(Drop)]
+pub struct Message {
+    pub id: u16,
+    pub flags: u16,
+    pub questions: Vec<Question>,
+    pub answers: Vec<Record>,
+    pub authority: Vec<Record>,
+    pub additional: Vec<Record>,
+}
+
+/// Reads a whole message, or gives `None` if any part of it is damaged.
+pub fn message(packet: &[u8]) -> Option<Message>
+    ensures { result ≡ specs.message packet.now }
+{
+    let (id, at) = pair(packet, 0)?;
+    let (flags, at) = pair(packet, at)?;
+    let (question_count, at) = pair(packet, at)?;
+    let (answer_count, at) = pair(packet, at)?;
+    let (authority_count, at) = pair(packet, at)?;
+    let (additional_count, at) = pair(packet, at)?;
+    let (questions, at) = questions(packet, at, question_count)?;
+    let (answers, at) = records(packet, at, answer_count)?;
+    let (authority, at) = records(packet, at, authority_count)?;
+    let (additional, _) = records(packet, at, additional_count)?;
+    if !(without_options(&answers) && without_options(&authority) && one_options(&additional)) {
+        return None;
+    }
+    Some(Message {
+        id,
+        flags,
+        questions,
+        answers,
+        authority,
+        additional,
+    })
+}
+
+fn questions(packet: &[u8], at: usize, count: u16) -> Option<(Vec<Question>, usize)>
+    ensures { result ≡ specs.times count specs.question packet.now at }
+{
+    // Not reserved, because the count may be a lie.
+    let mut found = Vec::new();
+    let mut here = at;
+    'questions: for _ in 0..count {
+        let (next, after) = question(packet, here)?;
+        found.push(next);
+        here = after;
+    }
+    Some((found, here))
+}
+
+fn question(packet: &[u8], at: usize) -> Option<(Question, usize)>
+    ensures { result ≡ specs.question packet.now at }
+{
+    let (owner, at) = name(packet, at)?;
+    let (kind, at) = pair(packet, at)?;
+    let (class, at) = pair(packet, at)?;
+    Some((Question { owner, kind, class }, at))
+}
+
+fn records(packet: &[u8], at: usize, count: u16) -> Option<(Vec<Record>, usize)>
+    ensures { result ≡ specs.times count specs.resource packet.now at }
+{
+    // Not reserved, because the count may be a lie.
+    let mut found = Vec::new();
+    let mut here = at;
+    'records: for _ in 0..count {
+        let (next, after) = record(packet, here)?;
+        found.push(next);
+        here = after;
+    }
+    Some((found, here))
+}
+
+fn record(packet: &[u8], at: usize) -> Option<(Record, usize)>
+    ensures { result ≡ specs.resource packet.now at }
+{
+    let (owner, at) = name(packet, at)?;
+    let (kind, at) = pair(packet, at)?;
+    let (class, at) = pair(packet, at)?;
+    let (ttl, at) = quad(packet, at)?;
+    let (size, at) = pair(packet, at)?;
+    let (rdata, at) = rdata(kind, packet, at, size as usize)?;
+    Some((Record { owner, kind, class, ttl, rdata }, at))
+}
+
+/// Whether none of the records is an OPT record.
+fn without_options(records: &[Record]) -> bool
+    ensures { result ≡ specs.without_options records.now }
+{
+    for record in records {
+        if record.kind == OPT {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether there is at most one OPT record, and owned by the root.
+fn one_options(records: &[Record]) -> bool
+    ensures { result ≡ specs.one_options records.now }
+{
+    for i in 0..records.len() {
+        if records[i].kind == OPT {
+            return records[i].owner.bytes().len() == 1 && without_options(&records[i + 1..]);
+        }
+    }
+    true
+}

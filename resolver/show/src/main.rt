@@ -1,0 +1,71 @@
+//! Shows how `packet` reads messages, for `packettest`.
+//!
+//! The input has packets, each after its size in 2 bytes. For each, the output has a size in 4 bytes, and then the
+//! message without any compression, in the order in which packets have it, but with 4 bytes for each size of data.
+//! A damaged packet gives size 0.
+
+#![targets("x86_64-linux")]
+
+use packet::{message, Message, Record};
+use std::io::{self, Read, Write};
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() {
+        eprintln!("show: can't read the input");
+        std::process::exit(1);
+    }
+    let mut output = Vec::new();
+    let mut rest = &input[..];
+    while rest.len() >= 2 {
+        let size = rest[0] as usize * 256 + rest[1] as usize;
+        let end = (2 + size).min(rest.len());
+        let shown = match message(&rest[2..end]) {
+            Some(message) => show(&message),
+            None => Vec::new(),
+        };
+        output.extend_from_slice(&shown.len().to_be_bytes()[4..]);
+        output.extend_from_slice(&shown);
+        rest = &rest[end..];
+    }
+    if io::stdout().write_all(&output).is_err() {
+        eprintln!("show: can't write the output");
+        std::process::exit(1);
+    }
+}
+
+fn show(message: &Message) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&message.id.to_be_bytes());
+    out.extend_from_slice(&message.flags.to_be_bytes());
+    for count in [
+        message.questions.len(),
+        message.answers.len(),
+        message.authority.len(),
+        message.additional.len(),
+    ] {
+        out.extend_from_slice(&count.to_be_bytes()[6..]);
+    }
+    for question in &message.questions {
+        out.extend_from_slice(question.owner.bytes());
+        out.extend_from_slice(&question.kind.to_be_bytes());
+        out.extend_from_slice(&question.class.to_be_bytes());
+    }
+    for records in [&message.answers, &message.authority, &message.additional] {
+        for record in records {
+            show_record(record, &mut out);
+        }
+    }
+    out
+}
+
+fn show_record(record: &Record, out: &mut Vec<u8>) {
+    out.extend_from_slice(record.owner.bytes());
+    out.extend_from_slice(&record.kind.to_be_bytes());
+    out.extend_from_slice(&record.class.to_be_bytes());
+    out.extend_from_slice(&record.ttl.to_be_bytes());
+    out.extend_from_slice(&record.rdata.len().to_be_bytes()[4..]);
+    out.extend_from_slice(&record.rdata);
+}

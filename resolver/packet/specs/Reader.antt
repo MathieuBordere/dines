@@ -1,0 +1,73 @@
+-- Reading a packet from a position. Every reader gets the whole packet, because names may point back into it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+infix 40 ◌==◌
+abbrev pub ◌==◌ : ℕ → ℕ → Bool
+◌==◌ = eqb
+
+infix 40 ◌<?◌
+abbrev pub ◌<?◌ : ℕ → ℕ → Bool
+◌<?◌ = ltb
+
+infix 40 ◌≤?◌
+abbrev pub ◌≤?◌ : ℕ → ℕ → Bool
+◌≤?◌ = leb
+
+infixr 5 if◌then◌else◌
+unfoldable pub if◌then◌else◌ {ℓ} : {X : Type ℓ} → Bool → X → X → X
+if true then x else y = x
+if false then x else y = y
+
+-- What was read and the position after it, or `none` if the packet is damaged.
+abbrev pub Read : Type 0 → Type 0
+Read A = Option (A × ℕ)
+
+abbrev pub Reader : Type 0 → Type 0
+Reader A = (packet : List ℕ) (at : ℕ) → Read A
+
+unfoldable pub and_then {ℓ} : {A : Type 0} {X : Type ℓ} → Read A → (A → ℕ → Option X) → Option X
+and_then none _ = none
+and_then (some found) rest = rest found.0 found.1
+
+mod _ {A B : Type 0} where
+  infixl 10 ◌>>=◌
+  abbrev pub ◌>>=◌ : Reader A → (A → Reader B) → Reader B
+  p >>= rest = λ packet at. and_then (p packet at) λ x next. rest x packet next
+
+  infixl 10 ◌>>◌
+  abbrev pub ◌>>◌ : Reader A → Reader B → Reader B
+  p >> q = p >>= λ _. q
+
+mod _ {A : Type 0} where
+  abbrev pub pure : A → Reader A
+  pure x _ at = some (x, at)
+
+  abbrev pub fail : Reader A
+  fail _ _ = none
+
+abbrev pub require : Bool → Reader Unit
+require holds = if holds then pure tt else fail
+
+abbrev pub here : Reader ℕ
+here _ at = some (at, at)
+
+unfoldable pub times : {A : Type 0} → ℕ → Reader A → Reader (List A)
+times zero _ = pure []
+times (suc n) p = do x ← p; xs ← times n p; pure (x ∷ xs)
+
+-- ---- Bytes and numbers
+
+abbrev pub bytes : (count : ℕ) → Reader (List ℕ)
+bytes count packet at =
+    if at + count ≤? length packet then some (take count (drop at packet), at + count) else none
+
+-- A number of so many bytes, the highest first (RFC 1035, section 2.3.2).
+abbrev pub number : (count : ℕ) → Reader ℕ
+number count = do digits ← bytes count; pure (of_big_endian digits)

@@ -1,0 +1,43 @@
+-- The rule of one OPT record, one record at a time. Nothing here mentions the program.
+
+from Rattle.packet.specs.Messages use Record, one_options, without_options
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from native.List use length
+from std.Bool use false, true, ◌&&◌
+from std.List use List, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+mod _ {first : Record} {others : List Record} where
+  unfolding without_options one_options if◌then◌else◌
+
+  mod _ (is : first.kind ≡ 41) where
+    found_one : first.kind == 41 ≡ true
+    found_one = grind only is
+
+    pub not_without : without_options (first ∷ others) ≡ false
+    not_without = rw found_one refl
+
+    pub only_one : one_options (first ∷ others) ≡ (length first.owner == 1 && without_options others)
+    only_one = rw found_one refl
+
+  mod _ (is : ¬ (first.kind ≡ 41)) where
+    other : first.kind == 41 ≡ false
+    other = grind only is
+
+    pub still_without : without_options (first ∷ others) ≡ without_options others
+    still_without = rw other refl
+
+    pub still_one : one_options (first ∷ others) ≡ one_options others
+    still_one = rw other refl
+
+mod _ {answers authority additional : List Record} where
+  pub well_placed :
+      without_options answers ≡ true → without_options authority ≡ true → one_options additional ≡ true
+      → (without_options answers && without_options authority && one_options additional) ≡ true
+  well_placed one two three = rw (one, two, three) refl
+
+  pub misplaced :
+      (without_options answers ≡ false) ⊎ (without_options authority ≡ false) ⊎ (one_options additional ≡ false)
+      → (without_options answers && without_options authority && one_options additional) ≡ false
+  misplaced wrong = grind only wrong

@@ -1,0 +1,65 @@
+//! Which fields the data of each type of record has.
+
+#[derive(Clone, Copy)]
+pub enum Field {
+    /// So many bytes
+    Fixed(usize),
+    /// A name that may be compressed
+    Name,
+    /// A name that may not be compressed
+    PlainName,
+    /// At most 255 bytes, after a byte with their number
+    Counted,
+    /// The types that NSEC and NSEC3 list
+    Bitmap,
+    /// The options of EDNS
+    Options,
+    /// All bytes that are left
+    Rest,
+}
+
+pub fn layout(kind: u16) -> &'static [Field]
+    ensures { result.now ≡ specs.layout kind }
+{
+    match kind {
+        // NS, MD, MF, CNAME, MB, MG, MR, PTR
+        2 | 3 | 4 | 5 | 7 | 8 | 9 | 12 => &[Field::Name],
+        // A
+        1 => &[Field::Fixed(4)],
+        // AAAA
+        28 => &[Field::Fixed(16)],
+        // SOA
+        6 => &[Field::Name, Field::Name, Field::Fixed(20)],
+        // MINFO, RP
+        14 | 17 => &[Field::Name, Field::Name],
+        // MX, AFSDB, RT
+        15 | 18 | 21 => &[Field::Fixed(2), Field::Name],
+        // SIG
+        24 => &[Field::Fixed(18), Field::Name, Field::Rest],
+        // PX
+        26 => &[Field::Fixed(2), Field::Name, Field::Name],
+        // NXT
+        30 => &[Field::Name, Field::Rest],
+        // SRV
+        33 => &[Field::Fixed(6), Field::Name],
+        // NAPTR
+        35 => &[Field::Fixed(4), Field::Counted, Field::Counted, Field::Counted, Field::Name],
+        // KX
+        36 => &[Field::Fixed(2), Field::PlainName],
+        // DNAME
+        39 => &[Field::PlainName],
+        // OPT
+        41 => &[Field::Options],
+        // DS, DNSKEY
+        43 | 48 => &[Field::Fixed(4), Field::Rest],
+        // RRSIG
+        46 => &[Field::Fixed(18), Field::PlainName, Field::Rest],
+        // NSEC
+        47 => &[Field::PlainName, Field::Bitmap],
+        // NSEC3
+        50 => &[Field::Fixed(4), Field::Counted, Field::Counted, Field::Bitmap],
+        // NSEC3PARAM
+        51 => &[Field::Fixed(4), Field::Counted],
+        _ => &[Field::Rest],
+    }
+}

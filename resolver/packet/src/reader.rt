@@ -1,0 +1,42 @@
+//! Reads bytes and numbers. Each function gives what it read and the position after it, or `None` if the packet ends
+//! too early.
+
+pub fn byte(packet: &[u8], at: usize) -> Option<(u8, usize)>
+    ensures { result ≡ specs.number 1 packet.now at }
+{
+    if at >= packet.len() {
+        return None;
+    }
+    Some((packet[at], at + 1))
+}
+
+pub fn bytes(packet: &[u8], at: usize, count: usize) -> Option<(&[u8], usize)>
+    ensures {
+        elim result [
+            | None ↦ specs.bytes count packet.now at ≡ None
+            | Some found ↦ specs.bytes count packet.now at ≡ Some (found.0.now, found.1)
+        ]
+    }
+{
+    if at > packet.len() || count > packet.len() - at {
+        return None;
+    }
+    Some((&packet[at..at + count], at + count))
+}
+
+pub fn pair(packet: &[u8], at: usize) -> Option<(u16, usize)>
+    ensures { result ≡ specs.number 2 packet.now at }
+{
+    let (found, next) = bytes(packet, at, 2)?;
+    Some((u16::from_be_bytes([found[0], found[1]]), next))
+}
+
+pub fn quad(packet: &[u8], at: usize) -> Option<(u32, usize)>
+    ensures { result ≡ specs.number 4 packet.now at }
+{
+    let (found, next) = bytes(packet, at, 4)?;
+    Some((
+        u32::from_be_bytes([found[0], found[1], found[2], found[3]]),
+        next,
+    ))
+}

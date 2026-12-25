@@ -1,0 +1,289 @@
+-- Reading the fields of a record's data, as facts about the specification. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some
+from Rattle.packet.crate.proofs.Names use part_fails, starts, cut_off
+from Rattle.packet.crate.proofs.Reading use
+    err, joined, joined_ends, joined_nothing, joined_regroups, no_byte, ok
+from Rattle.packet.specs.Names use most_steps, name
+from Rattle.packet.specs.Rdata use
+    are_options, counted, field, fields, is_bitmap, layout, options, rdata, rest, windows
+from Rattle.packet.specs.Reader use
+    Read, Reader, and_then, bytes, here, number, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌,
+    ◌>>◌, ◌≤?◌
+from Rattle.packet.types use
+    Bitmap, Counted, Fixed, Name, Options, PlainName, Rest, layout-Field as Field
+from native.List use
+    drop, drop-drop, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One field
+
+mod _ {packet : List ℕ} {at : ℕ} where
+  unfolding field and_then if◌then◌else◌
+
+  mod _ {found : List ℕ} {next : ℕ} (read : name packet at ≡ some (found, next)) where
+    pub plain : next ≡ at + length found → field PlainName packet at ≡ some (found, next)
+    plain is = let same : next == at + length found ≡ true = grind only is in ok read ∙ rw same refl
+
+    pub not_plain : ¬ (next ≡ at + length found) → field PlainName packet at ≡ none
+    not_plain is = let other : next == at + length found ≡ false = grind only is in ok read ∙ rw other refl
+
+  pub no_plain : name packet at ≡ none → field PlainName packet at ≡ none
+  no_plain is = err is
+
+  mod _ {found : List ℕ} {last : ℕ} (read : rest packet at ≡ some (found, last)) where
+    pub good_bitmap : is_bitmap found ≡ true → field Bitmap packet at ≡ some (found, last)
+    good_bitmap is = ok read ∙ rw is refl
+
+    pub bad_bitmap : is_bitmap found ≡ false → field Bitmap packet at ≡ none
+    bad_bitmap is = ok read ∙ rw is refl
+
+    pub good_options : are_options found ≡ true → field Options packet at ≡ some (found, last)
+    good_options is = ok read ∙ rw is refl
+
+    pub bad_options : are_options found ≡ false → field Options packet at ≡ none
+    bad_options is = ok read ∙ rw is refl
+
+  pub no_bitmap : rest packet at ≡ none → field Bitmap packet at ≡ none
+  no_bitmap is = err is
+
+  pub no_options : rest packet at ≡ none → field Options packet at ≡ none
+  no_options is = err is
+
+  pub some_rest : at ≤ length packet → rest packet at ≡ some (drop at packet, length packet)
+  some_rest is = let fits : at ≤? length packet ≡ true = grind only is in rw fits refl
+
+  pub no_rest : length packet < at → rest packet at ≡ none
+  no_rest is = let fits_not : at ≤? length packet ≡ false = grind only is in rw fits_not refl
+
+pub name_starts_inside : (packet : List ℕ) (at : ℕ) {found : List ℕ} {next : ℕ}
+    → name packet at ≡ some (found, next)
+    → at < length packet
+name_starts_inside packet at is =
+    let places : (at < length packet) ⊎ (length packet ≤ at) = omega in
+    elim places [
+      | inl inside ↦ inside
+      | inr outside ↦ absurd (cc only
+          (sym (part_fails (starts packet at) omega (cut_off (no_byte packet at outside))) ∙ is))
+    ]
+
+-- ---- Several fields
+
+mod _ {packet : List ℕ} {first : Field} {others : List Field} {before : List ℕ} {at : ℕ} where
+  unfolding fields
+
+  pub fields_fail : field first packet at ≡ none → joined before (fields (first ∷ others) packet at) ≡ none
+  fields_fail is = joined_nothing (err is)
+
+  pub fields_go_on : {found : List ℕ} {next : ℕ}
+      → field first packet at ≡ some (found, next)
+      → joined before (fields (first ∷ others) packet at) ≡ joined (before ++ found) (fields others packet next)
+  fields_go_on {next} is = ap (joined before) (ok is) ∙ joined_regroups (fields others packet next)
+
+pub fields_end : {packet before : List ℕ} {at : ℕ} → joined before (fields [] packet at) ≡ some (before, at)
+unfolding fields
+fields_end = joined_ends
+
+mod _ {kind size at : ℕ} {packet : List ℕ} where
+  unfolding rdata and_then if◌then◌else◌
+
+  pub data_cut_off : length packet < at + size → rdata kind size packet at ≡ none
+  data_cut_off is = let fits_not : at + size ≤? length packet ≡ false = grind only is in rw fits_not refl
+
+  mod _ (inside : at + size ≤ length packet) where
+    fits : at + size ≤? length packet ≡ true
+    fits = grind only inside
+
+    pub data_damaged : fields (layout kind) (take (at + size) packet) at ≡ none → rdata kind size packet at ≡ none
+    data_damaged is = rw (fits, is) refl
+
+    mod _ {found : List ℕ} {last : ℕ}
+        (read : fields (layout kind) (take (at + size) packet) at ≡ some (found, last)) where
+      pub data_ends : last ≡ at + size → rdata kind size packet at ≡ some (found, last)
+      data_ends is = let same : last == at + size ≡ true = grind only is in rw (fits, read, same) refl
+
+      pub data_ends_wrong : ¬ (last ≡ at + size) → rdata kind size packet at ≡ none
+      data_ends_wrong is = let other : last == at + size ≡ false = grind only is in rw (fits, read, other) refl
+
+-- ---- Bitmaps
+
+two_bytes : (found : List ℕ) (at : ℕ) {one two : ℕ}
+    → get_elem? found at ≡ some one
+    → get_elem? found (at + 1) ≡ some two
+    → drop at found ≡ one ∷ two ∷ drop (at + 2) found
+two_bytes found at {one} {two} first second =
+    drop_next found at first
+    ∙ ap (λ l. one ∷ l) (drop_next found (at + 1) second)
+    ∙ ap (λ n. one ∷ two ∷ drop n found) omega
+
+one_fails : {a b c d e : Bool}
+    → (a ≡ false) ⊎ (b ≡ false) ⊎ (c ≡ false) ⊎ (d ≡ false)
+    → (a && b && c && d && e) ≡ false
+one_fails {a} {b} {c} {d} {e} failed = grind only failed
+
+-- What is left to check from `at` on gives the answer for the whole.
+abbrev pub WindowsLeft : (found : List ℕ) (at least : ℕ) (whole : Bool) → Type 0
+WindowsLeft found at least whole =
+    (at ≤ length found)
+    × (least ≤ 256)
+    × (fuel : ℕ) × (length found ≤ at + fuel) × (whole ≡ windows fuel least (drop at found))
+
+pub windows_start : (found : List ℕ) → WindowsLeft found 0 0 (is_bitmap found)
+windows_start found = (omega, omega, length found, omega, refl)
+
+pub windows_end : {found : List ℕ} {at least : ℕ} {whole : Bool}
+    → WindowsLeft found at least whole
+    → length found ≤ at
+    → whole ≡ true
+unfolding windows
+windows_end {found} {least} (_, _, fuel, _, is) over = is ∙ rw (drop_of_length-le found over) (nothing fuel)
+  where
+    nothing : (fuel : ℕ) → windows fuel least [] ≡ true
+    nothing zero = refl
+    nothing (suc _) = refl
+
+pub windows_short : {found : List ℕ} {at least : ℕ} {whole : Bool}
+    → WindowsLeft found at least whole
+    → at < length found
+    → length found < at + 2
+    → whole ≡ false
+unfolding windows
+windows_short {found} {at} {least} (_, _, fuel, _, is) some_left short =
+    is ∙ one fuel (drop at found) (omega (length-drop at found, some_left)) (omega (length-drop at found, short))
+  where
+    one : (fuel : ℕ) (left : List ℕ) → 1 ≤ length left → length left < 2 → windows fuel least left ≡ false
+    one _ [] some_left _ = absurd (omega only some_left)
+    one zero (_ ∷ _) _ _ = refl
+    one (suc _) (_ ∷ []) _ _ = refl
+    one (suc _) (_ ∷ _ ∷ _) _ short = absurd (omega only short)
+
+mod _ {found : List ℕ} {at least : ℕ} {whole : Bool} (left : WindowsLeft found at least whole)
+    {window size : ℕ} (first : get_elem? found at ≡ some window) (second : get_elem? found (at + 1) ≡ some size) where
+  opened : (fuel : ℕ) × (length found ≤ at + (fuel + 1))
+      × (whole ≡ windows (suc fuel) least (window ∷ size ∷ drop (at + 2) found))
+  opened =
+      let (_, _, fuel, enough_fuel, is) = left in
+      let two : drop at found ≡ window ∷ size ∷ drop (at + 2) found = two_bytes found at first second in
+      with_fuel fuel enough_fuel (is ∙ ap (windows fuel least) two)
+    where
+      with_fuel : (fuel : ℕ) → length found ≤ at + fuel
+          → whole ≡ windows fuel least (window ∷ size ∷ drop (at + 2) found)
+          → (fuel : ℕ) × (length found ≤ at + (fuel + 1))
+            × (whole ≡ windows (suc fuel) least (window ∷ size ∷ drop (at + 2) found))
+      with_fuel zero none_left _ = absurd (omega (none_left, at_bound found at first))
+      with_fuel (suc fuel) some_left is = (fuel, omega some_left, is)
+
+  pub windows_go_on :
+      least ≤ window → 1 ≤ size → size ≤ 32 → at + (2 + size) ≤ length found → window < 256
+      → WindowsLeft found (at + (2 + size)) (window + 1) whole
+  unfolding windows
+  windows_go_on rising some_bytes few inside byte =
+      let (fuel, enough_fuel, is) = opened in
+      let one : least ≤? window ≡ true = grind only rising in
+      let two : 1 ≤? size ≡ true = grind only some_bytes in
+      let three : size ≤? 32 ≡ true = grind only few in
+      let four : size ≤? length (drop (at + 2) found) ≡ true =
+        grind only (inside, length-drop (at + 2) found) in
+      let rest : drop size (drop (at + 2) found) ≡ drop (at + (2 + size)) found =
+        drop-drop size (at + 2) found ∙ ap (λ n. drop n found) omega in
+      (inside, omega byte, fuel, omega enough_fuel, is ∙ rw (one, two, three, four, rest) refl)
+
+  pub windows_wrong :
+      (window < least) ⊎ (size < 1) ⊎ (32 < size) ⊎ (length found < at + (2 + size))
+      → whole ≡ false
+  unfolding windows
+  windows_wrong wrong =
+      let (fuel, enough_fuel, is) = opened in
+      let failed : (least ≤? window ≡ false) ⊎ (1 ≤? size ≡ false) ⊎ (size ≤? 32 ≡ false)
+          ⊎ (size ≤? length (drop (at + 2) found) ≡ false) = elim wrong [
+        | inl it ↦ inl (grind only it)
+        | inr (inl it) ↦ inr (inl (grind only it))
+        | inr (inr (inl it)) ↦ inr (inr (inl (grind only it)))
+        | inr (inr (inr it)) ↦ inr (inr (inr (grind only (it, length-drop (at + 2) found, at_bound found (at + 1) second))))
+      ] in
+      is ∙ one_fails failed
+
+-- ---- Options
+
+abbrev pub OptionsLeft : (found : List ℕ) (at : ℕ) (whole : Bool) → Type 0
+OptionsLeft found at whole =
+    (at ≤ length found) × (fuel : ℕ) × (length found ≤ at + fuel) × (whole ≡ options fuel (drop at found))
+
+pub options_start : (found : List ℕ) → OptionsLeft found 0 (are_options found)
+options_start found = (omega, length found, omega, refl)
+
+pub options_end : {found : List ℕ} {at : ℕ} {whole : Bool}
+    → OptionsLeft found at whole
+    → length found ≤ at
+    → whole ≡ true
+unfolding options
+options_end {found} (_, fuel, _, is) over = is ∙ rw (drop_of_length-le found over) (nothing fuel)
+  where
+    nothing : (fuel : ℕ) → options fuel [] ≡ true
+    nothing zero = refl
+    nothing (suc _) = refl
+
+pub options_short : {found : List ℕ} {at : ℕ} {whole : Bool}
+    → OptionsLeft found at whole
+    → at < length found
+    → length found < at + 4
+    → whole ≡ false
+unfolding options
+options_short {found} {at} (_, fuel, _, is) some_left short =
+    is ∙ few fuel (drop at found) (omega (length-drop at found, some_left)) (omega (length-drop at found, short))
+  where
+    few : (fuel : ℕ) (left : List ℕ) → 1 ≤ length left → length left < 4 → options fuel left ≡ false
+    few _ [] some_left _ = absurd (omega only some_left)
+    few zero (_ ∷ _) _ _ = refl
+    few (suc _) (_ ∷ []) _ _ = refl
+    few (suc _) (_ ∷ _ ∷ []) _ _ = refl
+    few (suc _) (_ ∷ _ ∷ _ ∷ []) _ _ = refl
+    few (suc _) (_ ∷ _ ∷ _ ∷ _ ∷ _) _ short = absurd (omega only short)
+
+mod _ {found : List ℕ} {at : ℕ} {whole : Bool} (left : OptionsLeft found at whole)
+    {high low : ℕ} (third : get_elem? found (at + 2) ≡ some high) (fourth : get_elem? found (at + 3) ≡ some low) where
+  abbrev pub size : ℕ
+  size = high * 256 + low
+
+  options_opened : (fuel : ℕ) × (length found ≤ at + (fuel + 1))
+      × (whole ≡ (size ≤? length (drop (at + 4) found) && options fuel (drop size (drop (at + 4) found))))
+  unfolding options
+  options_opened =
+      let (_, fuel, enough_fuel, is) = left in
+      let inside = at_bound found (at + 2) third in
+      let (one, first) = has_some found at (omega inside) in
+      let (two, second) = has_some found (at + 1) (omega inside) in
+      let four : drop at found ≡ one ∷ two ∷ high ∷ low ∷ drop (at + 4) found =
+        two_bytes found at first second
+        ∙ ap (λ l. one ∷ two ∷ l)
+            (two_bytes found (at + 2) third (ap (get_elem? found) omega ∙ fourth)
+              ∙ ap (λ n. high ∷ low ∷ drop n found) omega) in
+      with_fuel fuel enough_fuel (is ∙ ap (options fuel) four)
+    where
+      with_fuel : {one two : ℕ} (fuel : ℕ) → length found ≤ at + fuel
+          → whole ≡ options fuel (one ∷ two ∷ high ∷ low ∷ drop (at + 4) found)
+          → (fuel : ℕ) × (length found ≤ at + (fuel + 1))
+            × (whole ≡ (size ≤? length (drop (at + 4) found) && options fuel (drop size (drop (at + 4) found))))
+      with_fuel zero none_left _ = absurd (omega (none_left, at_bound found (at + 2) third))
+      with_fuel (suc fuel) some_left is = (fuel, omega some_left, is)
+
+  pub options_go_on : at + (4 + size) ≤ length found → OptionsLeft found (at + (4 + size)) whole
+  options_go_on inside =
+      let (fuel, enough_fuel, is) = options_opened in
+      let good : size ≤? length (drop (at + 4) found) ≡ true =
+        grind only (inside, length-drop (at + 4) found) in
+      let rest : drop size (drop (at + 4) found) ≡ drop (at + (4 + size)) found =
+        drop-drop size (at + 4) found ∙ ap (λ n. drop n found) omega in
+      (inside, fuel, omega enough_fuel, is ∙ rw (good, rest) refl)
+
+  pub options_wrong : length found < at + (4 + size) → whole ≡ false
+  options_wrong outside =
+      let (fuel, enough_fuel, is) = options_opened in
+      let bad : size ≤? length (drop (at + 4) found) ≡ false =
+        grind only (outside, length-drop (at + 4) found, at_bound found (at + 3) fourth) in
+      is ∙ rw bad refl

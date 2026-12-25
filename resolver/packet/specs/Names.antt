@@ -1,0 +1,58 @@
+-- Domain names, as the bytes that RFC 1035 (section 3.1) writes them with: each label after its length, and a zero.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.packet.specs.Reader use
+    Reader, and_then, bytes, fail, here, number, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌,
+    ◌>>◌, ◌≤?◌
+from native.List use length
+from std.Bool use ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- P3: which names there are
+
+abbrev pub written : (labels : List (List ℕ)) → List ℕ
+written [] = [ 0 ]
+written (label ∷ labels) = length label ∷ (label ++ written labels)
+
+abbrev pub AreLabels : List (List ℕ) → Type 0
+AreLabels [] = Unit
+AreLabels (label ∷ labels) = (1 ≤ length label) × (length label ≤ 63) × AreLabels labels
+
+abbrev pub IsName : List ℕ → Type 0
+IsName name =
+    (labels : List (List ℕ)) × AreLabels labels × (name ≡ written labels) × (length name ≤ 255)
+
+-- ---- P4: how a packet writes them
+
+-- What `p` reads at another place.
+abbrev pub elsewhere : {A : Type 0} → ℕ → Reader A → Reader A
+elsewhere place p packet at = and_then (p packet place) λ x _. some (x, at)
+
+-- The rest of a name, of which this part started at `start`. `steps` limits its labels and pointers.
+unfoldable pub name_from : (steps start : ℕ) → Reader (List ℕ)
+name_from zero _ = fail
+name_from (suc steps) start = do
+  size ← number 1
+  if size == 0 then pure [ 0 ]
+    else if size <? 64 then (do
+      label ← bytes size
+      rest ← name_from steps start
+      pure (size ∷ (label ++ rest)))
+    else if 192 ≤? size then (do
+      low ← number 1
+      let target = (size - 192) * 256 + low
+      require (12 ≤? target && target <? start)
+      elsewhere target (name_from steps target))
+    else fail
+
+abbrev pub most_steps : ℕ
+most_steps = 256
+
+unfoldable pub name : Reader (List ℕ)
+name = do
+  start ← here
+  found ← name_from most_steps start
+  require (length found ≤? 255)
+  pure found

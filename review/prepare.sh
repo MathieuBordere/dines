@@ -29,11 +29,12 @@ END
 
 # Without --batch, Bazel would leave a server that the sandbox can't reach.
 bazel="bazel --batch --output_user_root=$state/bazel build --color=no --curses=no --noshow_progress"
-cd trial
-echo "\$ cd trial && $bazel //..."
-status=0
-$bazel //... >"$state/build" 2>&1 || status=$?
-grep -v '^  bazel-bin/' "$state/build" | tail -n 40
-echo "Exit status $status."
-[ "$status" = 0 ] || exit 1
-echo "You can run the same command, also after changing code to see whether its proof fails. .git is read-only in the sandbox, so undo such changes with: git show HEAD:./PATH >PATH"
+for module in trial resolver; do
+	echo "\$ cd $module && $bazel //..."
+	status=0
+	(cd $module && $bazel //...) >"$state/build" 2>&1 || status=$?
+	grep -v '^  bazel-bin/' "$state/build" | tail -n 40
+	echo "Exit status $status."
+	[ "$status" = 0 ] || exit 1
+done
+echo "You can run the same commands, also after changing code to see whether its proof fails. .git is read-only in the sandbox, so undo such changes with: git show HEAD:./PATH >PATH"

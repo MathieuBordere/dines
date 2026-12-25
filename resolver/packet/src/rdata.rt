@@ -1,0 +1,139 @@
+//! The data of records.
+
+use crate::layout::{layout, Field};
+use crate::name::name;
+use crate::reader::{byte, bytes};
+
+/// Reads the `size` bytes of data of a record of the type `kind`, writes out compressed names, and gives the position
+/// after the data.
+pub fn rdata(kind: u16, packet: &[u8], at: usize, size: usize) -> Option<(Vec<u8>, usize)>
+    ensures { result ≡ specs.rdata kind size packet.now at }
+{
+    if at > packet.len() || size > packet.len() - at {
+        return None;
+    }
+    let end = at + size;
+    let mut found = Vec::new();
+    let mut here = at;
+    for next in layout(kind) {
+        here = field(*next, &packet[..end], here, &mut found)?;
+    }
+    if here != end {
+        return None;
+    }
+    Some((found, end))
+}
+
+/// Adds the field at `at` to `out`, and gives the position after it.
+fn field(field: Field, packet: &[u8], at: usize, out: &mut Vec<u8>) -> Option<usize>
+    ensures {
+        elim result [
+            | None ↦ specs.field field packet.now at ≡ None
+            | Some next ↦ (found : List ℕ)
+                × (specs.field field packet.now at ≡ Some (found, next))
+                × (out.new ≡ out.old ++ found)
+        ]
+    }
+{
+    match field {
+        Field::Fixed(count) => {
+            let (found, next) = bytes(packet, at, count)?;
+            out.extend_from_slice(found);
+            Some(next)
+        }
+        Field::Name => {
+            let (found, next) = name(packet, at)?;
+            out.extend_from_slice(found.bytes());
+            Some(next)
+        }
+        Field::PlainName => {
+            let (found, next) = name(packet, at)?;
+            let found = found.bytes();
+            // A name with a pointer is always longer than what the packet has, because no name has 2 bytes.
+            if next != at + found.len() {
+                return None;
+            }
+            out.extend_from_slice(found);
+            Some(next)
+        }
+        Field::Counted => {
+            let (count, _) = byte(packet, at)?;
+            let (found, next) = bytes(packet, at, count as usize + 1)?;
+            out.extend_from_slice(found);
+            Some(next)
+        }
+        Field::Bitmap => {
+            let found = rest(packet, at)?;
+            if !is_bitmap(found) {
+                return None;
+            }
+            out.extend_from_slice(found);
+            Some(packet.len())
+        }
+        Field::Options => {
+            let found = rest(packet, at)?;
+            if !are_options(found) {
+                return None;
+            }
+            out.extend_from_slice(found);
+            Some(packet.len())
+        }
+        Field::Rest => {
+            out.extend_from_slice(rest(packet, at)?);
+            Some(packet.len())
+        }
+    }
+}
+
+fn rest(packet: &[u8], at: usize) -> Option<&[u8]>
+    ensures {
+        elim result [
+            | None ↦ specs.rest packet.now at ≡ None
+            | Some found ↦ specs.rest packet.now at ≡ Some (found.now, length packet.now)
+        ]
+    }
+{
+    if at > packet.len() {
+        return None;
+    }
+    Some(&packet[at..])
+}
+
+/// Whether the bytes are a well-formed list of types (RFC 4034, section 4.1.2).
+fn is_bitmap(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.is_bitmap bytes.now }
+{
+    let mut at = 0;
+    let mut least = 0;
+    'windows: while at < bytes.len() {
+        if bytes.len() - at < 2 {
+            return false;
+        }
+        let window = bytes[at] as usize;
+        let size = bytes[at + 1] as usize;
+        if window < least || size < 1 || size > 32 || size > bytes.len() - at - 2 {
+            return false;
+        }
+        least = window + 1;
+        at += 2 + size;
+    }
+    true
+}
+
+/// Whether the bytes are well-formed options of EDNS (RFC 6891, section 6.1.2).
+fn are_options(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.are_options bytes.now }
+{
+    let mut at = 0;
+    'options: while at < bytes.len() {
+        if bytes.len() - at < 4 {
+            return false;
+        }
+        let size = bytes[at + 2] as usize * 256 + bytes[at + 3] as usize;
+        if size > bytes.len() - at - 4 {
+            return false;
+        }
+        at += 4 + size;
+    }
+    true
+}

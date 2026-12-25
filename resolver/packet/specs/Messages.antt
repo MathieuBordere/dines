@@ -1,0 +1,74 @@
+-- P1 and P5: whole messages (RFC 1035, section 4.1).
+
+from Prim.Native.Nat use ℕ
+from Rattle.packet.specs.Names use name
+from Rattle.packet.specs.Rdata use rdata
+from Rattle.packet.specs.Reader use
+    Read, Reader, and_then, number, pure, require, times, if◌then◌else◌, ◌==◌, ◌>>=◌, ◌>>◌
+from Rattle.packet.types use message-Message, message-Question, message-Record
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- Their names are seen as bytes.
+abbrev pub Question : Type 0
+Question = message-Question (List ℕ)
+
+abbrev pub Record : Type 0
+Record = message-Record (List ℕ)
+
+abbrev pub Message : Type 0
+Message = message-Message (List ℕ)
+
+unfoldable pub question : Reader Question
+question = do
+  owner ← name
+  kind ← number 2
+  class ← number 2
+  pure (record { owner = owner; kind = kind; class = class; })
+
+unfoldable pub resource : Reader Record
+resource = do
+  owner ← name
+  kind ← number 2
+  class ← number 2
+  ttl ← number 4
+  size ← number 2
+  found ← rdata kind size
+  pure (record { owner = owner; kind = kind; class = class; ttl = ttl; rdata = found; })
+
+-- ---- EDNS (RFC 6891, section 6.1.1): one OPT record at most, among the additional ones and owned by the root
+
+unfoldable pub without_options : List Record → Bool
+without_options [] = true
+without_options (first ∷ others) = if first.kind == 41 then false else without_options others
+
+unfoldable pub one_options : List Record → Bool
+one_options [] = true
+one_options (first ∷ others) =
+    if first.kind == 41 then length first.owner == 1 && without_options others else one_options others
+
+-- ---- The whole
+
+unfoldable pub contents : Reader Message
+contents = do
+  id ← number 2
+  flags ← number 2
+  question_count ← number 2
+  answer_count ← number 2
+  authority_count ← number 2
+  additional_count ← number 2
+  questions ← times question_count question
+  answers ← times answer_count resource
+  authority ← times authority_count resource
+  additional ← times additional_count resource
+  require (without_options answers && without_options authority && one_options additional)
+  pure (record {
+    id = id; flags = flags; questions = questions;
+    answers = answers; authority = authority; additional = additional;
+  })
+
+-- `none` if the message is damaged. What follows the last record doesn't matter.
+unfoldable pub message : (packet : List ℕ) → Option Message
+message packet = and_then (contents packet 0) λ found _. some found

@@ -1,0 +1,73 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Reader {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.packet.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ◌+◌
+from Rattle.packet.crate.proofs.Reading use
+    byte_at, enough, err, four_items, is_number, no_byte, ok, picked, sized, too_few, two_items
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, ◌∙◌, ◌≡◌, sym
+
+pub reader-byte-returns-then-at-len : needs.reader-byte-returns-then-at-len-goal
+reader-byte-returns-then-at-len known =
+    sym (no_byte known.args.packet.now known.args.at omega)
+
+pub reader-byte-returns : needs.reader-byte-returns-goal
+reader-byte-returns known = sym (byte_at known.args.packet.now known.args.at known.element-packet.is)
+
+pub reader-bytes-returns-then-count-len : needs.reader-bytes-returns-then-count-len-goal
+reader-bytes-returns-then-count-len known =
+    too_few known.args.packet.now known.args.at known.args.count grind_qf
+
+pub reader-bytes-returns : needs.reader-bytes-returns-goal
+reader-bytes-returns known =
+    let packet = known.args.packet.now in
+    let at = known.args.at in
+    let count = known.args.count in
+    enough packet at count grind_qf
+    ∙ ap (λ l. some (l, at + count)) (sym (known.index.ensures.value ∙ picked at count packet))
+
+-- ---- Numbers
+
+pub reader-pair-returns-in_err-found : needs.reader-pair-returns-in_err-found-goal
+reader-pair-returns-in_err-found known = sym (err (rw known.in_err-found.is at known.bytes-found.ensures.value))
+
+pub reader-pair-in_bounds-found : needs.reader-pair-in_bounds-found-goal
+reader-pair-in_bounds-found known =
+    omega (sized _ _ (rw known.in_ok-found.is at known.bytes-found.ensures.value)).0
+
+pub reader-pair-in_bounds-found-2 : needs.reader-pair-in_bounds-found-2-goal
+reader-pair-in_bounds-found-2 known =
+    omega (sized _ _ (rw known.in_ok-found.is at known.bytes-found.ensures.value)).0
+
+pub reader-pair-returns : needs.reader-pair-returns-goal
+reader-pair-returns known =
+    let read = rw known.in_ok-found.is at known.bytes-found.ensures.value in
+    let two = two_items (sized _ _ read).0 known.element-found.is known.element-found-2.is in
+    is_number _ _ known.from_be_bytes.ensures.value.0 two read
+
+pub reader-quad-returns-in_err-found : needs.reader-quad-returns-in_err-found-goal
+reader-quad-returns-in_err-found known = sym (err (rw known.in_err-found.is at known.bytes-found.ensures.value))
+
+pub reader-quad-in_bounds-found : needs.reader-quad-in_bounds-found-goal
+reader-quad-in_bounds-found known =
+    omega (sized _ _ (rw known.in_ok-found.is at known.bytes-found.ensures.value)).0
+
+pub reader-quad-in_bounds-found-2 : needs.reader-quad-in_bounds-found-2-goal
+reader-quad-in_bounds-found-2 known =
+    omega (sized _ _ (rw known.in_ok-found.is at known.bytes-found.ensures.value)).0
+
+pub reader-quad-in_bounds-found-3 : needs.reader-quad-in_bounds-found-3-goal
+reader-quad-in_bounds-found-3 known =
+    omega (sized _ _ (rw known.in_ok-found.is at known.bytes-found.ensures.value)).0
+
+pub reader-quad-in_bounds-found-4 : needs.reader-quad-in_bounds-found-4-goal
+reader-quad-in_bounds-found-4 known =
+    omega (sized _ _ (rw known.in_ok-found.is at known.bytes-found.ensures.value)).0
+
+pub reader-quad-returns : needs.reader-quad-returns-goal
+reader-quad-returns known =
+    let read = rw known.in_ok-found.is at known.bytes-found.ensures.value in
+    let four = four_items (sized _ _ read).0
+      known.element-found.is known.element-found-2.is known.element-found-3.is known.element-found-4.is in
+    is_number _ _ known.from_be_bytes.ensures.value.0 four read

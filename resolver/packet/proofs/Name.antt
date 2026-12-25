@@ -1,0 +1,98 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Name {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.packet.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.packet.crate.proofs.Names use
+    IsBegun, Part, begun_ends, cut_off, part_ends, part_fails, part_label, part_pointer, part_too_long, pointer_cut_off,
+    pointer_wrong, label_cut_off, reserved, runs_out, starts
+from Rattle.packet.crate.proofs.Reading use after_byte, picked
+from Rattle.packet.specs.Names use name
+from Rattle.packet.specs.Reader use number
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub name-name-labels-init : needs.name-name-labels-init-goal
+name-name-labels-init known =
+    rw known.new-wire.ensures.value (starts known.args.packet.now known.args.at)
+
+pub name-name-returns-in_err-size : needs.name-name-returns-in_err-size-goal
+name-name-returns-in_err-size known =
+    sym (part_fails known.labels.invariant known.labels-test.is
+      (cut_off (sym known.byte-size.ensures.value ∙ known.in_err-size.is)))
+
+pub name-name-invariant_of-result : needs.name-name-invariant_of-result-goal
+name-name-invariant_of-result known =
+    rw known.push.ensures.value (record { valid = begun_ends known.labels.invariant.1; })
+
+pub name-name-returns-then-count-eq0 : needs.name-name-returns-then-count-eq0-goal
+name-name-returns-then-count-eq0 known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    rw (known.push.ensures.value, known.unwrap_or.ensures.chooses)
+      (sym (part_ends known.labels.invariant known.labels-test.is read grind_qf))
+
+pub name-name-overflow_sub-len : needs.name-name-overflow_sub-len-goal
+name-name-overflow_sub-len known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    rw known.len.ensures.value (after_byte _ _ read).1
+
+pub name-name-returns-then-len-gt255 : needs.name-name-returns-then-len-gt255-goal
+name-name-returns-then-len-gt255 known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    let inside = (after_byte _ _ read).1 in
+    let part = known.labels.invariant in
+    elim known.after-if-count-len-then-count-lt64.branch [
+      | inl way ↦
+          sym (part_fails part known.labels-test.is (label_cut_off read grind_qf grind_qf grind_qf))
+      | inr way ↦
+          sym (part_too_long part known.labels-test.is read grind_qf grind_qf grind_qf grind_qf)
+    ]
+
+pub name-name-labels-preserved : needs.name-name-labels-preserved-goal
+name-name-labels-preserved known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    let inside = (after_byte _ _ read).1 in
+    let bytes = known.index.ensures.value
+      ∙ ap (λ n. drop known.in_ok-size.field-0.1 (take (known.in_ok-size.field-0.1 + n) known.args.packet.now))
+          known.count.is
+      ∙ picked known.in_ok-size.field-0.1 known.in_ok-size.field-0.0 known.args.packet.now in
+    rw (known.steps.is, known.here.is, known.count.is, equal_appends known.extend_from_slice.ensures.value,
+        known.push-then-count-lt64.ensures.value, bytes)
+      (part_label known.labels.invariant known.labels-test.is read grind_qf grind_qf grind_qf grind_qf)
+
+pub name-name-returns-then-count-lt192 : needs.name-name-returns-then-count-lt192-goal
+name-name-returns-then-count-lt192 known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    sym (part_fails known.labels.invariant known.labels-test.is (reserved read grind_qf grind_qf))
+
+pub name-name-returns-in_err-low : needs.name-name-returns-in_err-low-goal
+name-name-returns-in_err-low known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    sym (part_fails known.labels.invariant known.labels-test.is
+      (pointer_cut_off read grind_qf (sym known.byte-low.ensures.value ∙ known.in_err-low.is)))
+
+pub name-name-returns-then-target-start : needs.name-name-returns-then-target-start-goal
+name-name-returns-then-target-start known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    let second = sym known.byte-low.ensures.value ∙ known.in_ok-low.is in
+    let place = rw known.count.is at known.target-2.is in
+    sym (part_fails known.labels.invariant known.labels-test.is
+      (pointer_wrong read grind_qf second (rw (← place) elim known.after-if-target-lt12-2.branch [
+        | inl way ↦ inl way.if-target-lt12.is
+        | inr way ↦ inr way.if-target-start.is
+      ])))
+
+pub name-name-labels-preserved-2 : needs.name-name-labels-preserved-2-goal
+name-name-labels-preserved-2 known =
+    let read = sym known.byte-size.ensures.value ∙ known.in_ok-size.is in
+    let second = sym known.byte-low.ensures.value ∙ known.in_ok-low.is in
+    let place = rw known.count.is at known.target-2.is in
+    rw (known.steps.is, known.unwrap_or-2.ensures.chooses, place)
+      (part_pointer known.labels.invariant known.labels-test.is read grind_qf second
+        (rw place at known.if-target-lt12.is) (rw place at known.if-target-start.is))
+
+pub name-name-returns : needs.name-name-returns-goal
+name-name-returns known = sym (runs_out known.labels.invariant known.labels-test.is)

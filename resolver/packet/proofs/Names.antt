@@ -1,0 +1,322 @@
+-- One step of reading a name, as facts about the specification. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.packet.crate.proofs.Reading use after_byte, err, ok, then_gave
+from Rattle.packet.specs.Names use
+    AreLabels, IsName, elsewhere, most_steps, name, name_from, written
+from Rattle.packet.specs.Reader use
+    Read, Reader, and_then, bytes, fail, here, number, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌,
+    ◌>>=◌, ◌>>◌, ◌≤?◌
+from native.List use drop, length, length-append, length-drop, length-take_of_le, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One step
+
+mod _ {steps start at : ℕ} {packet : List ℕ} where
+  unfolding name_from and_then if◌then◌else◌
+
+  pub cut_off : number 1 packet at ≡ none → name_from (suc steps) start packet at ≡ none
+  cut_off is = err is
+
+  mod _ {size next : ℕ} (read : number 1 packet at ≡ some (size, next)) where
+    pub at_end : size ≡ 0 → name_from (suc steps) start packet at ≡ some ([ 0 ], next)
+    at_end is = let ends : size == 0 ≡ true = grind only is in ok read ∙ rw ends refl
+
+    pub at_label : 1 ≤ size → size < 64 → next + size ≤ length packet
+        → name_from (suc steps) start packet at
+          ≡ and_then (name_from steps start packet (next + size))
+              λ rest end. some (size ∷ (take size (drop next packet) ++ rest), end)
+    at_label least most inside =
+        let goes_on : size == 0 ≡ false = grind only least in
+        let is_label : size <? 64 ≡ true = grind only most in
+        let fits : next + size ≤? length packet ≡ true = grind only inside in
+        ok read ∙ rw (goes_on, is_label, fits) refl
+
+    pub label_cut_off : 1 ≤ size → size < 64 → length packet < next + size
+        → name_from (suc steps) start packet at ≡ none
+    label_cut_off least most outside =
+        let goes_on : size == 0 ≡ false = grind only least in
+        let is_label : size <? 64 ≡ true = grind only most in
+        let fits_not : next + size ≤? length packet ≡ false = grind only outside in
+        ok read ∙ rw (goes_on, is_label, fits_not) refl
+
+    pub reserved : 64 ≤ size → size < 192 → name_from (suc steps) start packet at ≡ none
+    reserved least most =
+        let goes_on : size == 0 ≡ false = grind only least in
+        let no_label : size <? 64 ≡ false = grind only least in
+        let no_pointer : 192 ≤? size ≡ false = grind only most in
+        ok read ∙ rw (goes_on, no_label, no_pointer) refl
+
+    mod _ (least : 192 ≤ size) where
+      goes_on : size == 0 ≡ false
+      goes_on = grind only least
+
+      no_label : size <? 64 ≡ false
+      no_label = grind only least
+
+      is_pointer : 192 ≤? size ≡ true
+      is_pointer = grind only least
+
+      pub pointer_cut_off :
+          number 1 packet next ≡ none → name_from (suc steps) start packet at ≡ none
+      pointer_cut_off is = ok read ∙ rw (goes_on, no_label, is_pointer) (err is)
+
+      mod _ {low after : ℕ} (second : number 1 packet next ≡ some (low, after)) where
+        pub at_pointer : 12 ≤ (size - 192) * 256 + low → (size - 192) * 256 + low < start
+            → name_from (suc steps) start packet at
+              ≡ and_then
+                  (name_from steps ((size - 192) * 256 + low) packet ((size - 192) * 256 + low))
+                  λ rest _. some (rest, after)
+        at_pointer first last =
+            let back : (12 ≤? (size - 192) * 256 + low && (size - 192) * 256 + low <? start) ≡ true =
+              grind only (first, last) in
+            ok read ∙ rw (goes_on, no_label, is_pointer) (ok second ∙ rw back refl)
+
+        pub pointer_wrong : ((size - 192) * 256 + low < 12) ⊎ (start ≤ (size - 192) * 256 + low)
+            → name_from (suc steps) start packet at ≡ none
+        pointer_wrong wrong =
+            let forward : (12 ≤? (size - 192) * 256 + low && (size - 192) * 256 + low <? start) ≡ false =
+              grind only wrong in
+            ok read ∙ rw (goes_on, no_label, is_pointer) (ok second ∙ rw forward refl)
+
+-- ---- Many steps
+
+-- The bytes of whole labels, without the end of the name.
+abbrev pub begun : List (List ℕ) → List ℕ
+begun [] = []
+begun (label ∷ labels) = length label ∷ (label ++ begun labels)
+
+begun-append : (front back : List (List ℕ)) → begun (front ++ back) ≡ begun front ++ begun back
+begun-append [] _ = refl
+begun-append (label ∷ front) back =
+    ap (λ l. length label ∷ l)
+      (ap (λ l. label ++ l) (begun-append front back) ∙ sym (append_assoc label (begun front) (begun back)))
+
+are-append : (front back : List (List ℕ)) → AreLabels front → AreLabels back → AreLabels (front ++ back)
+are-append [] _ _ last = last
+are-append (_ ∷ front) back (least, most, more) last = (least, most, are-append front back more last)
+
+written_is : (labels : List (List ℕ)) → written labels ≡ begun labels ++ [ 0 ]
+written_is [] = refl
+written_is (label ∷ labels) =
+    ap (λ l. length label ∷ l)
+      (ap (λ l. label ++ l) (written_is labels) ∙ sym (append_assoc label (begun labels) [ 0 ]))
+
+abbrev pub IsBegun : List ℕ → Type 0
+IsBegun name = (labels : List (List ℕ)) × AreLabels labels × (name ≡ begun labels) × (length name ≤ 254)
+
+pub begins : IsBegun []
+begins = ([], tt, refl, omega)
+
+pub begun_more : {name : List ℕ} (label : List ℕ)
+    → IsBegun name
+    → 1 ≤ length label
+    → length label ≤ 63
+    → length name + length label + 2 ≤ 255
+    → IsBegun (name ++ [ length label ] ++ label)
+begun_more {name} label (labels, are, is, _) least most short =
+    let whole : name ++ [ length label ] ++ label ≡ begun (labels ++ [ label ]) =
+      append_assoc name [ length label ] label
+      ∙ ap (λ l. l ++ (length label ∷ label)) is
+      ∙ ap (λ l. begun labels ++ (length label ∷ l)) (sym (append-nil label))
+      ∙ sym (begun-append labels [ label ]) in
+    (labels ++ [ label ], are-append labels [ label ] are (least, most, tt), whole,
+      omega (length-append (name ++ [ length label ]) label, length-append name [ length label ], short))
+
+pub begun_ends : {name : List ℕ} → IsBegun name → IsName (name ++ [ 0 ])
+begun_ends {name} (labels, are, is, short) =
+    (labels, are, ap (λ l. l ++ [ 0 ]) is ∙ sym (written_is labels),
+      omega (length-append name [ 0 ], short))
+
+-- The whole name, from what was read before a part and what the part gives.
+unfoldable pub finish : (before : List ℕ) (end : Option ℕ) → Read (List ℕ) → Read (List ℕ)
+finish before end part = and_then part λ rest next.
+    if length (before ++ rest) ≤? 255
+      then some (before ++ rest, elim end [ some it ↦ it | none ↦ next ])
+      else none
+
+mod _ {before : List ℕ} {end : Option ℕ} where
+  unfolding finish and_then if◌then◌else◌
+
+  pub finish_fails : {part : Read (List ℕ)} → part ≡ none → finish before end part ≡ none
+  finish_fails is = err is
+
+  pub finish_ends : {part : Read (List ℕ)} {next : ℕ}
+      → part ≡ some ([ 0 ], next)
+      → length before ≤ 254
+      → finish before end part ≡ some (before ++ [ 0 ], elim end [ some it ↦ it | none ↦ next ])
+  finish_ends is short =
+      let fits : length (before ++ [ 0 ]) ≤? 255 ≡ true =
+        grind only (length-append before [ 0 ], short) in
+      ok is ∙ rw fits refl
+
+  pub finish_label : {size : ℕ} {label : List ℕ} {part : Read (List ℕ)}
+      → finish before end (and_then part λ rest next. some (size ∷ (label ++ rest), next))
+        ≡ finish (before ++ [ size ] ++ label) end part
+  finish_label {part = none} = refl
+  finish_label {size} {label} {part = some (rest, next)} =
+      let same : before ++ (size ∷ (label ++ rest)) ≡ before ++ [ size ] ++ label ++ rest =
+        ap (λ l. l) (sym (append_assoc (before ++ [ size ]) label rest ∙ append_assoc before [ size ] (label ++ rest))) in
+      rw same refl
+
+  pub finish_pointer : {after : ℕ} {part : Read (List ℕ)}
+      → finish before end (and_then part λ rest _. some (rest, after))
+        ≡ finish before (some (elim end [ some it ↦ it | none ↦ after ])) part
+  finish_pointer {part = none} = refl
+  finish_pointer {part = some _} = refl
+
+finish_too_long : {before : List ℕ} {end : Option ℕ} (part : Read (List ℕ))
+    → ((rest : List ℕ) (next : ℕ) → part ≡ some (rest, next) → 1 ≤ length rest)
+    → 255 ≤ length before
+    → finish before end part ≡ none
+unfolding finish and_then if◌then◌else◌
+finish_too_long none _ _ = refl
+finish_too_long {before} (some (rest, next)) ends long =
+    let over : length (before ++ rest) ≤? 255 ≡ false =
+      grind only (ends rest next refl, length-append before rest, long) in
+    rw over refl
+
+-- A name has at least the zero at its end.
+not_empty : (steps start : ℕ) (packet : List ℕ) (at : ℕ) {found : List ℕ} {next : ℕ}
+    → name_from steps start packet at ≡ some (found, next)
+    → 1 ≤ length found
+unfolding name_from
+not_empty zero _ _ _ is = absurd (cc only is)
+not_empty (suc steps) start packet at {found} {next = end} is =
+    by (λ target _ _. not_empty steps target packet target) (number 1 packet at) refl
+  where
+    Shorter : Type 0
+    Shorter = (target : ℕ) (rest : List ℕ) (last : ℕ)
+        → name_from steps target packet target ≡ some (rest, last)
+        → 1 ≤ length rest
+
+    never : {X : Type 0} → name_from (suc steps) start packet at ≡ none → X
+    never nothing = absurd (cc only (nothing, is))
+
+    pointer : Shorter → {size next : ℕ} → number 1 packet at ≡ some (size, next) → 192 ≤ size
+        → (second : Read ℕ) → number 1 packet next ≡ second → 1 ≤ length found
+    pointer _ read least none second = never (pointer_cut_off read least second)
+    pointer shorter {size} read least (some (low, after)) second =
+        let target = (size - 192) * 256 + low in
+        let places : ((12 ≤ target) × (target < start)) ⊎ ((target < 12) ⊎ (start ≤ target)) = omega in
+        elim places [
+          | inl (first, before) ↦
+              let (rest, last, inner, same) =
+                then_gave (name_from steps target packet target) _
+                  (sym (at_pointer read least second first before) ∙ is) in
+              let whole : rest ≡ found = cc only same in
+              rw whole at (shorter target rest last inner)
+          | inr wrong ↦ never (pointer_wrong read least second wrong)
+        ]
+
+    by : Shorter → (first : Read ℕ) → number 1 packet at ≡ first → 1 ≤ length found
+    by _ none read = never (cut_off read)
+    by shorter (some (size, next)) read =
+        let kinds : (size ≡ 0) ⊎ ((1 ≤ size) × (size < 64)) ⊎ ((64 ≤ size) × (size < 192)) ⊎ (192 ≤ size) =
+          omega in
+        elim kinds [
+          | inl ended ↦
+              let same : some ([ 0 ], next) ≡ some (found, end) = sym (at_end read ended) ∙ is in
+              let whole : [ 0 ] ≡ found = cc only same in
+              rw (← whole) omega
+          | inr (inl (least, most)) ↦
+              let room : (next + size ≤ length packet) ⊎ (length packet < next + size) = omega in
+              elim room [
+                | inl inside ↦
+                    let (rest, last, _, same) =
+                      then_gave (name_from steps start packet (next + size)) _
+                        (sym (at_label read least most inside) ∙ is) in
+                    let whole : size ∷ (take size (drop next packet) ++ rest) ≡ found = cc only same in
+                    rw (← whole) omega
+                | inr outside ↦ never (label_cut_off read least most outside)
+              ]
+          | inr (inr (inl (least, most))) ↦ never (reserved read least most)
+          | inr (inr (inr least)) ↦ pointer shorter read least (number 1 packet next) refl
+        ]
+
+-- `used` steps were done. What the rest gives, together with what was read, is the whole name.
+abbrev pub Part : (packet : List ℕ) (used start here : ℕ) (before : List ℕ) (end : Option ℕ)
+    → Read (List ℕ) → Type 0
+Part packet used start here before end whole =
+    (used ≤ most_steps)
+    × IsBegun before
+    × (whole ≡ finish before end (name_from (most_steps - used) start packet here))
+
+pub starts : (packet : List ℕ) (at : ℕ) → Part packet 0 at at [] none (name packet at)
+unfolding name finish and_then if◌then◌else◌
+starts packet at = (omega, begins, whole (name_from most_steps at packet at))
+  where
+    whole : (part : Read (List ℕ)) → and_then part (λ found next. (require (length found ≤? 255) >> pure found) packet next) ≡ finish [] none part
+    whole none = refl
+    whole (some (found, next)) = decided (length found ≤? 255)
+      where
+        decided : (fits : Bool)
+            → (require fits >> pure found) packet next ≡ (if fits then some (found, next) else none)
+        decided true = refl
+        decided false = refl
+
+pub runs_out : {packet : List ℕ} {used start here : ℕ} {before : List ℕ} {end : Option ℕ} {whole : Read (List ℕ)}
+    → Part packet used start here before end whole
+    → most_steps ≤ used
+    → whole ≡ none
+unfolding name_from finish and_then
+runs_out {packet} {used} {start} {here} {before} {end} (_, _, is) over =
+    let nothing : most_steps - used ≡ 0 = omega over in
+    is ∙ rw nothing refl
+
+mod _ {packet : List ℕ} {used start here : ℕ} {before : List ℕ} {end : Option ℕ} {whole : Read (List ℕ)}
+    (part : Part packet used start here before end whole) (more : used < most_steps) where
+  one_more : most_steps - used ≡ suc (most_steps - (used + 1))
+  one_more = omega more
+
+  -- The step that `name_from` does next.
+  next_step : {found : Read (List ℕ)}
+      → name_from (suc (most_steps - (used + 1))) start packet here ≡ found
+      → whole ≡ finish before end found
+  next_step is =
+      part.2 ∙ ap (λ n. finish before end (name_from n start packet here)) one_more ∙ ap (finish before end) is
+
+  pub part_fails : name_from (suc (most_steps - (used + 1))) start packet here ≡ none → whole ≡ none
+  part_fails is = next_step is ∙ finish_fails refl
+
+  mod _ {size next : ℕ} (read : number 1 packet here ≡ some (size, next)) where
+    pub part_ends : size ≡ 0 → whole ≡ some (before ++ [ 0 ], elim end [ some it ↦ it | none ↦ next ])
+    part_ends is =
+        let (_, _, _, short) = part.1 in
+        next_step (at_end read is) ∙ finish_ends refl short
+
+    mod _ (least : 1 ≤ size) (most : size < 64) (inside : next + size ≤ length packet) where
+      label_size : length (take size (drop next packet)) ≡ size
+      label_size =
+          length-take_of_le size (drop next packet) (omega (length-drop next packet, inside))
+
+      pub part_label : length before + size + 2 ≤ 255
+          → Part packet (used + 1) start (next + size)
+              (before ++ [ size ] ++ take size (drop next packet)) end whole
+      part_label short = 
+          let begun_so : IsBegun (before ++ [ length (take size (drop next packet)) ] ++ take size (drop next packet)) =
+            begun_more (take size (drop next packet)) part.1 (omega (label_size, least))
+              (omega (label_size, most)) (omega (label_size, short)) in
+          (omega more, rw label_size at begun_so, next_step (at_label read least most inside) ∙ finish_label)
+
+      pub part_too_long : 255 < length before + size + 2 → whole ≡ none
+      part_too_long long =
+          next_step (at_label read least most inside)
+          ∙ finish_label
+          ∙ finish_too_long _ (λ _ _ is. not_empty _ _ _ _ is)
+              (omega (long, label_size,
+                length-append (before ++ [ size ]) (take size (drop next packet)), length-append before [ size ]))
+
+    pub part_pointer : {low after : ℕ}
+        → 192 ≤ size
+        → number 1 packet next ≡ some (low, after)
+        → 12 ≤ (size - 192) * 256 + low
+        → (size - 192) * 256 + low < start
+        → Part packet (used + 1) ((size - 192) * 256 + low) ((size - 192) * 256 + low) before
+            (some (elim end [ some it ↦ it | none ↦ after ])) whole
+    part_pointer least second first last =
+        (omega more, part.1, next_step (at_pointer read least second first last) ∙ finish_pointer)

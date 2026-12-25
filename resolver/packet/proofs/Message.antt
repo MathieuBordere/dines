@@ -1,0 +1,362 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Message {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.packet.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.packet.crate.proofs.Edns use
+    misplaced, not_without, only_one, still_one, still_without, well_placed
+from Rattle.packet.crate.proofs.Reading use
+    err, failed, gave, joined_starts, ok, refused, required, times_end, times_fail, times_go_on
+from Rattle.packet.specs.Messages use
+    contents, message, one_options, question, resource, without_options
+from Rattle.packet.specs.Reader use and_then, if◌then◌else◌, ◌==◌
+from RattleLanguage.Target use address_space
+from native.List use drop, drop_of_length-le, length
+from std.Bool use false, true, ◌&&◌
+from std.List use []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- question
+
+pub message-question-returns-in_err-owner : needs.message-question-returns-in_err-owner-goal
+unfolding question
+message-question-returns-in_err-owner known =
+    sym (err (failed known.name-owner.ensures.value known.in_err-owner.is))
+
+pub message-question-returns-in_err-kind : needs.message-question-returns-in_err-kind-goal
+unfolding question
+message-question-returns-in_err-kind known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ err (failed known.pair-kind.ensures.value known.in_err-kind.is))
+
+pub message-question-returns-in_err-class : needs.message-question-returns-in_err-class-goal
+unfolding question
+message-question-returns-in_err-class known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ ok (gave known.pair-kind.ensures.value known.in_ok-kind.is)
+      ∙ err (failed known.pair-class.ensures.value known.in_err-class.is))
+
+pub message-question-returns : needs.message-question-returns-goal
+unfolding question
+message-question-returns known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ ok (gave known.pair-kind.ensures.value known.in_ok-kind.is)
+      ∙ ok (gave known.pair-class.ensures.value known.in_ok-class.is))
+
+-- ---- record
+
+pub message-record-returns-in_err-owner : needs.message-record-returns-in_err-owner-goal
+unfolding resource
+message-record-returns-in_err-owner known =
+    sym (err (failed known.name-owner.ensures.value known.in_err-owner.is))
+
+pub message-record-returns-in_err-kind : needs.message-record-returns-in_err-kind-goal
+unfolding resource
+message-record-returns-in_err-kind known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ err (failed known.pair-kind.ensures.value known.in_err-kind.is))
+
+pub message-record-returns-in_err-class : needs.message-record-returns-in_err-class-goal
+unfolding resource
+message-record-returns-in_err-class known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ ok (gave known.pair-kind.ensures.value known.in_ok-kind.is)
+      ∙ err (failed known.pair-class.ensures.value known.in_err-class.is))
+
+pub message-record-returns-in_err-ttl : needs.message-record-returns-in_err-ttl-goal
+unfolding resource
+message-record-returns-in_err-ttl known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ ok (gave known.pair-kind.ensures.value known.in_ok-kind.is)
+      ∙ ok (gave known.pair-class.ensures.value known.in_ok-class.is)
+      ∙ err (failed known.quad-ttl.ensures.value known.in_err-ttl.is))
+
+pub message-record-returns-in_err-size : needs.message-record-returns-in_err-size-goal
+unfolding resource
+message-record-returns-in_err-size known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ ok (gave known.pair-kind.ensures.value known.in_ok-kind.is)
+      ∙ ok (gave known.pair-class.ensures.value known.in_ok-class.is)
+      ∙ ok (gave known.quad-ttl.ensures.value known.in_ok-ttl.is)
+      ∙ err (failed known.pair-size.ensures.value known.in_err-size.is))
+
+pub message-record-returns-in_err-rdata : needs.message-record-returns-in_err-rdata-goal
+unfolding resource
+message-record-returns-in_err-rdata known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ ok (gave known.pair-kind.ensures.value known.in_ok-kind.is)
+      ∙ ok (gave known.pair-class.ensures.value known.in_ok-class.is)
+      ∙ ok (gave known.quad-ttl.ensures.value known.in_ok-ttl.is)
+      ∙ ok (gave known.pair-size.ensures.value known.in_ok-size.is)
+      ∙ err (failed known.rdata-rdata.ensures.value known.in_err-rdata.is))
+
+pub message-record-returns : needs.message-record-returns-goal
+unfolding resource
+message-record-returns known =
+    sym (ok (gave known.name-owner.ensures.value known.in_ok-owner.is)
+      ∙ ok (gave known.pair-kind.ensures.value known.in_ok-kind.is)
+      ∙ ok (gave known.pair-class.ensures.value known.in_ok-class.is)
+      ∙ ok (gave known.quad-ttl.ensures.value known.in_ok-ttl.is)
+      ∙ ok (gave known.pair-size.ensures.value known.in_ok-size.is)
+      ∙ ok (gave known.rdata-rdata.ensures.value known.in_ok-rdata.is))
+
+-- ---- questions
+
+pub message-questions-questions-init : needs.message-questions-questions-init-goal
+message-questions-questions-init known =
+    let all : known.args.count - 0 ≡ known.args.count = omega in
+    rw (known.new-found.ensures.value, all) (joined_starts _)
+
+pub message-questions-returns-in_err-next : needs.message-questions-returns-in_err-next-goal
+message-questions-returns-in_err-next known =
+    let more : known.args.count - known.questions.questions-counter
+        ≡ suc (known.args.count - (known.questions.questions-counter + 1)) = omega known.questions-test.is in
+    sym (rw more at known.questions.invariant ∙ times_fail (failed known.question-next.ensures.value known.in_err-next.is))
+
+pub message-questions-questions-preserved : needs.message-questions-questions-preserved-goal
+message-questions-questions-preserved known =
+    let more : known.args.count - known.questions.questions-counter
+        ≡ suc (known.args.count - (known.questions.questions-counter + 1)) = omega known.questions-test.is in
+    let next : (known.questions.questions-counter + 1) % 2 ^ 16 ≡ known.questions.questions-counter + 1 = grind_qf in
+    rw (known.push.ensures.value, next)
+      (rw more at known.questions.invariant
+        ∙ times_go_on (gave known.question-next.ensures.value known.in_ok-next.is))
+
+pub message-questions-returns : needs.message-questions-returns-goal
+message-questions-returns known =
+    let done : known.args.count - known.questions.questions-counter ≡ 0 = omega known.questions-test.is in
+    sym (rw done at known.questions.invariant ∙ times_end)
+
+-- ---- records
+
+pub message-records-records-init : needs.message-records-records-init-goal
+message-records-records-init known =
+    let all : known.args.count - 0 ≡ known.args.count = omega in
+    rw (known.new-found.ensures.value, all) (joined_starts _)
+
+pub message-records-returns-in_err-next : needs.message-records-returns-in_err-next-goal
+message-records-returns-in_err-next known =
+    let more : known.args.count - known.records.records-counter
+        ≡ suc (known.args.count - (known.records.records-counter + 1)) = omega known.records-test.is in
+    sym (rw more at known.records.invariant ∙ times_fail (failed known.record-next.ensures.value known.in_err-next.is))
+
+pub message-records-records-preserved : needs.message-records-records-preserved-goal
+message-records-records-preserved known =
+    let more : known.args.count - known.records.records-counter
+        ≡ suc (known.args.count - (known.records.records-counter + 1)) = omega known.records-test.is in
+    let next : (known.records.records-counter + 1) % 2 ^ 16 ≡ known.records.records-counter + 1 = grind_qf in
+    rw (known.push.ensures.value, next)
+      (rw more at known.records.invariant
+        ∙ times_go_on (gave known.record-next.ensures.value known.in_ok-next.is))
+
+pub message-records-returns : needs.message-records-returns-goal
+message-records-returns known =
+    let done : known.args.count - known.records.records-counter ≡ 0 = omega known.records-test.is in
+    sym (rw done at known.records.invariant ∙ times_end)
+
+-- ---- message
+
+pub message-message-returns-in_err-id : needs.message-message-returns-in_err-id-goal
+unfolding message contents
+message-message-returns-in_err-id known =
+    sym (err (err (failed known.pair-id.ensures.value known.in_err-id.is)))
+
+pub message-message-returns-in_err-flags : needs.message-message-returns-in_err-flags-goal
+unfolding message contents
+message-message-returns-in_err-flags known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ err (failed known.pair-flags.ensures.value known.in_err-flags.is)))
+
+pub message-message-returns-in_err-question_count : needs.message-message-returns-in_err-question_count-goal
+unfolding message contents
+message-message-returns-in_err-question_count known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ err (failed known.pair-question_count.ensures.value known.in_err-question_count.is)))
+
+pub message-message-returns-in_err-answer_count : needs.message-message-returns-in_err-answer_count-goal
+unfolding message contents
+message-message-returns-in_err-answer_count known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ err (failed known.pair-answer_count.ensures.value known.in_err-answer_count.is)))
+
+pub message-message-returns-in_err-authority_count : needs.message-message-returns-in_err-authority_count-goal
+unfolding message contents
+message-message-returns-in_err-authority_count known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ err (failed known.pair-authority_count.ensures.value known.in_err-authority_count.is)))
+
+pub message-message-returns-in_err-additional_count : needs.message-message-returns-in_err-additional_count-goal
+unfolding message contents
+message-message-returns-in_err-additional_count known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ ok (gave known.pair-authority_count.ensures.value known.in_ok-authority_count.is)
+      ∙ err (failed known.pair-additional_count.ensures.value known.in_err-additional_count.is)))
+
+pub message-message-returns-in_err-questions : needs.message-message-returns-in_err-questions-goal
+unfolding message contents
+message-message-returns-in_err-questions known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ ok (gave known.pair-authority_count.ensures.value known.in_ok-authority_count.is)
+      ∙ ok (gave known.pair-additional_count.ensures.value known.in_ok-additional_count.is)
+      ∙ err (failed known.questions-questions.ensures.value known.in_err-questions.is)))
+
+pub message-message-returns-in_err-answers : needs.message-message-returns-in_err-answers-goal
+unfolding message contents
+message-message-returns-in_err-answers known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ ok (gave known.pair-authority_count.ensures.value known.in_ok-authority_count.is)
+      ∙ ok (gave known.pair-additional_count.ensures.value known.in_ok-additional_count.is)
+      ∙ ok (gave known.questions-questions.ensures.value known.in_ok-questions.is)
+      ∙ err (failed known.records-answers.ensures.value known.in_err-answers.is)))
+
+pub message-message-returns-in_err-authority : needs.message-message-returns-in_err-authority-goal
+unfolding message contents
+message-message-returns-in_err-authority known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ ok (gave known.pair-authority_count.ensures.value known.in_ok-authority_count.is)
+      ∙ ok (gave known.pair-additional_count.ensures.value known.in_ok-additional_count.is)
+      ∙ ok (gave known.questions-questions.ensures.value known.in_ok-questions.is)
+      ∙ ok (gave known.records-answers.ensures.value known.in_ok-answers.is)
+      ∙ err (failed known.records-authority.ensures.value known.in_err-authority.is)))
+
+pub message-message-returns-in_err-additional : needs.message-message-returns-in_err-additional-goal
+unfolding message contents
+message-message-returns-in_err-additional known =
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ ok (gave known.pair-authority_count.ensures.value known.in_ok-authority_count.is)
+      ∙ ok (gave known.pair-additional_count.ensures.value known.in_ok-additional_count.is)
+      ∙ ok (gave known.questions-questions.ensures.value known.in_ok-questions.is)
+      ∙ ok (gave known.records-answers.ensures.value known.in_ok-answers.is)
+      ∙ ok (gave known.records-authority.ensures.value known.in_ok-authority.is)
+      ∙ err (failed known.records-additional.ensures.value known.in_err-additional.is)))
+
+pub message-message-returns-else-without_options : needs.message-message-returns-else-without_options-goal
+unfolding message contents and_then if◌then◌else◌
+message-message-returns-else-without_options known =
+    let wrong : (without_options known.in_ok-answers.field-0.0 ≡ false)
+        ⊎ (without_options known.in_ok-authority.field-0.0 ≡ false)
+        ⊎ (one_options known.in_ok-additional.field-0.0 ≡ false) =
+      elim known.not-then-without_options.branch [
+        | inl way ↦
+            inl (rw known.deref.ensures.value at (sym known.without_options.ensures.value)
+              ∙ way.if-without_options.is)
+        | inr (inl way) ↦
+            inr (inl (rw way.deref-then-without_options.ensures.value at
+                (sym way.without_options-then-without_options.ensures.value)
+              ∙ way.if-without_options-then-without_options.is))
+        | inr (inr way) ↦
+            inr (inr (rw way.deref-then-without_options-2.ensures.value at (sym way.one_options.ensures.value)
+              ∙ way.if-one_options.is))
+      ] in
+    sym (err (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ ok (gave known.pair-authority_count.ensures.value known.in_ok-authority_count.is)
+      ∙ ok (gave known.pair-additional_count.ensures.value known.in_ok-additional_count.is)
+      ∙ ok (gave known.questions-questions.ensures.value known.in_ok-questions.is)
+      ∙ ok (gave known.records-answers.ensures.value known.in_ok-answers.is)
+      ∙ ok (gave known.records-authority.ensures.value known.in_ok-authority.is)
+      ∙ ok (gave known.records-additional.ensures.value known.in_ok-additional.is)
+      ∙ err (refused (misplaced wrong))))
+
+pub message-message-returns : needs.message-message-returns-goal
+unfolding message contents and_then if◌then◌else◌
+message-message-returns known =
+    let one : without_options known.in_ok-answers.field-0.0 ≡ true =
+      rw known.deref.ensures.value at (sym known.without_options.ensures.value) ∙ known.if-without_options.is in
+    let two : without_options known.in_ok-authority.field-0.0 ≡ true =
+      rw known.deref-then-without_options.ensures.value at (sym known.without_options-then-without_options.ensures.value) ∙ known.if-without_options-then-without_options.is in
+    let three : one_options known.in_ok-additional.field-0.0 ≡ true =
+      rw known.deref-then-without_options-2.ensures.value at (sym known.one_options.ensures.value) ∙ known.if-one_options.is in
+    sym (ok (ok (gave known.pair-id.ensures.value known.in_ok-id.is)
+      ∙ ok (gave known.pair-flags.ensures.value known.in_ok-flags.is)
+      ∙ ok (gave known.pair-question_count.ensures.value known.in_ok-question_count.is)
+      ∙ ok (gave known.pair-answer_count.ensures.value known.in_ok-answer_count.is)
+      ∙ ok (gave known.pair-authority_count.ensures.value known.in_ok-authority_count.is)
+      ∙ ok (gave known.pair-additional_count.ensures.value known.in_ok-additional_count.is)
+      ∙ ok (gave known.questions-questions.ensures.value known.in_ok-questions.is)
+      ∙ ok (gave known.records-answers.ensures.value known.in_ok-answers.is)
+      ∙ ok (gave known.records-authority.ensures.value known.in_ok-authority.is)
+      ∙ ok (gave known.records-additional.ensures.value known.in_ok-additional.is)
+      ∙ ok (required (well_placed one two three))))
+
+-- ---- without_options
+
+pub message-without_options-returns-then-kind-eq41 : needs.message-without_options-returns-then-kind-eq41-goal
+message-without_options-returns-then-kind-eq41 known =
+    sym (rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant
+      ∙ not_without known.if-kind-eq41.is)
+
+pub message-without_options-loop-record-preserved : needs.message-without_options-loop-record-preserved-goal
+message-without_options-loop-record-preserved known =
+    rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant
+    ∙ still_without known.if-kind-eq41.is
+
+pub message-without_options-returns : needs.message-without_options-returns-goal
+unfolding without_options
+message-without_options-returns known =
+    sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-record.invariant)
+
+-- ---- one_options
+
+pub message-one_options-returns-then-kind-eq41 : needs.message-one_options-returns-then-kind-eq41-goal
+message-one_options-returns-then-kind-eq41 known =
+    let whole = rw (drop_next known.args.records.now known.loop-i.i known.element-records.is) at known.loop-i.invariant
+      ∙ only_one known.if-kind-eq41.is in
+    let size = known.len-then-kind-eq41.ensures.value ∙ ap length known.bytes.ensures.value in
+    let owner = known.element-records.value.owner in
+    elim known.after-if-len-eq1.branch [
+      | inl way ↦
+          let root : length owner == 1 ≡ true = grind only (rw size at way.if-len-eq1.is) in
+          let alone = rw way.index.ensures.value at (sym way.without_options.ensures.value)
+            ∙ way.if-without_options.is in
+          way.value-is ∙ sym (whole ∙ rw (root, alone) refl)
+      | inr way ↦ way.value-is ∙ sym (whole ∙ elim way.not-then-len-eq1.branch [
+        | inl way ↦
+            let not_root : length owner == 1 ≡ false = grind only (rw size at way.if-len-eq1.is) in
+            rw not_root refl
+        | inr way ↦
+            let root : length owner == 1 ≡ true = grind only (rw size at way.if-len-eq1.is) in
+            let more = rw way.index.ensures.value at (sym way.without_options.ensures.value)
+              ∙ way.if-without_options.is in
+            rw (root, more) refl
+      ])
+    ]
+
+pub message-one_options-loop-i-preserved : needs.message-one_options-loop-i-preserved-goal
+message-one_options-loop-i-preserved known =
+    let next : (known.loop-i.i + 1) % address_space known.target ≡ known.loop-i.i + 1 = grind_qf in
+    rw next
+      (rw (drop_next known.args.records.now known.loop-i.i known.element-records.is) at known.loop-i.invariant
+        ∙ still_one known.if-kind-eq41.is)
+
+pub message-one_options-returns : needs.message-one_options-returns-goal
+unfolding one_options
+message-one_options-returns known =
+    let none_left : drop known.loop-i.i known.args.records.now ≡ [] =
+      drop_of_length-le known.args.records.now grind_qf in
+    sym (rw none_left at known.loop-i.invariant)

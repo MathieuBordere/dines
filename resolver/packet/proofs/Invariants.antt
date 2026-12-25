@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from Rattle.packet.crate.given use
+    message-one_options-given, message-questions-given, message-records-given, message-without_options-given,
+    name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given
+from Rattle.packet.crate.proofs.Fields use OptionsLeft, WindowsLeft
+from Rattle.packet.crate.proofs.Names use Part
+from Rattle.packet.crate.proofs.Reading use joined
+from Rattle.packet.specs.Messages use one_options, question, resource, without_options
+from Rattle.packet.specs.Names use most_steps, name
+from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout
+from Rattle.packet.specs.Reader use times
+from native.List use drop, length, take
+from std.Path use ◌≡◌
+
+abbrev pub name-name {𝓁} : name-name-given {𝓁, _}
+name-name = record {
+  labels = λ now.
+      Part now.packet.now now.steps now.start now.here now.wire now.end (name now.packet.now now.at);
+  labels-measure = λ now. most_steps - now.steps;
+}
+
+abbrev pub rdata-rdata {𝓁} : rdata-rdata-given {𝓁, _}
+rdata-rdata = record {
+  loop-next = λ now.
+      fields (layout now.args.kind) (take now.end now.packet.now) now.args.at
+      ≡ joined now.found (fields now.next-iterator (take now.end now.packet.now) now.here);
+}
+
+abbrev pub rdata-is_bitmap {𝓁} : rdata-is_bitmap-given {𝓁, _}
+rdata-is_bitmap = record {
+  windows = λ now. WindowsLeft now.bytes.now now.at now.least (is_bitmap now.bytes.now);
+  windows-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub rdata-are_options {𝓁} : rdata-are_options-given {𝓁, _}
+rdata-are_options = record {
+  options = λ now. OptionsLeft now.bytes.now now.at (are_options now.bytes.now);
+  options-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub message-questions {𝓁} : message-questions-given {𝓁, _}
+message-questions = record {
+  questions = λ now.
+      times now.count question now.packet.now now.at
+      ≡ joined now.found (times (now.count - now.questions-counter) question now.packet.now now.here);
+}
+
+abbrev pub message-records {𝓁} : message-records-given {𝓁, _}
+message-records = record {
+  records = λ now.
+      times now.count resource now.packet.now now.at
+      ≡ joined now.found (times (now.count - now.records-counter) resource now.packet.now now.here);
+}
+
+abbrev pub message-without_options {𝓁} : message-without_options-given {𝓁, _}
+message-without_options = record {
+  loop-record = λ now. without_options now.records.now ≡ without_options now.record-iterator;
+}
+
+abbrev pub message-one_options {𝓁} : message-one_options-given {𝓁, _}
+message-one_options = record {
+  loop-i = λ now. one_options now.records.now ≡ one_options (drop now.i now.records.now);
+}

@@ -1,0 +1,102 @@
+-- P5 and P6: the data of records, by type.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Rattle.packet.specs.Names use name
+from Rattle.packet.specs.Reader use
+    Reader, and_then, bytes, here, number, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌, ◌>>◌,
+    ◌≤?◌
+from Rattle.packet.types use
+    Bitmap, Counted, Fixed, Name, Options, PlainName, Rest, layout-Field as Field
+from native.List use drop, length, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+
+-- ---- Which fields a type has
+
+abbrev pub among : ℕ → List ℕ → Bool
+among _ [] = false
+among kind (other ∷ others) = kind == other || among kind others
+
+-- RFC 1035 (section 3.3) and the RFCs that define the later types. RFC 3597 (section 4) lists the types with a `Name`,
+-- which may be compressed. In the others a name is a `PlainName`.
+unfoldable pub layout : (kind : ℕ) → List Field
+layout kind =
+    if among kind [ 2, 3, 4, 5, 7, 8, 9, 12 ] then [ Name ] -- NS, MD, MF, CNAME, MB, MG, MR, PTR
+    else if kind == 1 then [ Fixed 4 ] -- A
+    else if kind == 28 then [ Fixed 16 ] -- AAAA
+    else if kind == 6 then [ Name, Name, Fixed 20 ] -- SOA
+    else if among kind [ 14, 17 ] then [ Name, Name ] -- MINFO, RP
+    else if among kind [ 15, 18, 21 ] then [ Fixed 2, Name ] -- MX, AFSDB, RT
+    else if kind == 24 then [ Fixed 18, Name, Rest ] -- SIG
+    else if kind == 26 then [ Fixed 2, Name, Name ] -- PX
+    else if kind == 30 then [ Name, Rest ] -- NXT
+    else if kind == 33 then [ Fixed 6, Name ] -- SRV
+    else if kind == 35 then [ Fixed 4, Counted, Counted, Counted, Name ] -- NAPTR
+    else if kind == 36 then [ Fixed 2, PlainName ] -- KX
+    else if kind == 39 then [ PlainName ] -- DNAME
+    else if kind == 41 then [ Options ] -- OPT
+    else if among kind [ 43, 48 ] then [ Fixed 4, Rest ] -- DS, DNSKEY
+    else if kind == 46 then [ Fixed 18, PlainName, Rest ] -- RRSIG
+    else if kind == 47 then [ PlainName, Bitmap ] -- NSEC
+    else if kind == 50 then [ Fixed 4, Counted, Counted, Bitmap ] -- NSEC3
+    else if kind == 51 then [ Fixed 4, Counted ] -- NSEC3PARAM
+    else [ Rest ]
+
+-- ---- What each field looks like
+
+-- The types that an NSEC or NSEC3 record lists (RFC 4034, section 4.1.2): windows in rising order, each with 1 to 32
+-- bytes. `least` is the lowest number that the next window may have, and `fuel` only has to be large enough.
+unfoldable pub windows : (fuel least : ℕ) → List ℕ → Bool
+windows _ _ [] = true
+windows (suc fuel) least (window ∷ size ∷ more) =
+    least ≤? window && 1 ≤? size && size ≤? 32 && size ≤? length more && windows fuel (window + 1) (drop size more)
+windows _ _ _ = false
+
+abbrev pub is_bitmap : List ℕ → Bool
+is_bitmap found = windows (length found) 0 found
+
+-- The options of EDNS (RFC 6891, section 6.1.2): each has a code and a size of 2 bytes, and then its data.
+unfoldable pub options : (fuel : ℕ) → List ℕ → Bool
+options _ [] = true
+options (suc fuel) (_ ∷ _ ∷ high ∷ low ∷ more) =
+    high * 256 + low ≤? length more && options fuel (drop (high * 256 + low) more)
+options _ _ = false
+
+abbrev pub are_options : List ℕ → Bool
+are_options found = options (length found) found
+
+abbrev pub rest : Reader (List ℕ)
+rest packet at = if at ≤? length packet then some (drop at packet, length packet) else none
+
+-- The byte with the number is part of what is read.
+abbrev pub counted : Reader (List ℕ)
+counted packet at = and_then (number 1 packet at) λ count _. bytes (count + 1) packet at
+
+-- What a field stands for, without compression.
+unfoldable pub field : Field → Reader (List ℕ)
+field (Fixed count) = bytes count
+field Name = name
+field PlainName = do
+  start ← here
+  found ← name
+  end ← here
+  -- A name with a pointer is always longer than what the packet has, because no name has 2 bytes.
+  require (end == start + length found)
+  pure found
+field Counted = counted
+field Bitmap = do found ← rest; require (is_bitmap found); pure found
+field Options = do found ← rest; require (are_options found); pure found
+field Rest = rest
+
+unfoldable pub fields : List Field → Reader (List ℕ)
+fields [] = pure []
+fields (first ∷ others) = do found ← field first; more ← fields others; pure (found ++ more)
+
+-- The data has to end exactly where the record says.
+unfoldable pub rdata : (kind size : ℕ) → Reader (List ℕ)
+rdata kind size packet at =
+    if at + size ≤? length packet
+      then and_then (fields (layout kind) (take (at + size) packet) at)
+        (λ found end. if end == at + size then some (found, end) else none)
+      else none

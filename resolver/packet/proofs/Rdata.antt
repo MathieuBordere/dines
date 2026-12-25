@@ -1,0 +1,212 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Rdata {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.packet.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.packet.crate.proofs.Fields use
+    bad_bitmap, bad_options, data_cut_off, data_damaged, data_ends, data_ends_wrong, good_bitmap,
+    fields_end, fields_fail, fields_go_on, good_options, name_starts_inside,
+    no_bitmap, no_options, no_plain, no_rest, not_plain, options_end, options_go_on, options_short,
+    options_wrong, plain, some_rest, windows_end, windows_go_on, windows_short, windows_wrong
+from Rattle.packet.crate.proofs.Reading use err, joined_starts, ok
+from Rattle.packet.specs.Rdata use field
+from Rattle.packet.specs.Reader use and_then
+from native.List use length
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- ---- rest
+
+pub rdata-rest-returns-then-at-len : needs.rdata-rest-returns-then-at-len-goal
+rdata-rest-returns-then-at-len known = no_rest grind_qf
+
+pub rdata-rest-returns : needs.rdata-rest-returns-goal
+rdata-rest-returns known = rw known.index.ensures.value (some_rest grind_qf)
+
+-- ---- is_bitmap
+
+pub rdata-is_bitmap-returns-then-len-lt2 : needs.rdata-is_bitmap-returns-then-len-lt2-goal
+rdata-is_bitmap-returns-then-len-lt2 known = sym (windows_short known.windows.invariant grind_qf grind_qf)
+
+pub rdata-is_bitmap-returns-then-size-len : needs.rdata-is_bitmap-returns-then-size-len-goal
+rdata-is_bitmap-returns-then-size-len known =
+    sym (windows_wrong known.windows.invariant known.element-bytes.is known.element-bytes-2.is
+      (elim known.after-if-window-least-2.branch [
+        | inl way ↦ elim way.after-if-window-least-3.branch [
+          | inl way ↦ elim way.after-if-window-least-4.branch [
+            | inl way ↦ inl (rw known.window.is at way.if-window-least.is)
+            | inr way ↦ inr (inl (rw known.size.is at way.if-size-lt1.is))
+          ]
+          | inr way ↦ inr (inr (inl (rw known.size.is at way.if-size-gt32.is)))
+        ]
+        | inr way ↦ inr (inr (inr grind_qf))
+      ]))
+
+pub rdata-is_bitmap-windows-preserved : needs.rdata-is_bitmap-windows-preserved-goal
+rdata-is_bitmap-windows-preserved known =
+    rw (known.at.is, known.least.is, known.window.is, known.size.is)
+      (windows_go_on known.windows.invariant known.element-bytes.is known.element-bytes-2.is
+        grind_qf grind_qf grind_qf grind_qf known.ranges-bytes.value)
+
+pub rdata-is_bitmap-returns : needs.rdata-is_bitmap-returns-goal
+rdata-is_bitmap-returns known = sym (windows_end known.windows.invariant grind_qf)
+
+-- ---- are_options
+
+pub rdata-are_options-returns-then-len-lt4 : needs.rdata-are_options-returns-then-len-lt4-goal
+rdata-are_options-returns-then-len-lt4 known = sym (options_short known.options.invariant grind_qf grind_qf)
+
+pub rdata-are_options-returns-then-size-len : needs.rdata-are_options-returns-then-size-len-goal
+rdata-are_options-returns-then-size-len known =
+    sym (options_wrong known.options.invariant known.element-bytes.is known.element-bytes-2.is grind_qf)
+
+pub rdata-are_options-options-preserved : needs.rdata-are_options-options-preserved-goal
+rdata-are_options-options-preserved known =
+    rw (known.at.is, known.size.is)
+      (options_go_on known.options.invariant known.element-bytes.is known.element-bytes-2.is grind_qf)
+
+pub rdata-are_options-returns : needs.rdata-are_options-returns-goal
+rdata-are_options-returns known = sym (options_end known.options.invariant grind_qf)
+
+-- ---- field
+
+pub rdata-field-returns-in_err-found : needs.rdata-field-returns-in_err-found-goal
+unfolding field
+rdata-field-returns-in_err-found known =
+    rw known.in-Fixed.is (rw known.in_err-found.is at known.bytes-found.ensures.value)
+
+pub rdata-field-returns-in_err-found-2 : needs.rdata-field-returns-in_err-found-2-goal
+unfolding field
+rdata-field-returns-in_err-found-2 known =
+    rw known.in-Name.is (sym known.name-found.ensures.value ∙ known.in_err-found-2.is)
+
+pub rdata-field-returns-in_err-found-3 : needs.rdata-field-returns-in_err-found-3-goal
+rdata-field-returns-in_err-found-3 known =
+    rw known.in-PlainName.is
+      (no_plain (sym known.name-found-in-PlainName.ensures.value ∙ known.in_err-found-3.is))
+
+pub rdata-field-overflow_add-at : needs.rdata-field-overflow_add-at-goal
+rdata-field-overflow_add-at known =
+    let inside = name_starts_inside known.args.packet.now known.args.at
+      (sym known.name-found-in-PlainName.ensures.value ∙ known.in_ok-found-3.is) in
+    let one = known.ranges.packet-length in
+    let two = rw (← known.len.ensures.value) at known.bytes-found-in-PlainName.range-length in
+    omega only (inside, one, two)
+
+pub rdata-field-returns-then-next-at : needs.rdata-field-returns-then-next-at-goal
+rdata-field-returns-then-next-at known =
+    let size = known.len.ensures.value ∙ ap length known.bytes-found-in-PlainName.ensures.value in
+    rw known.in-PlainName.is
+      (not_plain (sym known.name-found-in-PlainName.ensures.value ∙ known.in_ok-found-3.is)
+        (rw size at known.if-next-at.is))
+
+pub rdata-field-returns-in_err-count : needs.rdata-field-returns-in_err-count-goal
+unfolding field
+rdata-field-returns-in_err-count known =
+    rw known.in-Counted.is (err (sym known.byte-count.ensures.value ∙ known.in_err-count.is))
+
+pub rdata-field-returns-in_err-found-4 : needs.rdata-field-returns-in_err-found-4-goal
+unfolding field
+rdata-field-returns-in_err-found-4 known =
+    rw known.in-Counted.is
+      (ok (sym known.byte-count.ensures.value ∙ known.in_ok-count.is)
+        ∙ (rw known.in_err-found-4.is at known.bytes-found-in-Counted.ensures.value))
+
+pub rdata-field-returns-in_err-found-5 : needs.rdata-field-returns-in_err-found-5-goal
+rdata-field-returns-in_err-found-5 known =
+    rw known.in-Bitmap.is (no_bitmap (rw known.in_err-found-5.is at known.rest-found.ensures.value))
+
+pub rdata-field-returns-then-not-is_bitmap : needs.rdata-field-returns-then-not-is_bitmap-goal
+rdata-field-returns-then-not-is_bitmap known =
+    rw known.in-Bitmap.is
+      (bad_bitmap (rw known.in_ok-found-5.is at known.rest-found.ensures.value)
+        (sym known.is_bitmap.ensures.value ∙ known.if-not-is_bitmap.is))
+
+pub rdata-field-returns-in_err-found-6 : needs.rdata-field-returns-in_err-found-6-goal
+rdata-field-returns-in_err-found-6 known =
+    rw known.in-Options.is
+      (no_options (rw known.in_err-found-6.is at known.rest-found-in-Options.ensures.value))
+
+pub rdata-field-returns-then-not-are_options : needs.rdata-field-returns-then-not-are_options-goal
+rdata-field-returns-then-not-are_options known =
+    rw known.in-Options.is
+      (bad_options (rw known.in_ok-found-6.is at known.rest-found-in-Options.ensures.value)
+        (sym known.are_options.ensures.value ∙ known.if-not-are_options.is))
+
+pub rdata-field-returns-in_err-rest : needs.rdata-field-returns-in_err-rest-goal
+unfolding field
+rdata-field-returns-in_err-rest known =
+    rw known.in-Rest.is (rw known.in_err-rest.is at known.rest.ensures.value)
+
+pub rdata-field-returns : needs.rdata-field-returns-goal
+unfolding field
+rdata-field-returns known = elim known.match-field.branch [
+  | inl way ↦ rw way.value-is
+      (_, rw way.in-Fixed.is (rw way.in_ok-found.is at way.bytes-found.ensures.value),
+        equal_appends way.extend_from_slice.ensures.value)
+  | inr (inl way) ↦ rw way.value-is
+      (_, rw way.in-Name.is (sym way.name-found.ensures.value ∙ way.in_ok-found-2.is),
+        rw way.bytes.ensures.value at (equal_appends way.extend_from_slice-in-Name.ensures.value))
+  | inr (inr (inl way)) ↦
+      let size = way.len.ensures.value ∙ ap length way.bytes-found-in-PlainName.ensures.value in
+      rw way.value-is
+        (_, rw way.in-PlainName.is
+            (plain (sym way.name-found-in-PlainName.ensures.value ∙ way.in_ok-found-3.is)
+              (rw size at way.if-next-at.is)),
+          rw way.bytes-found-in-PlainName.ensures.value at
+            (equal_appends way.extend_from_slice-in-PlainName.ensures.value))
+  | inr (inr (inr (inl way))) ↦ rw way.value-is
+      (_, rw way.in-Counted.is
+          (ok (sym way.byte-count.ensures.value ∙ way.in_ok-count.is)
+            ∙ (rw way.in_ok-found-4.is at way.bytes-found-in-Counted.ensures.value)),
+        equal_appends way.extend_from_slice-in-Counted.ensures.value)
+  | inr (inr (inr (inr (inl way)))) ↦ rw (way.value-is, way.len-in-Bitmap.ensures.value)
+      (_, rw way.in-Bitmap.is
+          (good_bitmap (rw way.in_ok-found-5.is at way.rest-found.ensures.value)
+            (sym way.is_bitmap.ensures.value ∙ way.if-not-is_bitmap.is)),
+        equal_appends way.extend_from_slice-in-Bitmap.ensures.value)
+  | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.value-is, way.len-in-Options.ensures.value)
+      (_, rw way.in-Options.is
+          (good_options (rw way.in_ok-found-6.is at way.rest-found-in-Options.ensures.value)
+            (sym way.are_options.ensures.value ∙ way.if-not-are_options.is)),
+        equal_appends way.extend_from_slice-in-Options.ensures.value)
+  | inr (inr (inr (inr (inr (inr way))))) ↦ rw (way.value-is, way.len-in-Rest.ensures.value)
+      (_, rw way.in-Rest.is (rw way.in_ok-rest.is at way.rest.ensures.value),
+        equal_appends way.extend_from_slice-in-Rest.ensures.value)
+]
+
+-- ---- rdata
+
+pub rdata-rdata-returns-then-size-len : needs.rdata-rdata-returns-then-size-len-goal
+rdata-rdata-returns-then-size-len known = sym (data_cut_off grind_qf)
+
+pub rdata-rdata-loop-next-init : needs.rdata-rdata-loop-next-init-goal
+rdata-rdata-loop-next-init known =
+    rw (known.new-found.ensures.value, known.into_iter.ensures.value, known.layout.ensures.value)
+      (joined_starts _)
+
+pub rdata-rdata-returns-in_err-here : needs.rdata-rdata-returns-in_err-here-goal
+rdata-rdata-returns-in_err-here known =
+    let read = rw (known.in_err-here.is, known.index.ensures.value) at known.field-here.ensures.value in
+    let left = rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-next.invariant in
+    sym (data_damaged grind_qf (rw known.end.is at (left ∙ fields_fail read)))
+
+pub rdata-rdata-loop-next-preserved : needs.rdata-rdata-loop-next-preserved-goal
+rdata-rdata-loop-next-preserved known =
+    let read = rw (known.in_ok-here.is, known.index.ensures.value) at known.field-here.ensures.value in
+    let left = rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-next.invariant in
+    rw read.2 (left ∙ fields_go_on read.1)
+
+pub rdata-rdata-returns-then-here-end : needs.rdata-rdata-returns-then-here-end-goal
+rdata-rdata-returns-then-here-end known =
+    let left = rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-next.invariant in
+    sym (data_ends_wrong grind_qf (rw known.end.is at (left ∙ fields_end))
+      (rw known.end.is at known.if-here-end.is))
+
+pub rdata-rdata-returns : needs.rdata-rdata-returns-goal
+rdata-rdata-returns known =
+    let left = rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-next.invariant in
+    let same = known.if-here-end.is ∙ known.end.is in
+    sym (data_ends grind_qf (rw known.end.is at (left ∙ fields_end)) same
+      ∙ ap (λ n. some (known.loop-next.found, n)) known.if-here-end.is)

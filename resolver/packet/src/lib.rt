@@ -1,0 +1,13 @@
+//! DNS messages: reading them from packets and writing them.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod layout;
+mod message;
+mod name;
+mod rdata;
+mod reader;
+
+pub use message::{message, Message, Question, Record};
+pub use name::Name;

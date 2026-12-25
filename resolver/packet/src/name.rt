@@ -1,0 +1,72 @@
+//! Domain names.
+
+use crate::reader::byte;
+use std::marker::Model;
+
+const LONGEST: usize = 255;
+const HEADER: usize = 12;
+/// How many labels and pointers a name may have in a packet, with its end. The longest name has 127 labels. More
+/// pointers than labels serve no purpose, and would make a small packet costly.
+const MOST_STEPS: usize = 256;
+
+/// The bytes of a name without compression, with the zero at its end.
+#[derive(Drop)]
+pub struct Name {
+    wire: Vec<u8>,
+    ghost valid: { specs.IsName wire },
+}
+
+impl Model for Name {
+    ghost Value = { List ℕ };
+    ghost Name = { λ wire. wire };
+}
+
+impl Name {
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        &self.wire
+    }
+}
+
+/// Reads the name at `at`, and gives the position after it.
+pub fn name(packet: &[u8], at: usize) -> Option<(Name, usize)>
+    ensures { result ≡ specs.name packet.now at }
+{
+    let mut wire = Vec::new();
+    let mut here = at;
+    let mut start = at;
+    let mut end = None;
+    let mut steps = 0;
+    'labels: while steps < MOST_STEPS {
+        steps += 1;
+        let (size, next) = byte(packet, here)?;
+        let count = size as usize;
+        if count == 0 {
+            wire.push(0);
+            return Some((Name { wire }, end.unwrap_or(next)));
+        }
+        if count < 64 {
+            // At least the zero at the end follows.
+            if count > packet.len() - next || wire.len() + count + 2 > LONGEST {
+                return None;
+            }
+            wire.push(size);
+            wire.extend_from_slice(&packet[next..next + count]);
+            here = next + count;
+            continue;
+        }
+        if count < 192 {
+            return None;
+        }
+        let (low, next) = byte(packet, next)?;
+        let target = (count - 192) * 256 + low as usize;
+        if target < HEADER || target >= start {
+            return None;
+        }
+        end = Some(end.unwrap_or(next));
+        here = target;
+        start = target;
+    }
+    None
+}

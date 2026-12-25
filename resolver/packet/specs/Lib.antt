@@ -1,0 +1,9 @@
+-- What packets mean. `docs/RULES.md` has the same in plain language, as P1 to P8.
+pub mod Reader
+pub mod Names
+pub mod Rdata
+pub mod Messages
+pub from Reader use *
+pub from Names use *
+pub from Rdata use *
+pub from Messages use *

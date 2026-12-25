@@ -4,9 +4,9 @@ An attempt at a formally verified DNS resolver: recursive, DNSSEC-validating, wr
 
 The aim is a machine-checked proof that the program keeps its main rules. For example, it never crashes on a packet, never returns expired data, and only calls an answer secure if the chain of signatures is complete and valid. The [plan](docs/PLAN.md) lists what will be proven for each part, and what won't.
 
-The intended language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
+The language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
 
-**Status:** the test suite is finished and frozen. There is no resolver yet. A [trial](trial/README.md) of Rattle comes first, of which all planned proofs are done; if it fails, the resolver will be written in Go, without these proofs.
+**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. So far it can read packets.
 
 ## Rules
 
@@ -49,6 +49,7 @@ Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux pro
 | `cmd/reference` | Makes Unbound and Knot Resolver follow the contract | Yes |
 | `docker` | The container image, and the program that simulates the calendar | Yes |
 | `testdata/scenarios` | Tests from Deckard and Unbound | Yes |
+| `resolver` | The resolver itself | No |
 | `trial` | Drafts that try out Rattle | No |
 | `review` | Lets another AI review commits | No |
 | `docs` | The documents above; the contract and the test plan are frozen | Partly |
