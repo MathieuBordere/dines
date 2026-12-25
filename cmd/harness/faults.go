@@ -32,6 +32,11 @@ func faultTests(tests []test) ([]test, error) {
 		if i < 0 {
 			return nil, fmt.Errorf("fault %s: no case %s", f.Name, f.Case)
 		}
+		for reference, list := range exceptions {
+			if _, ok := list[f.Case]; ok && strings.EqualFold(reference, f.Base) {
+				return nil, fmt.Errorf("fault %s: %s fails %s without it", f.Name, reference, f.Case)
+			}
+		}
 		with := func(fault string) error {
 			return play(tests[i].setup(), []string{"reference", f.Base + "+" + fault})
 		}

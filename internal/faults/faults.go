@@ -17,7 +17,7 @@ var All = []Fault{
 	{"full-names", "unbound", "resolve/servers-learn-only-their-part-of-a-name"},
 	{"always-minimise", "unbound", "resolve/full-names-are-sent-when-minimisation-is-off"},
 	{"both-ip-versions", "unbound", "resolve/the-switched-off-IP-version-is-not-used"},
-	{"first-root-only", "unbound", "resolve/the-first-of-two-root-servers-is-dead"},
+	{"first-root-only", "knot", "resolve/the-first-of-two-root-servers-is-dead"},
 	{"last-root-only", "knot", "resolve/the-second-of-two-root-servers-is-dead"},
 	{"ignore-insecure-domains", "unbound", "resolve/nothing-is-validated-below-an-insecure-domain"},
 	{"accept-bogus", "unbound", "resolve/nothing-is-validated-below-an-insecure-domain"},
