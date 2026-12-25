@@ -4,14 +4,15 @@
 
 Tests treat the resolver as a black box: a client query goes in, simulated name servers answer, and the reply and the outgoing queries are checked. No test touches the internet or waits for real time to pass.
 
-Three things are injected through a small public API, which is frozen together with the tests: the network, the clock and the configuration (root servers, trust anchors, limits).
+The network and the configuration are injected through the small public API in `resolver.go`, which is frozen together with the tests. Time needs no injection: tests run in a `testing/synctest` bubble, where the standard clock is simulated.
 
 ## Layers
 
 | Layer | Checks | Source |
 |---|---|---|
+| Root keys (written) | Daily log record for an unknown or invalid root key | Own |
 | Wire format | Parsing and packing, name compression, truncated and looping input, fuzzing | RFC examples, Unbound unit tests |
-| Scenarios | Referrals, glue, CNAME/DNAME, lame servers, retries, QNAME minimisation, DNSSEC | Deckard `.rpl` files, plus selected Unbound ones |
+| Scenarios (139 imported) | Referrals, glue, CNAME/DNAME, lame servers, retries, QNAME minimisation, DNSSEC | Deckard `.rpl` files; own and Unbound ones to follow |
 | Cache | TTL countdown and limits, negative answers, serving stale answers, size limit | Unbound, PowerDNS, RFC 2308, RFC 8767 |
 | Hostile servers | Spoofed replies, out-of-zone records, ghost domains, NXNSAttack, KeyTrap, costly NSEC3 | Unbound, published CVEs |
 | Server | UDP and TCP on real loopback sockets, truncation, EDNS, access list, malformed clients, shutdown | PowerDNS |
@@ -27,10 +28,10 @@ Three things are injected through a small public API, which is frozen together w
 
 - Hosting zones, zone transfers, DNS64, client subnet, response policy zones
 - DoT, DoH and DoQ
-- Automatic trust anchor rollover: a new root key needs a config change
+- Automatic trust anchor rollover: a new root key needs a config change, and is logged every day until then
 - DSA, GOST and Ed448 signatures, which are treated as unsupported
 
-Imported scenarios that depend on these are left out, and each one is listed with its reason.
+Imported scenarios that depend on these are left out. [EXCLUDED.md](../testdata/scenarios/EXCLUDED.md) lists each one with its reason.
 
 ## Checking the tests
 
@@ -39,7 +40,7 @@ A wrong test is expensive once frozen, so before freezing:
 1. Imported scenarios stay byte-for-byte identical to the originals, with licence notices.
 2. The scenario runner has its own tests, including scenarios that must fail.
 3. Deliberately broken stub resolvers must be caught.
-4. Our own scenarios are compared with a real Unbound.
+4. A real Unbound must pass every scenario through our runner: `internal/dnstest/crosscheck/run.sh` (needs Docker).
 
 ## Freezing
 
