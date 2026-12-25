@@ -10,7 +10,10 @@ pub mod Edns
 pub mod Stable
 pub mod Back
 pub mod Writing
+pub mod Ordered
+pub mod Lowered
 pub mod Reader
 pub mod Name
 pub mod Writer
+pub mod Canonical
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

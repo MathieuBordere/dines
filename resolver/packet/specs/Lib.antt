@@ -3,7 +3,9 @@ pub mod Reader
 pub mod Names
 pub mod Rdata
 pub mod Messages
+pub mod Canonical
 pub from Reader use *
 pub from Names use *
 pub from Rdata use *
 pub from Messages use *
+pub from Canonical use *

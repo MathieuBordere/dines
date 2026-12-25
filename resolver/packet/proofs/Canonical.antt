@@ -1,0 +1,371 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Canonical {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.packet.crate.needs {𝓁} as needs
+from Prim.Native.Nat use min, suc, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.packet.crate.proofs.Lowered use
+    after_is, after_shorter, drop_within, lowered_fail, lowered_go_on, no_labels, nothing_in, one_label, record_goes_on,
+    record_too_large, records_end, records_start, root_labels, same_but_case, starts_otherwise, starts_so, starts_with,
+    take_within, too_short
+from Rattle.packet.crate.proofs.Ordered use kept_all, kept_first, kept_new, kept_repeat, same_items_then, sorted_same
+from Rattle.packet.crate.proofs.Reading use joined_ends, joined_starts, no, yes
+from Rattle.packet.specs.Canonical use
+    after_label, all_data, counted_part, is_wildcard, label_count, lower, lowered, prefix_name, signed_data,
+    signed_form, signed_owner, signed_records, without_labels
+from Rattle.packet.specs.Messages use four_bytes, two_bytes
+from Rattle.packet.specs.Rdata use layout
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from RattleLanguage.Target use address_space
+from native.List use drop, length, take
+from std.Bool use false, true
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- is_same_name
+
+pub canonical-is_same_name-returns : needs.canonical-is_same_name-returns-goal
+canonical-is_same_name-returns known =
+    let one = known.eq_ignore_ascii_case.ensures.value in
+    let two = same_but_case known.bytes.result.now known.bytes-2.result.now in
+    let left = known.bytes.ensures.same in
+    let right = known.bytes-2.ensures.same in
+    (λ is. sym (ap lower left) ∙ two.0 (one.0 is) ∙ ap lower right,
+      λ same. one.1 (two.1 (ap lower left ∙ same ∙ sym (ap lower right))))
+
+-- ---- signed_order
+
+pub canonical-signed_order-loop-record-preserved : needs.canonical-signed_order-loop-record-preserved-goal
+canonical-signed_order-loop-record-preserved known =
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let one = known.signed_data.ensures.value ∙ ap (signed_data known.in-Some.field-0.now.kind) known.deref.ensures.value in
+    known.loop-record.invariant ∙ ap (λ l. known.loop-record.all ++ all_data l) next
+    ∙ sym (ap (λ l. l ++ all_data known.borrow-next.new)
+        (known.push.ensures.value ∙ ap (λ x. known.loop-record.all ++ [ x ]) one)
+      ∙ append_assoc known.loop-record.all [ signed_data known.in-Some.field-0.now.kind known.in-Some.field-0.now.rdata ]
+          (all_data known.borrow-next.new))
+
+pub canonical-signed_order-returns-clause-keeps : needs.canonical-signed_order-returns-clause-keeps-goal
+canonical-signed_order-returns-clause-keeps known = 
+    let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let whole : all_data known.args.records.now ≡ known.deref_mut.result.old =
+      known.loop-record.invariant ∙ ap (λ l. known.loop-record.all ++ all_data l) nothing
+      ∙ append-nil known.loop-record.all ∙ sym known.deref_mut.ensures.before in
+    rw (← whole) at
+      (same_items_then (rw (← known.deref_mut.ensures.after) at known.without_repeats.ensures.keeps)
+        (sorted_same known.sort_unstable.ensures.moves))
+
+-- ---- without_repeats
+
+pub canonical-without_repeats-loop-next-init : needs.canonical-without_repeats-loop-next-init-goal
+canonical-without_repeats-loop-next-init known = 
+    let next = rw (known.in-Some.is, known.into_iter-items.ensures.value) at known.next-last.ensures.value.lower in
+    rw (known.new-out.ensures.value, next) (kept_first (rw next at known.requires))
+
+pub canonical-without_repeats-loop-next-preserved : needs.canonical-without_repeats-loop-next-preserved-goal
+canonical-without_repeats-loop-next-preserved known = 
+    let next = rw known.in-Some-next.is at known.next.ensures.value.lower in
+    let kept = rw next at known.loop-next.invariant in
+    let compared = same_bytes known.in-Some-next.field-0 known.loop-next.last in
+    elim known.if-not-eq.branch [
+      | inl way ↦
+          let differs : ¬ (known.in-Some-next.field-0 ≡ known.loop-next.last) = λ same. absurd (cc only (known.eq.ensures.value, way.if-not-eq.is, compared.1 same)) in
+          rw (way.out-is, way.push.ensures.value) (kept_new kept differs)
+      | inr way ↦ rw way.out-is (kept_repeat kept (compared.0 (sym known.eq.ensures.value ∙ way.if-not-eq.is)))
+    ]
+
+-- ---- signed_form
+
+pub canonical-signed_form-returns-in_err-head : needs.canonical-signed_form-returns-in_err-head-goal
+unfolding signed_form
+canonical-signed_form-returns-in_err-head known =
+    let is = rw known.bytes.ensures.same at (sym known.signed_owner-head.ensures.value) ∙ known.in_err-head.is in
+    rw is refl
+
+pub canonical-signed_form-loop-one-init : needs.canonical-signed_form-loop-one-init-goal
+canonical-signed_form-loop-one-init known =
+    rw (known.new-out.ensures.value, known.into_iter.ensures.value) (records_start _)
+
+pub canonical-signed_form-returns-then-len-ge65536 : needs.canonical-signed_form-returns-then-len-ge65536-goal
+unfolding signed_form
+canonical-signed_form-returns-then-len-ge65536 known = 
+    let is = rw known.bytes.ensures.same at (sym known.signed_owner-head.ensures.value) ∙ known.in_ok-head.is in
+    let k = two_bytes known.args.kind in
+    let c = two_bytes known.args.class in
+    let head = equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. known.borrow-put-2.new ++ l) known.to_be_bytes.ensures.value
+      ∙ ap (λ l. l ++ four_bytes known.args.ttl)
+          (known.put-2.ensures.value ∙ ap (λ l. l ++ c) known.put.ensures.value) in
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    rw is (sym (ap (λ h. signed_records h known.args.items.now) (sym head)
+      ∙ (rw next at known.loop-one.invariant)
+      ∙ record_too_large (rw known.len.ensures.value at known.if-len-ge65536.is)))
+
+pub canonical-signed_form-loop-one-preserved : needs.canonical-signed_form-loop-one-preserved-goal
+canonical-signed_form-loop-one-preserved known =
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let head = known.borrow-extend_from_slice.new in
+    let one = known.in-Some.field-0.now in
+    let out = known.loop-one.out in
+    let grown : known.borrow-extend_from_slice-3.new ≡ out ++ (head ++ two_bytes (length one) ++ one) =
+      equal_appends known.extend_from_slice-3.ensures.value
+      ∙ ap (λ l. known.borrow-put-3.new ++ l) known.deref-2.ensures.value
+      ∙ ap (λ l. l ++ one)
+          (known.put-3.ensures.value ∙ ap (λ n. known.borrow-extend_from_slice-2.new ++ two_bytes n) known.len-2.ensures.value
+            ∙ ap (λ l. l ++ two_bytes (length one))
+                (equal_appends known.extend_from_slice-2.ensures.value ∙ ap (λ l. out ++ l) known.deref.ensures.value))
+      ∙ ap (λ l. l ++ one) (append_assoc out head (two_bytes (length one)))
+      ∙ append_assoc out (head ++ two_bytes (length one)) one in
+    rw grown
+      (rw next at known.loop-one.invariant
+        ∙ record_goes_on (rw known.len.ensures.value at known.if-len-ge65536.is))
+
+pub canonical-signed_form-returns : needs.canonical-signed_form-returns-goal
+unfolding signed_form
+canonical-signed_form-returns known = 
+    let is = rw known.bytes.ensures.same at (sym known.signed_owner-head.ensures.value) ∙ known.in_ok-head.is in
+    let k = two_bytes known.args.kind in
+    let c = two_bytes known.args.class in
+    let head = equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. known.borrow-put-2.new ++ l) known.to_be_bytes.ensures.value
+      ∙ ap (λ l. l ++ four_bytes known.args.ttl)
+          (known.put-2.ensures.value ∙ ap (λ l. l ++ c) known.put.ensures.value) in
+    let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    rw is (sym (ap (λ h. signed_records h known.args.items.now) (sym head)
+      ∙ (rw nothing at known.loop-one.invariant)
+      ∙ records_end))
+
+-- ---- signed_data
+
+pub canonical-signed_data-returns-then-kind-eq47 : needs.canonical-signed_data-returns-then-kind-eq47-goal
+unfolding signed_data if◌then◌else◌
+canonical-signed_data-returns-then-kind-eq47 known = 
+    let is : known.args.kind == 47 ≡ true = grind only known.if-kind-eq47.is in
+    rw is (equal_clones known.args.bytes.now known.to_vec.result known.to_vec.ensures.value)
+
+pub canonical-signed_data-returns-then-kind-eq38 : needs.canonical-signed_data-returns-then-kind-eq38-goal
+unfolding signed_data if◌then◌else◌
+canonical-signed_data-returns-then-kind-eq38 known = 
+    let not_nsec : known.args.kind == 47 ≡ false = grind only known.if-kind-eq47.is in
+    let is : known.args.kind == 38 ≡ true = grind only known.if-kind-eq38.is in
+    let bytes = known.args.bytes.now in
+    let start = prefix_name bytes in
+    let place = known.min-start.ensures.value
+      ∙ ap (λ n. min n known.len.result) known.prefix_name.ensures.value ∙ ap (λ n. min start n) known.len.ensures.value in
+    let first = equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. l ++ known.index.result.now) known.new-out.ensures.value
+      ∙ known.index.ensures.value ∙ ap (λ n. take n bytes) place ∙ take_within bytes start in
+    let second = known.index-then-kind-eq38.ensures.value ∙ ap (λ n. drop n bytes) place ∙ drop_within bytes start in
+    rw (not_nsec, is) (known.add_lower.ensures.value ∙ ap (λ l. l ++ lower known.index-then-kind-eq38.result.now) first
+      ∙ ap (λ l. take start bytes ++ lower l) second)
+
+pub canonical-signed_data-returns : needs.canonical-signed_data-returns-goal
+unfolding signed_data if◌then◌else◌
+canonical-signed_data-returns known = 
+    let not_nsec : known.args.kind == 47 ≡ false = grind only known.if-kind-eq47.is in
+    let not_a6 : known.args.kind == 38 ≡ false = grind only known.if-kind-eq38.is in
+    rw (not_nsec, not_a6) elim known.match-lowered.branch [
+      | inl way ↦
+          let (_, read) = rw (way.in-Some.is, known.layout.ensures.value) at known.lowered.ensures.value in
+          way.value-is ∙ sym (rw read refl)
+      | inr way ↦
+          let read = rw (way.in-None.is, known.layout.ensures.value) at known.lowered.ensures.value in
+          way.value-is
+          ∙ equal_clones known.args.bytes.now way.to_vec-in-None.result way.to_vec-in-None.ensures.value
+          ∙ sym (rw read refl)
+    ]
+
+-- ---- prefix_name
+
+pub canonical-prefix_name-returns-then-is_empty : needs.canonical-prefix_name-returns-then-is_empty-goal
+unfolding prefix_name
+canonical-prefix_name-returns-then-is_empty known =
+    let nothing = nothing_in known.args.bytes.now (sym known.is_empty.ensures.value ∙ known.if-is_empty.is) in
+    rw nothing refl
+
+pub canonical-prefix_name-returns : needs.canonical-prefix_name-returns-goal
+unfolding prefix_name
+canonical-prefix_name-returns known =
+    rw (starts_with known.element-bytes.is, known.saturating_sub.ensures.value) refl
+
+-- ---- lowered
+
+pub canonical-lowered-loop-next-init : needs.canonical-lowered-loop-next-init-goal
+canonical-lowered-loop-next-init known =
+    rw (known.new-out.ensures.value, known.into_iter.ensures.value) (joined_starts _)
+
+pub canonical-lowered-returns-in_err-here : needs.canonical-lowered-returns-in_err-here-goal
+canonical-lowered-returns-in_err-here known =
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let read = rw known.in_err-here.is at known.field-here.ensures.value in
+    rw next at known.loop-next.invariant ∙ lowered_fail read
+
+pub canonical-lowered-loop-next-preserved : needs.canonical-lowered-loop-next-preserved-goal
+canonical-lowered-loop-next-preserved known = 
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (found, read, added) = rw (known.in_ok-here.is, known.new-found.ensures.value) at known.field-here.ensures.value in
+    let left = rw next at known.loop-next.invariant ∙ lowered_go_on read in
+    elim known.match-next.branch [
+      | inl way ↦
+          let grown = way.out-is ∙ way.add_lower.ensures.value
+            ∙ ap (λ l. known.loop-next.out ++ lower l) (way.deref.ensures.value ∙ added) in
+          rw grown elim way.in-Name.is [
+            | inl name ↦ rw name.is at left
+            | inr name ↦ rw name.is at left
+          ]
+      | inr way ↦
+          let grown = way.out-is ∙ equal_appends way.extend_from_slice.ensures.value
+            ∙ ap (λ l. known.loop-next.out ++ l) (way.deref-in_default.ensures.value ∙ added) in
+          rw grown elim way.in_default.is [
+            | inl it ↦ rw it.is at left
+            | inr (inl it) ↦ rw it.is at left
+            | inr (inr (inl it)) ↦ rw it.is at left
+            | inr (inr (inr (inl it))) ↦ rw it.is at left
+            | inr (inr (inr (inr it))) ↦ rw it.is at left
+          ]
+    ]
+
+pub canonical-lowered-returns : needs.canonical-lowered-returns-goal
+unfolding lowered
+canonical-lowered-returns known =
+    let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    (known.loop-next.here, rw nothing at known.loop-next.invariant ∙ joined_ends)
+
+-- ---- signed_owner
+
+pub canonical-signed_owner-returns-then-count-labels : needs.canonical-signed_owner-returns-then-count-labels-goal
+unfolding signed_owner
+canonical-signed_owner-returns-then-count-labels known = 
+    let name = known.args.name.now in
+    let own : known.if-is_wildcard.counted.now ≡ counted_part name =
+      elim known.if-is_wildcard.branch [
+        | inl way ↦ ap (λ s. s.now) way.counted-is ∙ way.after_label-counted.ensures.value
+            ∙ sym (yes (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
+        | inr way ↦ ap (λ s. s.now) way.counted-is
+            ∙ sym (no (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
+      ] in
+    let count : known.label_count-count.result ≡ label_count (counted_part name) =
+      known.label_count-count.ensures.value ∙ ap label_count own in
+    let few : label_count (counted_part name) <? known.args.labels ≡ true =
+      grind only (count, known.if-count-labels.is) in
+    sym (yes few)
+
+pub canonical-signed_owner-returns-then-count-labels-2 : needs.canonical-signed_owner-returns-then-count-labels-2-goal
+unfolding signed_owner
+canonical-signed_owner-returns-then-count-labels-2 known = 
+    let name = known.args.name.now in
+    let own : known.if-is_wildcard.counted.now ≡ counted_part name =
+      elim known.if-is_wildcard.branch [
+        | inl way ↦ ap (λ s. s.now) way.counted-is ∙ way.after_label-counted.ensures.value
+            ∙ sym (yes (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
+        | inr way ↦ ap (λ s. s.now) way.counted-is
+            ∙ sym (no (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
+      ] in
+    let count : known.label_count-count.result ≡ label_count (counted_part name) =
+      known.label_count-count.ensures.value ∙ ap label_count own in
+    let enough : label_count (counted_part name) <? known.args.labels ≡ false =
+      grind only (count, known.if-count-labels.is) in
+    let all : label_count (counted_part name) == known.args.labels ≡ true =
+      grind only (count, known.if-count-labels-2.is) in
+    ap some (known.add_lower.ensures.value ∙ ap (λ l. l ++ lower name) known.new-out.ensures.value) ∙ sym (no enough ∙ yes all)
+
+pub canonical-signed_owner-returns : needs.canonical-signed_owner-returns-goal
+unfolding signed_owner
+canonical-signed_owner-returns known = 
+    let name = known.args.name.now in
+    let own : known.if-is_wildcard.counted.now ≡ counted_part name =
+      elim known.if-is_wildcard.branch [
+        | inl way ↦ ap (λ s. s.now) way.counted-is ∙ way.after_label-counted.ensures.value
+            ∙ sym (yes (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
+        | inr way ↦ ap (λ s. s.now) way.counted-is
+            ∙ sym (no (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
+      ] in
+    let count : known.label_count-count.result ≡ label_count (counted_part name) =
+      known.label_count-count.ensures.value ∙ ap label_count own in
+    let enough : label_count (counted_part name) <? known.args.labels ≡ false =
+      grind only (count, known.if-count-labels.is) in
+    let fewer : label_count (counted_part name) == known.args.labels ≡ false =
+      grind only (count, known.if-count-labels-2.is) in
+    let star = known.push-2.ensures.value
+      ∙ ap (λ l. l ++ [ 42 ]) (known.push.ensures.value ∙ ap (λ l. l ++ [ 1 ]) known.new-out.ensures.value) in
+    let left = known.without_labels.ensures.value
+      ∙ ap (λ n. without_labels (n - known.args.labels) known.if-is_wildcard.counted.now) count
+      ∙ ap (without_labels (label_count (counted_part name) - known.args.labels)) own in
+    ap some (known.add_lower-2.ensures.value ∙ ap (λ l. l ++ lower known.without_labels.result.now) star
+      ∙ ap (λ l. [ 1, 42 ] ++ lower l) left) ∙ sym (no enough ∙ no fewer)
+
+-- ---- Labels
+
+pub canonical-is_wildcard-returns : needs.canonical-is_wildcard-returns-goal
+canonical-is_wildcard-returns known =
+    elim known.after-if-len-ge2.branch [
+      | inl way ↦ way.value-is ∙ sym (starts_so way.element-name.is way.element-name-2.is
+          ∙ grind only (way.if-name-eq1.is, way.if-name-eq42.is))
+      | inr way ↦ way.value-is ∙ sym (elim way.not-then-len-ge2.branch [
+        | inl way ↦ too_short (rw known.len.ensures.value at way.if-len-ge2.is)
+        | inr (inl way) ↦ starts_otherwise way.element-name.is way.if-name-eq1.is
+        | inr (inr way) ↦ starts_so way.element-name.is way.element-name-2.is
+            ∙ grind only (way.if-name-eq1.is, way.if-name-eq42.is)
+      ])
+    ]
+
+pub canonical-after_label-returns-then-is_empty : needs.canonical-after_label-returns-then-is_empty-goal
+unfolding after_label
+canonical-after_label-returns-then-is_empty known =
+    let nothing = nothing_in known.args.name.now (sym known.is_empty.ensures.value ∙ known.if-is_empty.is) in
+    rw nothing refl
+
+pub canonical-after_label-returns : needs.canonical-after_label-returns-goal
+canonical-after_label-returns known =
+    known.index.ensures.value
+    ∙ ap (λ n. drop n known.args.name.now)
+        (known.min.ensures.value ∙ ap (λ n. min (1 + known.element-name.value) n) known.len.ensures.value)
+    ∙ drop_within known.args.name.now (1 + known.element-name.value)
+    ∙ after_is known.element-name.is
+
+pub canonical-without_labels-labels-preserved : needs.canonical-without_labels-labels-preserved-goal
+unfolding without_labels
+canonical-without_labels-labels-preserved known =
+    let more : known.args.count - known.labels.labels-counter
+        ≡ suc (known.args.count - (known.labels.labels-counter + 1)) = omega known.labels-test.is in
+    let next : (known.labels.labels-counter + 1) % address_space known.target ≡ known.labels.labels-counter + 1 =
+      grind_qf in
+    rw (known.after_label-rest.ensures.value, next) (rw more at known.labels.invariant)
+
+pub canonical-without_labels-returns : needs.canonical-without_labels-returns-goal
+unfolding without_labels
+canonical-without_labels-returns known =
+    let done : known.args.count - known.labels.labels-counter ≡ 0 = omega known.labels-test.is in
+    sym (rw done at known.labels.invariant)
+
+pub canonical-label_count-labels-preserved : needs.canonical-label_count-labels-preserved-goal
+canonical-label_count-labels-preserved known = 
+    let rest = starts_with known.element-rest.is in
+    let (all, size) = known.labels.invariant in
+    let one = rw (← rest) at (one_label {rest = drop 1 known.labels.rest.now} known.if-rest-ne0.is) in
+    let shorter = rw (← rest) at (after_shorter {size = known.element-rest.value} {rest = drop 1 known.labels.rest.now}) in
+    let long = ap length rest in
+    rw (known.count.is, known.after_label-rest.ensures.value)
+      (all ∙ ap (λ n. known.labels.count + n) one ∙ omega, omega (size, shorter, long))
+
+pub canonical-label_count-labels-smaller : needs.canonical-label_count-labels-smaller-goal
+canonical-label_count-labels-smaller known = 
+    let rest = starts_with known.element-rest.is in
+    let shorter = rw (← rest) at (after_shorter {size = known.element-rest.value} {rest = drop 1 known.labels.rest.now}) in
+    let long = ap length rest in
+    rw known.after_label-rest.ensures.value (omega (shorter, long))
+
+pub canonical-label_count-returns : needs.canonical-label_count-returns-goal
+canonical-label_count-returns known = 
+    let none_left : label_count known.labels.rest.now ≡ 0 =
+      elim known.not-then-not-is_empty.branch [
+        | inl way ↦
+            ap label_count (nothing_in known.labels.rest.now (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is))
+            ∙ no_labels
+        | inr way ↦
+            ap label_count (starts_with way.element-rest.is ∙ ap (λ n. n ∷ drop 1 known.labels.rest.now) way.if-rest-ne0.is)
+            ∙ root_labels
+      ] in
+    sym (known.labels.invariant.0 ∙ ap (λ n. known.labels.count + n) none_left ∙ omega)

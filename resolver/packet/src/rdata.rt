@@ -25,7 +25,7 @@ pub fn rdata(kind: u16, packet: &[u8], at: usize, size: usize) -> Option<(Vec<u8
 }
 
 /// Adds the field at `at` to `out`, and gives the position after it.
-fn field(field: Field, packet: &[u8], at: usize, out: &mut Vec<u8>) -> Option<usize>
+pub fn field(field: Field, packet: &[u8], at: usize, out: &mut Vec<u8>) -> Option<usize>
     ensures {
         elim result [
             | None ↦ specs.field field packet.now at ≡ None

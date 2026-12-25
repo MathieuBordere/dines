@@ -7,11 +7,14 @@
 // in many ways, and compares with the packet code of the frozen tests, plus
 // the checks of data that rule P5 adds. Then come cases for single rules. Of
 // each message that was read, it also checks the packet that the resolver
-// writes: byte by byte, and with the packet code of the frozen tests.
+// writes: byte by byte, and with the packet code of the frozen tests. Last, it
+// checks what a signature of the first answer's set covers, also with
+// signatures that the frozen tests make.
 package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/hex"
 	"flag"
@@ -21,6 +24,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/MathieuBordere/dines/internal/dnstest"
 )
@@ -45,6 +49,8 @@ type check struct {
 	about  string
 	packet []byte
 	want   []byte
+	// signature is one that the frozen tests made of the first answer's set.
+	signature []byte
 }
 
 func run(show string, seed uint64, count int) error {
@@ -60,9 +66,13 @@ func run(show string, seed uint64, count int) error {
 	fmt.Printf("%d cases for single rules\n", len(checks))
 	for range count {
 		packet, want := random.message(types)
-		checks = append(checks, check{"written", packet, want})
+		checks = append(checks, check{about: "written", packet: packet, want: want})
 	}
 	fmt.Printf("%d random messages\n", count)
+	for range count {
+		checks = append(checks, random.set())
+	}
+	fmt.Printf("%d random sets of records\n", count)
 	damaged, intact := 0, 0
 	for damaged+intact < count {
 		packet, _ := random.message(common)
@@ -76,7 +86,7 @@ func run(show string, seed uint64, count int) error {
 		} else {
 			intact++
 		}
-		checks = append(checks, check{"changed", packet, want})
+		checks = append(checks, check{about: "changed", packet: packet, want: want})
 	}
 	fmt.Printf("%d changed messages, of which %d damaged\n", count, damaged)
 
@@ -104,11 +114,12 @@ func run(show string, seed uint64, count int) error {
 		output = output[4+size:]
 		return part, true
 	}
-	judged := 0
+	judged, forms, signatures := 0, 0, 0
 	for i, c := range checks {
 		got, whole := next()
 		written, both := next()
-		if !whole || !both {
+		form, all := next()
+		if !whole || !both || !all {
 			return fmt.Errorf("the output ends in packet %d", i)
 		}
 		if !bytes.Equal(got, c.want) {
@@ -118,7 +129,23 @@ func run(show string, seed uint64, count int) error {
 			return fmt.Errorf("packet %d (%s) is written differently\nmessage %x\ngot     %x\nwant    %x", i, c.about, c.want, written, want)
 		}
 		if c.want == nil {
+			if len(form) > 0 {
+				return fmt.Errorf("packet %d (%s) is damaged, but has the signed form %x", i, c.about, form)
+			}
 			continue
+		}
+		if want := signed(c.want); !bytes.Equal(form, want) {
+			return fmt.Errorf("packet %d (%s) has another signed form\nmessage %x\ngot     %x\nwant    %x", i, c.about, c.want, form, want)
+		}
+		if len(form) > 0 {
+			forms++
+		}
+		if c.signature != nil {
+			signatures++
+			header, value := c.signature[:len(c.signature)-ed25519.SignatureSize], c.signature[len(c.signature)-ed25519.SignatureSize:]
+			if !ed25519.Verify(public, slices.Concat(header, form), value) {
+				return fmt.Errorf("packet %d (%s): the signature doesn't fit the signed form\nmessage %x\nform    %x", i, c.about, c.want, form)
+			}
 		}
 		if again, known := judge(written); known {
 			judged++
@@ -131,6 +158,7 @@ func run(show string, seed uint64, count int) error {
 		return fmt.Errorf("%d bytes of output are left", len(output))
 	}
 	fmt.Printf("all packets were read and written as expected; the frozen code read %d of the written ones\n", judged)
+	fmt.Printf("%d signed forms are as expected; %d of them fit a signature by the frozen code\n", forms, signatures)
 	return nil
 }
 
@@ -178,6 +206,7 @@ var fields = map[uint16][]field{
 	33:  fixed(6, packed),                              // SRV
 	35:  fixed(4, counted, counted, counted, packed),   // NAPTR
 	36:  fixed(2, plain),                               // KX
+	38:  {rest},                                        // A6, whose name only matters when signed
 	39:  {plain},                                       // DNAME
 	43:  fixed(4, rest),                                // DS
 	46:  fixed(18, plain, rest),                        // RRSIG
@@ -360,6 +389,233 @@ func (r *source) message(kinds []uint16) (packet, want []byte) {
 		}
 	}
 	return w.packet, want
+}
+
+// ---- Sets of records, and what gets signed of them (RFC 4034, section 6)
+
+const (
+	a6   = 38
+	nsec = 47
+)
+
+// Ed25519 signs the data itself, not a hash of it.
+var (
+	key    = dnstest.NewKeyWith(dnstest.MustName("example.com."), dnstest.ZSK, 15)
+	public = ed25519.PublicKey(key.Record(0).Data[4:])
+)
+
+// set makes a message with one set of records as answers, some of which differ
+// only in case, and sometimes with others between them.
+func (r *source) set() check {
+	kind := types[r.IntN(len(types))]
+	owner := r.name()
+	labels := split(owner)
+	if len(labels) > 0 && labels[0] == "*" {
+		labels = labels[1:]
+	}
+	count := len(labels)
+	switch r.IntN(8) {
+	case 0, 1, 2: // a wildcard produced the records
+		count = r.IntN(count + 1)
+	case 3: // damaged
+		count++
+	}
+	w := &writer{r, []byte{0, byte(count), 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0}, map[string]int{}}
+	want := slices.Clone(w.packet)
+	head := r.bytes(6)
+	add := func(owner string, kind uint16, data []byte) {
+		w.write(owner, true)
+		want = append(append(want, owner...), w.number(kind)...)
+		want = append(want, w.raw(head)...)
+		w.number(uint16(len(data)))
+		w.raw(data)
+		want = binary.BigEndian.AppendUint32(want, uint32(len(data)))
+		want = append(want, data...)
+		w.packet[7]++
+		want[7]++
+	}
+	var all [][]byte
+	var records []dnstest.RR
+	for range 1 + r.IntN(5) {
+		data := r.fresh(kind)
+		if len(all) > 0 {
+			switch r.IntN(4) {
+			case 0, 1: // the same as an earlier one, but for the case
+				data = slices.Clone(all[r.IntN(len(all))])
+				change_names(kind, data, r.recase)
+			case 2: // the start of an earlier one
+				if short := all[r.IntN(len(all))]; len(short) > 0 && fits(fields[kind], short[:len(short)-1]) {
+					data = short[:len(short)-1]
+				}
+			}
+		}
+		name := []byte(owner)
+		r.recase(name)
+		add(string(name), kind, data)
+		// The frozen code signs duplicates twice.
+		if !slices.ContainsFunc(all, func(b []byte) bool { return bytes.Equal(lower(kind, b), lower(kind, data)) }) {
+			records = append(records, dnstest.RR{Type: kind, Class: binary.BigEndian.Uint16(head),
+				TTL: binary.BigEndian.Uint32(head[2:]), Data: data})
+		}
+		all = append(all, data)
+		switch r.IntN(8) {
+		case 0:
+			add(r.name(), kind, r.fresh(kind))
+		case 1:
+			other := types[r.IntN(len(types))]
+			add(owner, other, r.fresh(other))
+		}
+	}
+	made := check{about: "set", packet: w.packet, want: want}
+	// The others may belong to the set after all, and the frozen code doesn't know every type.
+	if int(want[7]) == len(all) && slices.Contains(common, kind) && count <= len(labels) {
+		name := owner
+		if count < len(labels) {
+			name = "\x01*"
+			for _, label := range labels[len(labels)-count:] {
+				name += string(rune(len(label))) + label
+			}
+			name += "\x00"
+		}
+		for i := range records {
+			records[i].Name = dnstest.Name(name)
+		}
+		r.Shuffle(len(records), func(i, j int) { records[i], records[j] = records[j], records[i] })
+		made.signature = key.Sign(records, time.Unix(0, 0), time.Unix(1, 0)).Data
+	}
+	return made
+}
+
+// fresh makes data without compression.
+func (r *source) fresh(kind uint16) []byte {
+	if kind == a6 && r.IntN(8) > 0 {
+		bits := r.IntN(129)
+		return slices.Concat([]byte{byte(bits)}, r.bytes((128-bits+7)/8), []byte(r.name()))
+	}
+	return (&writer{r, nil, map[string]int{}}).data(fields[kind])
+}
+
+// recase changes the case of some letters.
+func (r *source) recase(b []byte) {
+	for i, c := range b {
+		if c|32 >= 'a' && c|32 <= 'z' && r.IntN(2) == 0 {
+			b[i] ^= 32
+		}
+	}
+}
+
+func split(name string) []string {
+	var labels []string
+	for name != "\x00" {
+		size := 1 + int(name[0])
+		labels = append(labels, name[1:size])
+		name = name[size:]
+	}
+	return labels
+}
+
+// change_names changes the names in data, in place.
+func change_names(kind uint16, data []byte, change func([]byte)) {
+	if kind == a6 {
+		if len(data) > 0 {
+			change(data[min(1+max(128-int(data[0])+7, 0)/8, len(data)):])
+		}
+		return
+	}
+	at := 0
+	for _, f := range fields[kind] {
+		switch f {
+		case byte1:
+			at++
+		case packed, plain:
+			start := at
+			for data[at] != 0 {
+				at += 1 + int(data[at])
+			}
+			at++
+			change(data[start:at])
+		case counted, filled:
+			at += 1 + int(data[at])
+		default: // it comes last
+			return
+		}
+	}
+}
+
+func lower(kind uint16, data []byte) []byte {
+	data = slices.Clone(data)
+	if kind != nsec {
+		change_names(kind, data, lower_ascii)
+	}
+	return data
+}
+
+func lower_ascii(b []byte) {
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 32
+		}
+	}
+}
+
+// signed gives the signed form of the first answer's set in a message that
+// show wrote, or nil if there is none.
+func signed(shown []byte) []byte {
+	at := 12
+	name := func() []byte {
+		start := at
+		for shown[at] != 0 {
+			at += 1 + int(shown[at])
+		}
+		at++
+		owner := slices.Clone(shown[start:at])
+		lower_ascii(owner)
+		return owner
+	}
+	for range binary.BigEndian.Uint16(shown[4:]) {
+		name()
+		at += 4
+	}
+	var first, ttl []byte
+	var all [][]byte
+	for range binary.BigEndian.Uint16(shown[6:]) {
+		set := append(name(), shown[at:at+4]...) // with type and class
+		kind := binary.BigEndian.Uint16(shown[at:])
+		size := int(binary.BigEndian.Uint32(shown[at+8:]))
+		if first == nil {
+			first, ttl = set, shown[at+4:at+8]
+		}
+		if bytes.Equal(set, first) {
+			all = append(all, lower(kind, shown[at+12:at+12+size]))
+		}
+		at += 12 + size
+	}
+	if first == nil {
+		return nil
+	}
+	owner := string(first[:len(first)-4])
+	labels, counts := split(owner), int(shown[1])
+	if len(labels) > 0 && labels[0] == "*" {
+		labels = labels[1:]
+	}
+	if counts > len(labels) {
+		return nil
+	}
+	if counts < len(labels) {
+		owner = "\x01*"
+		for _, label := range labels[len(labels)-counts:] {
+			owner += string(rune(len(label))) + label
+		}
+		owner += "\x00"
+	}
+	slices.SortFunc(all, bytes.Compare)
+	var form []byte
+	for _, data := range slices.CompactFunc(all, bytes.Equal) {
+		form = slices.Concat(form, []byte(owner), first[len(first)-4:], ttl)
+		form = binary.BigEndian.AppendUint16(form, uint16(len(data)))
+		form = append(form, data...)
+	}
+	return form
 }
 
 // ---- Damaged messages
@@ -595,7 +851,9 @@ const too_long = "a name in 257 steps"
 
 func cases() []check {
 	var list []check
-	add := func(about string, packet, want []byte) { list = append(list, check{about, packet, want}) }
+	add := func(about string, packet, want []byte) {
+		list = append(list, check{about: about, packet: packet, want: want})
+	}
 	unhex := func(s string) []byte {
 		b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
 		if err != nil {

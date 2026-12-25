@@ -1,0 +1,188 @@
+//! Names without regard to case, and the signed form of records (RFC 4034, section 6).
+
+use crate::layout::{layout, Field};
+use crate::message::Record;
+use crate::name::Name;
+use crate::rdata::field;
+use crate::writer::{put, TOO_MANY};
+
+const A6: u16 = 38;
+const NSEC: u16 = 47;
+
+/// Whether two names only differ in the case of ASCII letters.
+pub fn is_same_name(one: &Name, other: &Name) -> bool
+    ensures { result ≡ true ↔ specs.SameName one.now other.now }
+{
+    one.bytes().eq_ignore_ascii_case(other.bytes())
+}
+
+/// The data of records as it gets signed, in the order for signing and without duplicates. The records belong to one
+/// set: they have the same owner, class and type.
+pub fn signed_order(records: &[Record]) -> Vec<Vec<u8>>
+    ensures rises { specs.Rises result }
+    ensures keeps { specs.SameItems result (specs.all_data records.now) }
+{
+    let mut all = Vec::new();
+    for record in records {
+        all.push(signed_data(record.kind, &record.rdata));
+    }
+    all.sort_unstable();
+    without_repeats(all)
+}
+
+/// What a signature covers after its own fields. `items` comes from `signed_order`, `ttl` and `labels` from the
+/// signature. Gives `None` if the signature counts more labels than the owner has.
+pub fn signed_form(owner: &Name, kind: u16, class: u16, ttl: u32, labels: u8, items: &[Vec<u8>]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.signed_form owner.now kind class ttl labels items.now }
+{
+    let mut head = signed_owner(owner.bytes(), labels as usize)?;
+    put(kind, &mut head);
+    put(class, &mut head);
+    head.extend_from_slice(&ttl.to_be_bytes());
+    let mut out = Vec::new();
+    for one in items {
+        if one.len() >= TOO_MANY {
+            return None;
+        }
+        out.extend_from_slice(&head);
+        put(one.len() as u16, &mut out);
+        out.extend_from_slice(one);
+    }
+    Some(out)
+}
+
+/// The data of one record with its names in lowercase.
+fn signed_data(kind: u16, bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.signed_data kind bytes.now }
+{
+    if kind == NSEC {
+        return bytes.to_vec();
+    }
+    if kind == A6 {
+        let start = prefix_name(bytes).min(bytes.len());
+        let mut out = Vec::new();
+        out.extend_from_slice(&bytes[..start]);
+        add_lower(&bytes[start..], &mut out);
+        return out;
+    }
+    match lowered(layout(kind), bytes) {
+        Some(found) => found,
+        None => bytes.to_vec(),
+    }
+}
+
+fn prefix_name(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.prefix_name bytes.now }
+{
+    if bytes.is_empty() {
+        return 0;
+    }
+    1 + 135usize.saturating_sub(bytes[0] as usize) / 8
+}
+
+fn add_lower(bytes: &[u8], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.lower bytes.now }
+{
+    let mut copy = bytes.to_vec();
+    copy.make_ascii_lowercase();
+    out.extend_from_slice(&copy);
+}
+
+fn lowered(fields: &[Field], bytes: &[u8]) -> Option<Vec<u8>>
+    ensures {
+        elim result [
+            | None ↦ specs.lowered fields.now bytes.now 0 ≡ None
+            | Some found ↦ (last : ℕ) × (specs.lowered fields.now bytes.now 0 ≡ Some (found, last))
+        ]
+    }
+{
+    let mut out = Vec::new();
+    let mut here = 0;
+    for next in fields {
+        let mut found = Vec::new();
+        here = field(*next, bytes, here, &mut found)?;
+        match next {
+            Field::Name | Field::PlainName => add_lower(&found, &mut out),
+            _ => out.extend_from_slice(&found),
+        }
+    }
+    Some(out)
+}
+
+/// Drops each item that equals the one after it.
+fn without_repeats(items: Vec<Vec<u8>>) -> Vec<Vec<u8>>
+    requires { specs.InOrder items }
+    ensures rises { specs.Rises result }
+    ensures keeps { specs.SameItems result items }
+{
+    let mut out = Vec::new();
+    let mut items = items.into_iter();
+    let Some(mut last) = items.next() else {
+        return out;
+    };
+    for next in items {
+        if next != last {
+            out.push(last);
+        }
+        last = next;
+    }
+    out.push(last);
+    out
+}
+
+/// The owner as it gets signed. With fewer labels than it has, a wildcard produced the records.
+fn signed_owner(name: &[u8], labels: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.signed_owner labels name.now }
+{
+    let counted = if is_wildcard(name) { after_label(name) } else { name };
+    let count = label_count(counted);
+    if count < labels {
+        return None;
+    }
+    let mut out = Vec::new();
+    if count == labels {
+        add_lower(name, &mut out);
+        return Some(out);
+    }
+    out.push(1);
+    out.push(b'*');
+    add_lower(without_labels(count - labels, counted), &mut out);
+    Some(out)
+}
+
+fn is_wildcard(name: &[u8]) -> bool
+    ensures { result ≡ specs.is_wildcard name.now }
+{
+    name.len() >= 2 && name[0] == 1 && name[1] == b'*'
+}
+
+fn after_label(name: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.after_label name.now }
+{
+    if name.is_empty() {
+        return name;
+    }
+    &name[(1 + name[0] as usize).min(name.len())..]
+}
+
+fn without_labels(count: usize, name: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.without_labels count name.now }
+{
+    let mut rest = name;
+    'labels: for _ in 0..count {
+        rest = after_label(rest);
+    }
+    rest
+}
+
+fn label_count(name: &[u8]) -> usize
+    ensures { result ≡ specs.label_count name.now }
+{
+    let mut count = 0;
+    let mut rest = name;
+    'labels: while !rest.is_empty() && rest[0] != 0 {
+        count += 1;
+        rest = after_label(rest);
+    }
+    count
+}

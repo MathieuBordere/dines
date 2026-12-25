@@ -2,11 +2,13 @@
 //!
 //! The input has packets, each after its size in 2 bytes. For each, the output has a size in 4 bytes, and then the
 //! message without any compression, in the order in which packets have it, but with 4 bytes for each size of data.
-//! After it come the size in 4 bytes and the packet that `write` makes of the message. A damaged packet gives size 0 twice.
+//! After it come the packet that `write` makes of the message, and the signed form of the first answer and those of its
+//! set, both also after their size in 4 bytes. The signature's number of labels is the last byte of the message's number,
+//! and its TTL that of the first answer. What doesn't exist has size 0.
 
 #![targets("x86_64-linux")]
 
-use packet::{message, write, Message, Record};
+use packet::{is_same_name, message, signed_form, signed_order, write, Message, Record};
 use std::io::{self, Read, Write};
 
 #[unconfined]
@@ -22,11 +24,11 @@ fn main() {
     while rest.len() >= 2 {
         let size = rest[0] as usize * 256 + rest[1] as usize;
         let end = (2 + size).min(rest.len());
-        let (shown, written) = match message(&rest[2..end]) {
-            Some(message) => (show(&message), write(&message).unwrap_or(Vec::new())),
-            None => (Vec::new(), Vec::new()),
+        let (shown, written, signed) = match message(&rest[2..end]) {
+            Some(message) => (show(&message), write(&message).unwrap_or(Vec::new()), sign(message).unwrap_or(Vec::new())),
+            None => (Vec::new(), Vec::new(), Vec::new()),
         };
-        for part in [&shown, &written] {
+        for part in [&shown, &written, &signed] {
             output.extend_from_slice(&part.len().to_be_bytes()[4..]);
             output.extend_from_slice(part);
         }
@@ -36,6 +38,26 @@ fn main() {
         eprintln!("show: can't write the output");
         std::process::exit(1);
     }
+}
+
+fn sign(message: Message) -> Option<Vec<u8>> {
+    let labels = message.id.to_be_bytes()[1];
+    let mut set = Vec::new();
+    for record in message.answers {
+        let belongs = match set.first() {
+            None => true,
+            Some(first) => is_same_set(first, &record),
+        };
+        if belongs {
+            set.push(record);
+        }
+    }
+    let first = set.first()?;
+    signed_form(&first.owner, first.kind, first.class, first.ttl, labels, &signed_order(&set))
+}
+
+fn is_same_set(one: &Record, other: &Record) -> bool {
+    one.kind == other.kind && one.class == other.class && is_same_name(&one.owner, &other.owner)
 }
 
 fn show(message: &Message) -> Vec<u8> {

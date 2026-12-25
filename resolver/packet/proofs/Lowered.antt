@@ -1,0 +1,189 @@
+-- Names in lowercase, and their labels. Nothing here mentions the program.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.core.specs.Text.Str use SameButCase
+from Rattle.packet.crate.proofs.Reading use err, joined, joined_nothing, joined_regroups, ok
+from Rattle.packet.specs.Canonical use
+    after_label, in_case, is_wildcard, label_count, labels_after, lower, lowered, signed_records, without_labels
+from Rattle.packet.specs.Messages use two_bytes
+from Rattle.packet.specs.Rdata use field
+from Rattle.packet.specs.Reader use Read, and_then, if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.types use layout-Field as Field
+from native.List use
+    drop, drop_of_length-le, get_elem?, length, length-drop, take, take_of_length-le
+from native.Bool use eqb
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Case
+
+lower_alike : (one other : List ℕ) → SameButCase one other → lower one ≡ lower other
+lower_alike [] [] _ = refl
+lower_alike [] (_ ∷ _) (size, _) = absurd (omega only size)
+lower_alike (_ ∷ _) [] (size, _) = absurd (omega only size)
+lower_alike (x ∷ one) (y ∷ other) (size, each) =
+    let first : to_ascii_lowercase x ≡ to_ascii_lowercase y = each 0 x y omega refl refl in
+    let rest = lower_alike one other (omega only size, λ i a b below p q. each (suc i) a b (omega only below) p q) in
+    λ i. first i ∷ rest i
+
+alike_lower : (one other : List ℕ) → lower one ≡ lower other → SameButCase one other
+alike_lower [] [] _ = (refl, λ _ _ _ below _ _. absurd (omega only below))
+alike_lower [] (_ ∷ _) same = absurd (cc only same)
+alike_lower (_ ∷ _) [] same = absurd (cc only same)
+alike_lower (x ∷ one) (y ∷ other) same =
+    let first : to_ascii_lowercase x ≡ to_ascii_lowercase y = cc only same in
+    let rest : lower one ≡ lower other = cc only same in
+    let (size, each) = alike_lower one other rest in
+    (omega only size, at first each)
+  where
+    at : to_ascii_lowercase x ≡ to_ascii_lowercase y
+        → ((i a b : ℕ) → i < length one → get_elem? one i ≡ some a → get_elem? other i ≡ some b
+          → to_ascii_lowercase a ≡ to_ascii_lowercase b)
+        → (i a b : ℕ) → i < length (x ∷ one) → get_elem? (x ∷ one) i ≡ some a → get_elem? (y ∷ other) i ≡ some b
+        → to_ascii_lowercase a ≡ to_ascii_lowercase b
+    at first _ zero a b _ p q = cc only (first, p, q)
+    at _ each (suc i) a b below p q = each i a b (omega only below) p q
+
+pub same_but_case : (one other : List ℕ) → SameButCase one other ↔ (lower one ≡ lower other)
+same_but_case one other = (lower_alike one other, alike_lower one other)
+
+-- ---- Fields
+
+mod _ {first : Field} {others : List Field} {packet before : List ℕ} {at : ℕ} where
+  unfolding lowered
+
+  pub lowered_fail : field first packet at ≡ none
+      → joined before (lowered (first ∷ others) packet at) ≡ none
+  lowered_fail is = joined_nothing (err is)
+
+  pub lowered_go_on : {found : List ℕ} {after : ℕ}
+      → field first packet at ≡ some (found, after)
+      → joined before (lowered (first ∷ others) packet at)
+        ≡ joined (before ++ in_case first found) (lowered others packet after)
+  lowered_go_on {after} is = ap (joined before) (ok is) ∙ joined_regroups (lowered others packet after)
+
+pub nothing_in : {A : Type 0} (list : List A) → eqb (length list) 0 ≡ true → list ≡ []
+nothing_in [] _ = refl
+nothing_in (_ ∷ _) is = absurd (grind only is)
+
+-- ---- Labels
+
+pub too_short : {name : List ℕ} → length name < 2 → is_wildcard name ≡ false
+unfolding is_wildcard
+too_short {name = []} _ = refl
+too_short {name = _ ∷ []} _ = refl
+too_short {name = _ ∷ _ ∷ _} short = absurd (omega only short)
+
+pub starts_so : {name : List ℕ} {size star : ℕ} → get_elem? name 0 ≡ some size → get_elem? name 1 ≡ some star
+    → is_wildcard name ≡ (size == 1 && star == 42)
+unfolding is_wildcard
+starts_so {name = []} is _ = absurd (cc only is)
+starts_so {name = _ ∷ []} _ is = absurd (cc only is)
+starts_so {name = _ ∷ _ ∷ _} one two = cc only (one, two)
+
+pub starts_otherwise : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → ¬ (size ≡ 1) → is_wildcard name ≡ false
+unfolding is_wildcard
+starts_otherwise {name = []} is _ = absurd (cc only is)
+starts_otherwise {name = _ ∷ []} _ _ = refl
+starts_otherwise {name = first ∷ _ ∷ _} {size} is other =
+    let same : first ≡ size = cc only is in
+    let wrong : first == 1 ≡ false = grind only (same, other) in
+    rw wrong refl
+
+pub starts_with : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → name ≡ size ∷ drop 1 name
+starts_with {name = []} is = absurd (cc only is)
+starts_with {name = _ ∷ _} is = cc only is
+
+labels_drop : (skip : ℕ) (name : List ℕ) → labels_after skip name ≡ label_count (drop skip name)
+unfolding labels_after
+labels_drop zero _ = refl
+labels_drop (suc _) [] = refl
+labels_drop (suc skip) (_ ∷ rest) = labels_drop skip rest
+
+pub no_labels : label_count [] ≡ 0
+unfolding labels_after
+no_labels = refl
+
+pub root_labels : {rest : List ℕ} → label_count (0 ∷ rest) ≡ 0
+unfolding labels_after if◌then◌else◌
+root_labels = refl
+
+pub one_label : {size : ℕ} {rest : List ℕ} → ¬ (size ≡ 0)
+    → label_count (size ∷ rest) ≡ 1 + label_count (after_label (size ∷ rest))
+unfolding labels_after after_label if◌then◌else◌
+one_label {size} {rest} more =
+    let goes_on : size == 0 ≡ false = grind only more in
+    rw goes_on (ap (λ n. 1 + n) (labels_drop size rest))
+
+pub after_is : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → drop (1 + size) name ≡ after_label name
+unfolding after_label
+after_is {name = []} is = absurd (cc only is)
+after_is {name = first ∷ rest} {size} is =
+    let next : 1 + size ≡ suc size = omega in
+    let same : size ≡ first = cc only is in
+    ap (λ n. drop n (first ∷ rest)) next ∙ ap (λ n. drop n rest) same
+
+mod _ {A : Type 0} (list : List A) (n : ℕ) where
+  pub drop_within : drop (min n (length list)) list ≡ drop n list
+  drop_within =
+      let sizes : (n ≤ length list) ⊎ (length list < n) = omega in
+      elim sizes [
+        | inl inside ↦ let same : min n (length list) ≡ n = omega in ap (λ m. drop m list) same
+        | inr beyond ↦
+            drop_of_length-le list {i = min n (length list)} omega ∙ sym (drop_of_length-le list {i = n} omega)
+      ]
+
+  pub take_within : take (min n (length list)) list ≡ take n list
+  take_within =
+      let sizes : (n ≤ length list) ⊎ (length list < n) = omega in
+      elim sizes [
+        | inl inside ↦ let same : min n (length list) ≡ n = omega in ap (λ m. take m list) same
+        | inr beyond ↦
+            take_of_length-le list {i = min n (length list)} omega ∙ sym (take_of_length-le list {i = n} omega)
+      ]
+
+pub after_shorter : {size : ℕ} {rest : List ℕ} → length (after_label (size ∷ rest)) ≤ length rest
+unfolding after_label
+after_shorter {size} {rest} = omega (length-drop size rest)
+
+-- ---- Records
+
+unfoldable pub put_before : List ℕ → Option (List ℕ) → Option (List ℕ)
+put_before _ none = none
+put_before before (some more) = some (before ++ more)
+
+pub records_start : (left : Option (List ℕ)) → left ≡ put_before [] left
+unfolding put_before
+records_start none = refl
+records_start (some _) = refl
+
+mod _ {head : List ℕ} where
+  unfolding signed_records put_before if◌then◌else◌
+
+  pub records_end : {out : List ℕ} → put_before out (signed_records head []) ≡ some out
+  records_end {out} = ap some (append-nil out)
+
+  mod _ {first out : List ℕ} {others : List (List ℕ)} where
+    pub record_too_large : 65536 ≤ length first → put_before out (signed_records head (first ∷ others)) ≡ none
+    record_too_large large = let wrong : length first <? 65536 ≡ false = grind only large in rw wrong refl
+
+    pub record_goes_on : length first < 65536
+        → put_before out (signed_records head (first ∷ others))
+          ≡ put_before (out ++ (head ++ two_bytes (length first) ++ first)) (signed_records head others)
+    record_goes_on small =
+        let right : length first <? 65536 ≡ true = grind only small in
+        rw right (regroup (signed_records head others))
+      where
+        regroup : (left : Option (List ℕ))
+            → put_before out (elim left [
+                | none ↦ none
+                | some more ↦ some (head ++ two_bytes (length first) ++ first ++ more)
+              ])
+              ≡ put_before (out ++ (head ++ two_bytes (length first) ++ first)) left
+        regroup none = refl
+        regroup (some more) =
+            ap some (sym (append_assoc out (head ++ two_bytes (length first) ++ first) more))

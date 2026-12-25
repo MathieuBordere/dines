@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod canonical;
 mod layout;
 mod message;
 mod name;
@@ -10,6 +11,7 @@ mod rdata;
 mod reader;
 mod writer;
 
+pub use canonical::{is_same_name, signed_form, signed_order};
 pub use message::{message, Message, Question, Record};
 pub use name::Name;
 pub use writer::write;

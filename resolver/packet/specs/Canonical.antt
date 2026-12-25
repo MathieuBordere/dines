@@ -1,0 +1,124 @@
+-- P7 and P8: names without regard to case, and the signed form of records (RFC 4034, section 6).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Sequences.Sort use IsAmong
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.core.specs.Traits.Cmp use IsSorted, Less, Ordering, list_cmp, nat_cmp
+from Rattle.packet.specs.Messages use Record, four_bytes, two_bytes
+from Rattle.packet.specs.Rdata use field, layout
+from Rattle.packet.specs.Reader use Reader, and_then, pure, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌
+from Rattle.packet.types use Name, PlainName, layout-Field as Field
+from native.List use drop, length, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- P7
+
+-- The sizes of labels stay the same, because they are at most 63, and `A` is 65.
+abbrev pub lower : List ℕ → List ℕ
+lower = in_lowercase
+
+abbrev pub SameName : (one other : List ℕ) → Type 0
+SameName one other = lower one ≡ lower other
+
+-- ---- The data of a record (RFC 4034, section 6.2)
+
+abbrev pub in_case : Field → List ℕ → List ℕ
+in_case Name = lower
+in_case PlainName = lower
+in_case _ = λ found. found
+
+unfoldable pub lowered : List Field → Reader (List ℕ)
+lowered [] = pure []
+lowered (first ∷ others) = do found ← field first; more ← lowered others; pure (in_case first found ++ more)
+
+-- An A6 record has the size of a prefix in bits, the other bits of the address, and the name of the prefix (RFC 2874,
+-- section 3.1.1). This is where the name starts.
+unfoldable pub prefix_name : List ℕ → ℕ
+prefix_name [] = 0
+prefix_name (bits ∷ _) = 1 + (135 - bits) / 8
+
+-- The names in NSEC records keep their case (RFC 6840, section 5.1).
+unfoldable pub signed_data : (kind : ℕ) → List ℕ → List ℕ
+signed_data kind found =
+    if kind == 47 then found
+    else if kind == 38 then take (prefix_name found) found ++ lower (drop (prefix_name found) found)
+    else elim (lowered (layout kind) found 0) [ none ↦ found | some it ↦ it.0 ]
+
+-- ---- The order of records (RFC 4034, section 6.3)
+
+-- From left to right, and an absent byte comes before a zero.
+abbrev pub by_bytes : (one other : List ℕ) → Ordering
+by_bytes = list_cmp nat_cmp
+
+abbrev pub InOrder : List (List ℕ) → Type 0
+InOrder = IsSorted by_bytes
+
+-- In order, and without duplicates.
+abbrev pub Rises : List (List ℕ) → Type 0
+Rises list = (i j : ℕ) (x y : List ℕ) → i < j → HasAt list i x → HasAt list j y → by_bytes x y ≡ Less
+
+abbrev pub all_data : List Record → List (List ℕ)
+all_data = map λ it. signed_data it.kind it.rdata
+
+abbrev pub SameItems : (one other : List (List ℕ)) → Type 0
+SameItems one other = (x : List ℕ) → IsAmong one x ↔ IsAmong other x
+
+-- ---- The owner (RFC 4035, section 5.3.2)
+
+unfoldable pub after_label : List ℕ → List ℕ
+after_label [] = []
+after_label (size ∷ rest) = drop size rest
+
+unfoldable pub without_labels : (count : ℕ) → List ℕ → List ℕ
+without_labels zero name = name
+without_labels (suc count) name = without_labels count (after_label name)
+
+-- `skip` bytes are left of the current label.
+unfoldable pub labels_after : (skip : ℕ) → List ℕ → ℕ
+labels_after _ [] = 0
+labels_after (suc skip) (_ ∷ rest) = labels_after skip rest
+labels_after zero (size ∷ rest) = if size == 0 then 0 else 1 + labels_after size rest
+
+-- The number of labels, without the root's.
+abbrev pub label_count : List ℕ → ℕ
+label_count = labels_after 0
+
+unfoldable pub is_wildcard : List ℕ → Bool
+is_wildcard (size ∷ star ∷ _) = size == 1 && star == 42
+is_wildcard _ = false
+
+-- A leading `*` doesn't count.
+abbrev pub counted_part : List ℕ → List ℕ
+counted_part name = if is_wildcard name then after_label name else name
+
+-- `none` if the signature counts more labels than there are.
+unfoldable pub signed_owner : (labels : ℕ) → List ℕ → Option (List ℕ)
+signed_owner labels name =
+    if label_count (counted_part name) <? labels then none
+    else if label_count (counted_part name) == labels then some (lower name)
+    else some ([ 1, 42 ] ++ lower (without_labels (label_count (counted_part name) - labels) (counted_part name)))
+
+-- ---- The whole (RFC 4034, section 3.1.8.1): owner, type, class, TTL, size and data of each record
+
+unfoldable pub signed_records : (head : List ℕ) → List (List ℕ) → Option (List ℕ)
+signed_records _ [] = some []
+signed_records head (first ∷ others) =
+    if length first <? 65536
+      then elim (signed_records head others) [
+        | none ↦ none
+        | some more ↦ some (head ++ two_bytes (length first) ++ first ++ more)
+      ]
+      else none
+
+-- `none` if the signature counts too many labels, or if data is too large for a packet.
+unfoldable pub signed_form : (name : List ℕ) (kind class ttl labels : ℕ) → List (List ℕ) → Option (List ℕ)
+signed_form name kind class ttl labels items =
+    elim (signed_owner labels name) [
+      | none ↦ none
+      | some owner ↦ signed_records (owner ++ two_bytes kind ++ two_bytes class ++ four_bytes ttl) items
+    ]

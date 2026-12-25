@@ -6,7 +6,7 @@ from Rattle.packet.crate.proofs.Back use
 from Rattle.packet.crate.proofs.Reading use both, ok, required, then_gave
 from Rattle.packet.crate.proofs.Stable use Stable, stable_name, stable_question, stable_resource, stable_times
 from Rattle.packet.specs.Messages use
-    Message, Question, Record, are_small, can_write, contents, four_bytes, header, message, one_options, question,
+    Message, Question, Record, are_small, can_write, contents, four_bytes, header, one_options, question,
     resource, two_bytes, without_options, writable
 from Rattle.packet.specs.Names use IsName, name
 from Rattle.packet.specs.Rdata use Fits
@@ -177,8 +177,8 @@ pub wrote_message : {it : Message} {one two three packet : List ℕ}
     → Wrote resource one two it.answers
     → Wrote resource two three it.authority
     → Wrote resource three packet it.additional
-    → message packet ≡ some it
-unfolding message contents header
+    → contents packet 0 ≡ some (it, length packet)
+unfolding contents header
 wrote_message {it} {three} {packet} small-id small-flags small-questions small-answers small-authority small-additional options
     questions answers authority additional =
     let end : Added packet packet = ([], sym (append-nil packet)) in
@@ -198,14 +198,14 @@ wrote_message {it} {three} {packet} small-id small-flags small-questions small-a
     let four = holds_first (a ++ b ++ c ++ d) e five in
     let three = holds_first (a ++ b ++ c) d four in
     let two = holds_first (a ++ b) c three in
-    ok (ok (holds_pair small-id (holds_first a b two))
-      ∙ ok (holds_pair small-flags (holds_second a b two))
-      ∙ ok (holds_pair small-questions (holds_second (a ++ b) c three))
-      ∙ ok (holds_pair small-answers (holds_second (a ++ b ++ c) d four))
-      ∙ ok (holds_pair small-authority (holds_second (a ++ b ++ c ++ d) e five))
-      ∙ ok (holds_pair small-additional (holds_second (a ++ b ++ c ++ d ++ e) f whole))
-      ∙ ok (still_there {old = header it} stable_question questions after_questions)
-      ∙ ok (still_there stable_resource answers after_answers)
-      ∙ ok (still_there stable_resource authority after_authority)
-      ∙ ok (still_there stable_resource additional end)
-      ∙ ok (required options))
+    ok (holds_pair small-id (holds_first a b two))
+    ∙ ok (holds_pair small-flags (holds_second a b two))
+    ∙ ok (holds_pair small-questions (holds_second (a ++ b) c three))
+    ∙ ok (holds_pair small-answers (holds_second (a ++ b ++ c) d four))
+    ∙ ok (holds_pair small-authority (holds_second (a ++ b ++ c ++ d) e five))
+    ∙ ok (holds_pair small-additional (holds_second (a ++ b ++ c ++ d ++ e) f whole))
+    ∙ ok (still_there {old = header it} stable_question questions after_questions)
+    ∙ ok (still_there stable_resource answers after_answers)
+    ∙ ok (still_there stable_resource authority after_authority)
+    ∙ ok (still_there stable_resource additional end)
+    ∙ ok (required options)

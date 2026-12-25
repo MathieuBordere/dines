@@ -3,14 +3,19 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
 from Rattle.packet.crate.given use
+    canonical-label_count-given, canonical-lowered-given, canonical-signed_form-given, canonical-signed_order-given,
+    canonical-without_labels-given, canonical-without_repeats-given,
     message-one_options-given, message-questions-given, message-records-given, message-without_options-given,
     name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given,
     writer-are_small-given, writer-find_end-given, writer-remember-given, writer-write_questions-given,
     writer-write_records-given
 from Rattle.packet.crate.proofs.Fields use OptionsLeft, WindowsLeft
 from Rattle.packet.crate.proofs.Names use Part
+from Rattle.packet.crate.proofs.Lowered use put_before
+from Rattle.packet.crate.proofs.Ordered use Kept
 from Rattle.packet.crate.proofs.Reading use joined
 from Rattle.packet.crate.proofs.Writing use Wrote
+from Rattle.packet.specs.Canonical use all_data, label_count, lowered, signed_records, without_labels
 from Rattle.packet.specs.Messages use Question, Record, are_small, one_options, question, resource, without_options
 from Rattle.packet.specs.Names use most_steps, name
 from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout
@@ -103,4 +108,42 @@ abbrev pub writer-remember {𝓁} : writer-remember-given {𝓁, 0}
 writer-remember = record {
   labels = λ _. Unit;
   labels-measure = λ now. length now.wire - now.at;
+}
+
+-- ---- The signed form
+
+abbrev pub canonical-signed_order {𝓁} : canonical-signed_order-given {𝓁, _}
+canonical-signed_order = record {
+  loop-record = λ now. all_data now.records.now ≡ now.all ++ all_data now.record-iterator;
+}
+
+abbrev pub canonical-without_repeats {𝓁} : canonical-without_repeats-given {𝓁, _}
+canonical-without_repeats = record {
+  loop-next = λ now. Kept now.args.items now.out now.last now.next-iterator;
+}
+
+abbrev pub canonical-signed_form {𝓁} : canonical-signed_form-given {𝓁, _}
+canonical-signed_form = record {
+  loop-one = λ now.
+      signed_records now.head now.items.now ≡ put_before now.out (signed_records now.head now.one-iterator);
+}
+
+abbrev pub canonical-lowered {𝓁} : canonical-lowered-given {𝓁, _}
+canonical-lowered = record {
+  loop-next = λ now.
+      lowered now.fields.now now.bytes.now 0 ≡ joined now.out (lowered now.next-iterator now.bytes.now now.here);
+}
+
+abbrev pub canonical-without_labels {𝓁} : canonical-without_labels-given {𝓁, _}
+canonical-without_labels = record {
+  labels = λ now.
+      without_labels now.count now.name.now ≡ without_labels (now.count - now.labels-counter) now.rest.now;
+}
+
+abbrev pub canonical-label_count {𝓁} : canonical-label_count-given {𝓁, _}
+canonical-label_count = record {
+  labels = λ now.
+      (label_count now.name.now ≡ now.count + label_count now.rest.now)
+      × (now.count + length now.rest.now ≤ length now.name.now);
+  labels-measure = λ now. length now.rest;
 }

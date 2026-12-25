@@ -1,0 +1,143 @@
+-- Sorted lists without repeats. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_ordering, less_of_at_most, text_total
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
+from Rattle.core.specs.Lemmas.Traits.Hash use same_nat
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_end, at_front
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Sequences.Sort use IsAmong
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, Less, is_eq, nat_cmp
+from Rattle.packet.specs.Canonical use InOrder, Rises, SameItems, by_bytes
+from native.List use length, length-append
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev Items : Type 0
+Items = List (List ℕ)
+
+-- ---- What is in a list
+
+among_first : {first x : List ℕ} {rest : Items} → IsAmong (first ∷ rest) x → (x ≡ first) ⊎ IsAmong rest x
+among_first (zero, is) = inl (cc only is)
+among_first (suc i, is) = inr (i, is)
+
+among_last : {front : Items} {last x : List ℕ} (i : ℕ)
+    → HasAt (front ++ [ last ]) i x
+    → ((i < length front) × HasAt front i x) ⊎ ((i ≡ length front) × (x ≡ last))
+among_last {front} {last} i is =
+    let bound = at_bound (front ++ [ last ]) i is in
+    let places : (i < length front) ⊎ (i ≡ length front) = omega (bound, length-append front [ last ]) in
+    elim places [
+      | inl before ↦ inl (before, sym (at_front front [ last ] i before) ∙ is)
+      | inr here ↦ inr (here, cc only (sym (at_end front last), rw here at is))
+    ]
+
+in_front : {front : Items} {last x : List ℕ} → IsAmong front x → IsAmong (front ++ [ last ]) x
+in_front {front} {last} (i, is) = (i, at_front front [ last ] i (at_bound front i is) ∙ is)
+
+at_last : {front : Items} {last x : List ℕ} → x ≡ last → IsAmong (front ++ [ last ]) x
+at_last {front} {last} is = (length front, at_end front last ∙ ap some (sym is))
+
+pub sorted_same : {old new : Items} → Permᴰ old new → SameItems new old
+sorted_same moves x = (λ (i, is). moves_to (Permᴰ.symm moves) i x is, λ (i, is). moves_to moves i x is)
+
+pub same_items_then : {one two three : Items} → SameItems one two → SameItems two three → SameItems one three
+same_items_then first second x = (λ is. (second x).0 ((first x).0 is), λ is. (first x).1 ((second x).1 is))
+
+-- ---- Dropping repeats: `out` and `last` are what is kept of the items before `left`
+
+pub record Kept (items out : Items) (last : List ℕ) (left : Items) : Type 0 where
+  pub rises : Rises (out ++ [ last ])
+  pub ordered : InOrder (last ∷ left)
+  pub same : (x : List ℕ) → IsAmong items x ↔ (IsAmong (out ++ [ last ]) x ⊎ IsAmong left x)
+
+pub kept_first : {first : List ℕ} {left : Items} → InOrder (first ∷ left) → Kept (first ∷ left) [] first left
+kept_first {first} {left} ordered = record {
+  rises = λ i j x y before one two.
+      let bound = at_bound [ first ] j two in absurd (omega (before, bound));
+  ordered = ordered;
+  same = λ x.
+      (λ is. elim (among_first is) [ | inl first_one ↦ inl (0, ap some (sym first_one)) | inr later ↦ inr later ],
+        λ is. elim is [
+          | inl (zero, one) ↦ (0, one)
+          | inl (suc _, one) ↦ absurd (cc only one)
+          | inr (i, later) ↦ (suc i, later)
+        ]);
+}
+
+mod _ {items out left : Items} {last next : List ℕ} (kept : Kept items out last (next ∷ left)) where
+  ordered_rest : InOrder (next ∷ left)
+  ordered_rest i j x y before one two = kept.ordered (suc i) (suc j) x y (omega before) one two
+
+  pub kept_repeat : next ≡ last → Kept items out next left
+  kept_repeat again = record {
+    rises = rw (← again) at kept.rises;
+    ordered = ordered_rest;
+    same = λ x.
+        (λ is. elim ((kept.same x).0 is) [
+            | inl before ↦ inl (rw (← again) at before)
+            | inr after ↦ elim (among_first after) [
+              | inl this ↦ inl (at_last this)
+              | inr later ↦ inr later
+            ]
+          ],
+          λ is. (kept.same x).1 (elim is [
+            | inl before ↦ inl (rw again at before)
+            | inr (i, later) ↦ inr (suc i, later)
+          ]));
+  }
+
+  -- What isn't equal and not greater is less.
+  goes_up : ¬ (next ≡ last) → by_bytes last next ≡ Less
+  goes_up differs =
+      by_ordering (by_bytes last next) (λ less. less)
+        (λ equal. absurd (differs (sym (same_if_list_cmp nat_cmp last next equal λ x y is.
+          same_nat x y (ap is_eq is)))))
+        (λ greater. absurd (kept.ordered 0 1 last next omega refl refl greater))
+
+  pub kept_new : ¬ (next ≡ last) → Kept items (out ++ [ last ]) next left
+  kept_new differs = record {
+    rises = λ i j x y before one two.
+        elim (among_last j two) [
+          | inl (inside, at) ↦
+              let first = sym (at_front (out ++ [ last ]) [ next ] i (omega (before, inside))) ∙ one in
+              kept.rises i j x y before first at
+          | inr (end, is) ↦
+              let first = sym (at_front (out ++ [ last ]) [ next ] i (omega (before, end))) ∙ one in
+              rw is (below i x first)
+        ];
+    ordered = ordered_rest;
+    same = λ x.
+        (λ is. elim ((kept.same x).0 is) [
+            | inl before ↦ inl (in_front before)
+            | inr after ↦ elim (among_first after) [
+              | inl this ↦ inl (at_last this)
+              | inr later ↦ inr later
+            ]
+          ],
+          λ is. (kept.same x).1 (elim is [
+            | inl (i, both) ↦ elim (among_last i both) [
+              | inl (_, before) ↦ inl (i, before)
+              | inr (_, this) ↦ inr (0, ap some (sym this))
+            ]
+            | inr (i, later) ↦ inr (suc i, later)
+          ]));
+  }
+    where
+      below : (i : ℕ) (x : List ℕ) → HasAt (out ++ [ last ]) i x → by_bytes x next ≡ Less
+      below i x is = elim (among_last i is) [
+        | inl (inside, _) ↦
+            text_total.trans x last next
+              (kept.rises i (length out) x last inside is (at_end out last)) (goes_up differs)
+        | inr (_, this) ↦ rw this (goes_up differs)
+      ]
+
+pub kept_all : {items out : Items} {last : List ℕ} → Kept items out last [] → SameItems (out ++ [ last ]) items
+kept_all kept x =
+    (λ is. (kept.same x).1 (inl is),
+      λ is. elim ((kept.same x).0 is) [ | inl found ↦ found | inr (_, none_left) ↦ absurd (cc only none_left) ])
