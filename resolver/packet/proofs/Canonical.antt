@@ -14,7 +14,6 @@ from Rattle.packet.specs.Canonical use
     after_label, all_data, counted_part, is_wildcard, label_count, lower, lowered, prefix_name, signed_data,
     signed_form, signed_owner, signed_records, without_labels
 from Rattle.packet.specs.Messages use four_bytes, two_bytes
-from Rattle.packet.specs.Rdata use layout
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
 from RattleLanguage.Target use address_space
 from native.List use drop, length, take
@@ -40,15 +39,15 @@ canonical-is_same_name-returns known =
 pub canonical-signed_order-loop-record-preserved : needs.canonical-signed_order-loop-record-preserved-goal
 canonical-signed_order-loop-record-preserved known =
     let next = rw known.in-Some.is at known.next.ensures.value.lower in
-    let one = known.signed_data.ensures.value ∙ ap (signed_data known.in-Some.field-0.now.kind) known.deref.ensures.value in
+    let one = known.signed_data.ensures.value ∙ ap (signed_data known.in-Some.field-0.now.kind known.in-Some.field-0.now.class) known.deref.ensures.value in
     known.loop-record.invariant ∙ ap (λ l. known.loop-record.all ++ all_data l) next
     ∙ sym (ap (λ l. l ++ all_data known.borrow-next.new)
         (known.push.ensures.value ∙ ap (λ x. known.loop-record.all ++ [ x ]) one)
-      ∙ append_assoc known.loop-record.all [ signed_data known.in-Some.field-0.now.kind known.in-Some.field-0.now.rdata ]
+      ∙ append_assoc known.loop-record.all [ signed_data known.in-Some.field-0.now.kind known.in-Some.field-0.now.class known.in-Some.field-0.now.rdata ]
           (all_data known.borrow-next.new))
 
 pub canonical-signed_order-returns-clause-keeps : needs.canonical-signed_order-returns-clause-keeps-goal
-canonical-signed_order-returns-clause-keeps known = 
+canonical-signed_order-returns-clause-keeps known =
     let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
     let whole : all_data known.args.records.now ≡ known.deref_mut.result.old =
       known.loop-record.invariant ∙ ap (λ l. known.loop-record.all ++ all_data l) nothing
@@ -60,12 +59,12 @@ canonical-signed_order-returns-clause-keeps known =
 -- ---- without_repeats
 
 pub canonical-without_repeats-loop-next-init : needs.canonical-without_repeats-loop-next-init-goal
-canonical-without_repeats-loop-next-init known = 
+canonical-without_repeats-loop-next-init known =
     let next = rw (known.in-Some.is, known.into_iter-items.ensures.value) at known.next-last.ensures.value.lower in
     rw (known.new-out.ensures.value, next) (kept_first (rw next at known.requires))
 
 pub canonical-without_repeats-loop-next-preserved : needs.canonical-without_repeats-loop-next-preserved-goal
-canonical-without_repeats-loop-next-preserved known = 
+canonical-without_repeats-loop-next-preserved known =
     let next = rw known.in-Some-next.is at known.next.ensures.value.lower in
     let kept = rw next at known.loop-next.invariant in
     let compared = same_bytes known.in-Some-next.field-0 known.loop-next.last in
@@ -90,7 +89,7 @@ canonical-signed_form-loop-one-init known =
 
 pub canonical-signed_form-returns-then-len-ge65536 : needs.canonical-signed_form-returns-then-len-ge65536-goal
 unfolding signed_form
-canonical-signed_form-returns-then-len-ge65536 known = 
+canonical-signed_form-returns-then-len-ge65536 known =
     let is = rw known.bytes.ensures.same at (sym known.signed_owner-head.ensures.value) ∙ known.in_ok-head.is in
     let k = two_bytes known.args.kind in
     let c = two_bytes known.args.class in
@@ -124,7 +123,7 @@ canonical-signed_form-loop-one-preserved known =
 
 pub canonical-signed_form-returns : needs.canonical-signed_form-returns-goal
 unfolding signed_form
-canonical-signed_form-returns known = 
+canonical-signed_form-returns known =
     let is = rw known.bytes.ensures.same at (sym known.signed_owner-head.ensures.value) ∙ known.in_ok-head.is in
     let k = two_bytes known.args.kind in
     let c = two_bytes known.args.class in
@@ -139,15 +138,24 @@ canonical-signed_form-returns known =
 
 -- ---- signed_data
 
+pub canonical-signed_data-returns-then-class-ne1 : needs.canonical-signed_data-returns-then-class-ne1-goal
+unfolding signed_data if◌then◌else◌
+canonical-signed_data-returns-then-class-ne1 known =
+    let other : known.args.class == 1 ≡ false = grind only known.if-class-ne1.is in
+    rw other (equal_clones known.args.bytes.now known.to_vec.result known.to_vec.ensures.value)
+
 pub canonical-signed_data-returns-then-kind-eq47 : needs.canonical-signed_data-returns-then-kind-eq47-goal
 unfolding signed_data if◌then◌else◌
-canonical-signed_data-returns-then-kind-eq47 known = 
+canonical-signed_data-returns-then-kind-eq47 known =
+    let is_in : known.args.class == 1 ≡ true = grind only known.if-class-ne1.is in
     let is : known.args.kind == 47 ≡ true = grind only known.if-kind-eq47.is in
-    rw is (equal_clones known.args.bytes.now known.to_vec.result known.to_vec.ensures.value)
+    rw (is_in, is)
+      (equal_clones known.args.bytes.now known.to_vec-then-kind-eq47.result known.to_vec-then-kind-eq47.ensures.value)
 
 pub canonical-signed_data-returns-then-kind-eq38 : needs.canonical-signed_data-returns-then-kind-eq38-goal
 unfolding signed_data if◌then◌else◌
-canonical-signed_data-returns-then-kind-eq38 known = 
+canonical-signed_data-returns-then-kind-eq38 known =
+    let is_in : known.args.class == 1 ≡ true = grind only known.if-class-ne1.is in
     let not_nsec : known.args.kind == 47 ≡ false = grind only known.if-kind-eq47.is in
     let is : known.args.kind == 38 ≡ true = grind only known.if-kind-eq38.is in
     let bytes = known.args.bytes.now in
@@ -158,20 +166,21 @@ canonical-signed_data-returns-then-kind-eq38 known =
       ∙ ap (λ l. l ++ known.index.result.now) known.new-out.ensures.value
       ∙ known.index.ensures.value ∙ ap (λ n. take n bytes) place ∙ take_within bytes start in
     let second = known.index-then-kind-eq38.ensures.value ∙ ap (λ n. drop n bytes) place ∙ drop_within bytes start in
-    rw (not_nsec, is) (known.add_lower.ensures.value ∙ ap (λ l. l ++ lower known.index-then-kind-eq38.result.now) first
+    rw (is_in, not_nsec, is) (known.add_lower.ensures.value ∙ ap (λ l. l ++ lower known.index-then-kind-eq38.result.now) first
       ∙ ap (λ l. take start bytes ++ lower l) second)
 
 pub canonical-signed_data-returns : needs.canonical-signed_data-returns-goal
 unfolding signed_data if◌then◌else◌
-canonical-signed_data-returns known = 
+canonical-signed_data-returns known =
+    let is_in : known.args.class == 1 ≡ true = grind only known.if-class-ne1.is in
     let not_nsec : known.args.kind == 47 ≡ false = grind only known.if-kind-eq47.is in
     let not_a6 : known.args.kind == 38 ≡ false = grind only known.if-kind-eq38.is in
-    rw (not_nsec, not_a6) elim known.match-lowered.branch [
+    rw (is_in, not_nsec, not_a6) elim known.match-lowered.branch [
       | inl way ↦
-          let (_, read) = rw (way.in-Some.is, known.layout.ensures.value) at known.lowered.ensures.value in
+          let (_, read) = rw (way.in-Some.is, known.layout_in.ensures.value) at known.lowered.ensures.value in
           way.value-is ∙ sym (rw read refl)
       | inr way ↦
-          let read = rw (way.in-None.is, known.layout.ensures.value) at known.lowered.ensures.value in
+          let read = rw (way.in-None.is, known.layout_in.ensures.value) at known.lowered.ensures.value in
           way.value-is
           ∙ equal_clones known.args.bytes.now way.to_vec-in-None.result way.to_vec-in-None.ensures.value
           ∙ sym (rw read refl)
@@ -203,7 +212,7 @@ canonical-lowered-returns-in_err-here known =
     rw next at known.loop-next.invariant ∙ lowered_fail read
 
 pub canonical-lowered-loop-next-preserved : needs.canonical-lowered-loop-next-preserved-goal
-canonical-lowered-loop-next-preserved known = 
+canonical-lowered-loop-next-preserved known =
     let next = rw known.in-Some.is at known.next.ensures.value.lower in
     let (found, read, added) = rw (known.in_ok-here.is, known.new-found.ensures.value) at known.field-here.ensures.value in
     let left = rw next at known.loop-next.invariant ∙ lowered_go_on read in
@@ -237,7 +246,7 @@ canonical-lowered-returns known =
 
 pub canonical-signed_owner-returns-then-count-labels : needs.canonical-signed_owner-returns-then-count-labels-goal
 unfolding signed_owner
-canonical-signed_owner-returns-then-count-labels known = 
+canonical-signed_owner-returns-then-count-labels known =
     let name = known.args.name.now in
     let own : known.if-is_wildcard.counted.now ≡ counted_part name =
       elim known.if-is_wildcard.branch [
@@ -254,7 +263,7 @@ canonical-signed_owner-returns-then-count-labels known =
 
 pub canonical-signed_owner-returns-then-count-labels-2 : needs.canonical-signed_owner-returns-then-count-labels-2-goal
 unfolding signed_owner
-canonical-signed_owner-returns-then-count-labels-2 known = 
+canonical-signed_owner-returns-then-count-labels-2 known =
     let name = known.args.name.now in
     let own : known.if-is_wildcard.counted.now ≡ counted_part name =
       elim known.if-is_wildcard.branch [
@@ -273,7 +282,7 @@ canonical-signed_owner-returns-then-count-labels-2 known =
 
 pub canonical-signed_owner-returns : needs.canonical-signed_owner-returns-goal
 unfolding signed_owner
-canonical-signed_owner-returns known = 
+canonical-signed_owner-returns known =
     let name = known.args.name.now in
     let own : known.if-is_wildcard.counted.now ≡ counted_part name =
       elim known.if-is_wildcard.branch [
@@ -341,7 +350,7 @@ canonical-without_labels-returns known =
     sym (rw done at known.labels.invariant)
 
 pub canonical-label_count-labels-preserved : needs.canonical-label_count-labels-preserved-goal
-canonical-label_count-labels-preserved known = 
+canonical-label_count-labels-preserved known =
     let rest = starts_with known.element-rest.is in
     let (all, size) = known.labels.invariant in
     let one = rw (← rest) at (one_label {rest = drop 1 known.labels.rest.now} known.if-rest-ne0.is) in
@@ -351,14 +360,14 @@ canonical-label_count-labels-preserved known =
       (all ∙ ap (λ n. known.labels.count + n) one ∙ omega, omega (size, shorter, long))
 
 pub canonical-label_count-labels-smaller : needs.canonical-label_count-labels-smaller-goal
-canonical-label_count-labels-smaller known = 
+canonical-label_count-labels-smaller known =
     let rest = starts_with known.element-rest.is in
     let shorter = rw (← rest) at (after_shorter {size = known.element-rest.value} {rest = drop 1 known.labels.rest.now}) in
     let long = ap length rest in
     rw known.after_label-rest.ensures.value (omega (shorter, long))
 
 pub canonical-label_count-returns : needs.canonical-label_count-returns-goal
-canonical-label_count-returns known = 
+canonical-label_count-returns known =
     let none_left : label_count known.labels.rest.now ≡ 0 =
       elim known.not-then-not-is_empty.branch [
         | inl way ↦

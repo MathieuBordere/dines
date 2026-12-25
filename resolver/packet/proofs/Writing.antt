@@ -110,7 +110,7 @@ mod _ {old named new : List ℕ} {owner : List ℕ} {kind class : ℕ}
         ∙ ap (λ n. some (record { owner = owner; kind = kind; class = class; }, n)) (sym size))
 
   pub wrote_record : {ttl : ℕ} {found : List ℕ}
-      → ttl < 2 ^ 32 → length found < 2 ^ 16 → Fits kind found
+      → ttl < 2 ^ 32 → length found < 2 ^ 16 → Fits kind class found
       → new ≡ named ++ (two_bytes kind ++ (two_bytes class ++ (four_bytes ttl ++ (two_bytes (length found) ++ found))))
       → Added old new
         × (resource new (length old)

@@ -36,7 +36,7 @@ resource = do
   class ← number 2
   ttl ← number 4
   size ← number 2
-  found ← rdata kind size
+  found ← rdata kind class size
   pure (record { owner = owner; kind = kind; class = class; ttl = ttl; rdata = found; })
 
 -- ---- EDNS (RFC 6891, section 6.1.1): one OPT record at most, among the additional ones and owned by the root

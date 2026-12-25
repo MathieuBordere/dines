@@ -1,9 +1,31 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Layout {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.packet.crate.needs {𝓁} as needs
-from Rattle.packet.specs.Rdata use among, layout
-from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.packet.specs.Rdata use among, layout, layout_in
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from std.Bool use false, true
+from std.Path use refl, ◌≡◌
 
 pub layout-layout-returns : needs.layout-layout-returns-goal
 unfolding layout if◌then◌else◌
 layout-layout-returns known = grind_qf
+
+pub layout-layout_in-returns-then-class-eq1 : needs.layout-layout_in-returns-then-class-eq1-goal
+unfolding layout_in if◌then◌else◌
+layout-layout_in-returns-then-class-eq1 known =
+    let is : known.args.class == 1 ≡ true = grind only known.if-class-eq1.is in
+    rw is known.layout.ensures.value
+
+pub layout-layout_in-returns-then-kind-eq41 : needs.layout-layout_in-returns-then-kind-eq41-goal
+unfolding layout_in if◌then◌else◌
+layout-layout_in-returns-then-kind-eq41 known =
+    let other : known.args.class == 1 ≡ false = grind only known.if-class-eq1.is in
+    let is : known.args.kind == 41 ≡ true = grind only known.if-kind-eq41.is in
+    rw (other, is) known.layout-then-kind-eq41.ensures.value
+
+pub layout-layout_in-returns : needs.layout-layout_in-returns-goal
+unfolding layout_in if◌then◌else◌
+layout-layout_in-returns known =
+    let other : known.args.class == 1 ≡ false = grind only known.if-class-eq1.is in
+    let other_kind : known.args.kind == 41 ≡ false = grind only known.if-kind-eq41.is in
+    rw (other, other_kind) refl

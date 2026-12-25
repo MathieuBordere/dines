@@ -6,7 +6,7 @@ from Rattle.core.specs.Sequences.Sort use IsAmong
 from Rattle.core.specs.Text.Str use in_lowercase
 from Rattle.core.specs.Traits.Cmp use IsSorted, Less, Ordering, list_cmp, nat_cmp
 from Rattle.packet.specs.Messages use Record, four_bytes, two_bytes
-from Rattle.packet.specs.Rdata use field, layout
+from Rattle.packet.specs.Rdata use field, layout_in
 from Rattle.packet.specs.Reader use Reader, and_then, pure, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌
 from Rattle.packet.types use Name, PlainName, layout-Field as Field
 from native.List use drop, length, take
@@ -42,12 +42,15 @@ unfoldable pub prefix_name : List ℕ → ℕ
 prefix_name [] = 0
 prefix_name (bits ∷ _) = 1 + (135 - bits) / 8
 
+-- Outside class IN every type counts as unknown, and unknown data stays as it is (RFC 3597, sections 2 and 7).
 -- The names in NSEC records keep their case (RFC 6840, section 5.1).
-unfoldable pub signed_data : (kind : ℕ) → List ℕ → List ℕ
-signed_data kind found =
+unfoldable pub signed_data : (kind class : ℕ) → List ℕ → List ℕ
+signed_data kind class found =
+    if class == 1 then
     if kind == 47 then found
     else if kind == 38 then take (prefix_name found) found ++ lower (drop (prefix_name found) found)
-    else elim (lowered (layout kind) found 0) [ none ↦ found | some it ↦ it.0 ]
+    else elim (lowered (layout_in kind class) found 0) [ none ↦ found | some it ↦ it.0 ]
+    else found
 
 -- ---- The order of records (RFC 4034, section 6.3)
 
@@ -63,7 +66,7 @@ abbrev pub Rises : List (List ℕ) → Type 0
 Rises list = (i j : ℕ) (x y : List ℕ) → i < j → HasAt list i x → HasAt list j y → by_bytes x y ≡ Less
 
 abbrev pub all_data : List Record → List (List ℕ)
-all_data = map λ it. signed_data it.kind it.rdata
+all_data = map λ it. signed_data it.kind it.class it.rdata
 
 abbrev pub SameItems : (one other : List (List ℕ)) → Type 0
 SameItems one other = (x : List ℕ) → IsAmong one x ↔ IsAmong other x

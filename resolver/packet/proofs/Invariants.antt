@@ -18,7 +18,7 @@ from Rattle.packet.crate.proofs.Writing use Wrote
 from Rattle.packet.specs.Canonical use all_data, label_count, lowered, signed_records, without_labels
 from Rattle.packet.specs.Messages use Question, Record, are_small, one_options, question, resource, without_options
 from Rattle.packet.specs.Names use most_steps, name
-from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout
+from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout_in
 from Rattle.packet.specs.Reader use times
 from native.List use drop, length, take
 from std.Bool use true
@@ -35,7 +35,7 @@ name-name = record {
 abbrev pub rdata-rdata {𝓁} : rdata-rdata-given {𝓁, _}
 rdata-rdata = record {
   loop-next = λ now.
-      fields (layout now.args.kind) (take now.end now.packet.now) now.args.at
+      fields (layout_in now.args.kind now.args.class) (take now.end now.packet.now) now.args.at
       ≡ joined now.found (fields now.next-iterator (take now.end now.packet.now) now.here);
 }
 

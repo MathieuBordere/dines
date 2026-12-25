@@ -10,7 +10,7 @@ from Rattle.packet.crate.proofs.Reading use
     after_byte, both, byte_at, enough, is_number, no, ok, required, sized, sized_inside, then_gave, yes
 from Rattle.packet.specs.Names use AreLabels, IsName, most_steps, name, name_from, written
 from Rattle.packet.specs.Rdata use
-    Fits, are_options, counted, field, fields, is_bitmap, layout, rdata
+    Fits, are_options, counted, field, fields, is_bitmap, layout, layout_in, rdata
 from Rattle.packet.specs.Rdata use rest as rest_of
 from Rattle.packet.specs.Reader use
     Read, Reader, and_then, bytes, here, number, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌,
@@ -335,29 +335,33 @@ is_proper_layout kind =
     (either _ {one = [ Fixed 4, Counted 0, Counted 1, Bitmap 0 ]} (proper (id, (id, (id, tt))))
     (either _ {one = [ Fixed 4, Counted 0 ]} (proper (id, tt)) (proper tt)))))))))))))))))))
 
-proper_layout : (kind : ℕ) → Proper (layout kind)
-proper_layout kind = elim (is_proper_layout kind) [ proper is ↦ is ]
+is_proper_layout_in : (kind class : ℕ) → IsProper (layout_in kind class)
+unfolding layout_in
+is_proper_layout_in kind class = either _ (is_proper_layout kind) (either _ (is_proper_layout kind) (proper tt))
+
+proper_layout : (kind class : ℕ) → Proper (layout_in kind class)
+proper_layout kind class = elim (is_proper_layout_in kind class) [ proper is ↦ is ]
 
 -- ---- The data of a record
 
-pub gives_fitting : {kind size at last : ℕ} {packet found : List ℕ}
-    → rdata kind size packet at ≡ some (found, last)
-    → Fits kind found
-gives_fitting {kind} {found} is =
-    let are = fields_give (layout kind) (data_gives is).1 in
+pub gives_fitting : {kind class size at last : ℕ} {packet found : List ℕ}
+    → rdata kind class size packet at ≡ some (found, last)
+    → Fits kind class found
+gives_fitting {kind} {class} {found} is =
+    let are = fields_give (layout_in kind class) (data_gives is).1 in
     let all : take (0 + length found) found ≡ found = take_of_length-le found omega in
     let holds : Holds found 0 found = ([], [], sym (append-nil found), refl) in
-    let read = fields_back (layout kind) (proper_layout kind) are holds omega in
+    let read = fields_back (layout_in kind class) (proper_layout kind class) are holds omega in
     let size : 0 + length found ≡ length found = omega in
     data_ends omega (rw all (rw size at read)) (sym size)
 
-pub fitting_back : {kind at : ℕ} {packet found : List ℕ}
-    → Fits kind found
+pub fitting_back : {kind class at : ℕ} {packet found : List ℕ}
+    → Fits kind class found
     → Holds packet at found
-    → rdata kind (length found) packet at ≡ some (found, at + length found)
-fitting_back {kind} {at} {packet} {found} fits holds =
-    let are = fields_give (layout kind) (data_gives fits).1 in
+    → rdata kind class (length found) packet at ≡ some (found, at + length found)
+fitting_back {kind} {class} {at} {packet} {found} fits holds =
+    let are = fields_give (layout_in kind class) (data_gives fits).1 in
     let inside = holds_inside holds in
     let size : length (take (at + length found) packet) ≡ at + length found =
       length-take_of_le (at + length found) packet inside in
-    data_ends inside (fields_back (layout kind) (proper_layout kind) are (holds_cut holds) size) refl
+    data_ends inside (fields_back (layout_in kind class) (proper_layout kind class) are (holds_cut holds) size) refl

@@ -20,7 +20,7 @@ pub struct Record {
     pub class: u16,
     pub ttl: u32,
     pub rdata: Vec<u8>,
-    ghost fits: { specs.Fits kind rdata },
+    ghost fits: { specs.Fits kind class rdata },
 }
 
 #[derive(Drop)]
@@ -105,7 +105,7 @@ fn record(packet: &[u8], at: usize) -> Option<(Record, usize)>
     let (class, at) = pair(packet, at)?;
     let (ttl, at) = quad(packet, at)?;
     let (size, at) = pair(packet, at)?;
-    let (rdata, at) = rdata(kind, packet, at, size as usize)?;
+    let (rdata, at) = rdata(kind, class, packet, at, size as usize)?;
     Some((Record { owner, kind, class, ttl, rdata }, at))
 }
 

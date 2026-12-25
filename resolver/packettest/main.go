@@ -218,7 +218,10 @@ var fields = map[uint16][]field{
 	999: {rest},                                        // unknown
 }
 
-const opt = 41
+const (
+	opt = 41
+	in  = 1 // the class of the internet
+)
 
 // types are those that random messages have, and common those that the packet
 // code of the frozen tests knows as well.
@@ -346,14 +349,40 @@ func (w *writer) data(layout []field) []byte {
 	return want
 }
 
+// class is mostly that of the internet. In others, such as that of chaos and
+// those of dynamic updates, no data is checked.
+func (r *source) class() []byte {
+	class := uint16(in)
+	if r.IntN(8) == 0 {
+		class = []uint16{0, 3, 4, 254, 255, 257}[r.IntN(6)]
+	}
+	return binary.BigEndian.AppendUint16(nil, class)
+}
+
 // record writes a record, and gives it as show does.
 func (w *writer) record(owner string, kind uint16, layout []field) []byte {
 	w.write(owner, true)
 	want := append([]byte(owner), w.number(kind)...)
-	want = append(want, w.raw(w.bytes(6))...)
+	class := w.class()
+	if kind == opt {
+		class = w.bytes(2) // a size
+	}
+	want = append(want, w.raw(class)...)
+	want = append(want, w.raw(w.bytes(4))...)
 	size := len(w.packet)
 	w.packet = append(w.packet, 0, 0)
-	data := w.data(layout)
+	var data []byte
+	if kind == opt || binary.BigEndian.Uint16(class) == in {
+		data = w.data(layout)
+	} else {
+		switch w.IntN(3) { // else empty
+		case 0:
+			data = w.raw(w.bytes(w.IntN(40)))
+		case 1: // pointers stay as they are
+			w.data(layout)
+			data = slices.Clone(w.packet[size+2:])
+		}
+	}
 	binary.BigEndian.PutUint16(w.packet[size:], uint16(len(w.packet)-size-2))
 	want = binary.BigEndian.AppendUint32(want, uint32(len(data)))
 	return append(want, data...)
@@ -422,7 +451,8 @@ func (r *source) set() check {
 	}
 	w := &writer{r, []byte{0, byte(count), 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0}, map[string]int{}}
 	want := slices.Clone(w.packet)
-	head := r.bytes(6)
+	head := append(r.class(), r.bytes(4)...)
+	class := binary.BigEndian.Uint16(head)
 	add := func(owner string, kind uint16, data []byte) {
 		w.write(owner, true)
 		want = append(append(want, owner...), w.number(kind)...)
@@ -453,8 +483,8 @@ func (r *source) set() check {
 		r.recase(name)
 		add(string(name), kind, data)
 		// The frozen code signs duplicates twice.
-		if !slices.ContainsFunc(all, func(b []byte) bool { return bytes.Equal(lower(kind, b), lower(kind, data)) }) {
-			records = append(records, dnstest.RR{Type: kind, Class: binary.BigEndian.Uint16(head),
+		if !slices.ContainsFunc(all, func(b []byte) bool { return bytes.Equal(lower(kind, class, b), lower(kind, class, data)) }) {
+			records = append(records, dnstest.RR{Type: kind, Class: class,
 				TTL: binary.BigEndian.Uint32(head[2:]), Data: data})
 		}
 		all = append(all, data)
@@ -468,7 +498,7 @@ func (r *source) set() check {
 	}
 	made := check{about: "set", packet: w.packet, want: want}
 	// The others may belong to the set after all, and the frozen code doesn't know every type.
-	if int(want[7]) == len(all) && slices.Contains(common, kind) && count <= len(labels) {
+	if int(want[7]) == len(all) && class == in && slices.Contains(common, kind) && count <= len(labels) {
 		name := owner
 		if count < len(labels) {
 			name = "\x01*"
@@ -542,9 +572,9 @@ func change_names(kind uint16, data []byte, change func([]byte)) {
 	}
 }
 
-func lower(kind uint16, data []byte) []byte {
+func lower(kind, class uint16, data []byte) []byte {
 	data = slices.Clone(data)
-	if kind != nsec {
+	if class == in && kind != nsec {
 		change_names(kind, data, lower_ascii)
 	}
 	return data
@@ -581,12 +611,13 @@ func signed(shown []byte) []byte {
 	for range binary.BigEndian.Uint16(shown[6:]) {
 		set := append(name(), shown[at:at+4]...) // with type and class
 		kind := binary.BigEndian.Uint16(shown[at:])
+		class := binary.BigEndian.Uint16(shown[at+2:])
 		size := int(binary.BigEndian.Uint32(shown[at+8:]))
 		if first == nil {
 			first, ttl = set, shown[at+4:at+8]
 		}
 		if bytes.Equal(set, first) {
-			all = append(all, lower(kind, shown[at+12:at+12+size]))
+			all = append(all, lower(kind, class, shown[at+12:at+12+size]))
 		}
 		at += 12 + size
 	}
@@ -654,6 +685,9 @@ func (r *source) damage(packet []byte) []byte {
 // judge says how a packet should be read, from the packet code of the frozen
 // tests and P5. That code can't judge everything, which known tells.
 func judge(packet []byte) (want []byte, known bool) {
+	if foreign(packet) {
+		return nil, false
+	}
 	message, err := dnstest.Unpack(packet)
 	for err != nil && strings.HasSuffix(err.Error(), " trailing bytes") {
 		// P5 ignores them.
@@ -703,6 +737,41 @@ func judge(packet []byte) (want []byte, known bool) {
 		}
 	}
 	return want, true
+}
+
+// foreign tells whether a packet has records of another class than that of the
+// internet. The frozen code checks them all by type alone.
+func foreign(packet []byte) bool {
+	if len(packet) < 12 {
+		return false
+	}
+	at := 12
+	name := func() {
+		for at < len(packet) && packet[at] != 0 && packet[at] < 64 {
+			at += 1 + int(packet[at])
+		}
+		if at < len(packet) && packet[at] >= 64 {
+			at++
+		}
+		at++
+	}
+	for range binary.BigEndian.Uint16(packet[4:]) {
+		name()
+		at += 4
+	}
+	for i := 6; i < 12; i += 2 {
+		for range binary.BigEndian.Uint16(packet[i:]) {
+			name()
+			if at+10 > len(packet) {
+				return false
+			}
+			if binary.BigEndian.Uint16(packet[at+2:]) != in && binary.BigEndian.Uint16(packet[at:]) != opt {
+				return true
+			}
+			at += 10 + int(binary.BigEndian.Uint16(packet[at+8:]))
+		}
+	}
+	return false
 }
 
 // withOptions puts the OPT record back among the additional records. It reads
@@ -1037,6 +1106,34 @@ func cases() []check {
 	add("OPT without options", join(header(0, 1), record(root, opt, nil)), join(header(0, 1), shown(root, opt, nil)))
 	add("OPT with half an option", join(header(0, 1), record(root, opt, unhex("000a 00"))), nil)
 	add("OPT with a short option", join(header(0, 1), record(root, opt, unhex("000a 0002 01"))), nil)
+
+	// Outside the class of the internet, data passes through as it is.
+	of_class := func(record []byte, owner int, class uint16) []byte {
+		record = slices.Clone(record)
+		binary.BigEndian.PutUint16(record[owner+2:], class)
+		return record
+	}
+	foreigner := func(about string, kind, class uint16, data []byte) {
+		add(fmt.Sprintf("%s of type %d in class %d", about, kind, class),
+			join(header(1, 0), of_class(record(root, kind, data), 1, class)),
+			join(header(1, 0), of_class(shown(root, kind, data), 1, class)))
+	}
+	for _, kind := range append([]uint16{250}, types...) {
+		foreigner("no data", kind, 255, nil) // RFC 2136, sections 2.4 and 2.5
+		foreigner("no data", kind, 254, nil)
+		foreigner("a pointer", kind, 3, pointer(12))
+		foreigner("capitals", kind, 3, []byte("\x01A\x00"))
+		if !slices.Equal(fields[kind], []field{rest}) && kind != 250 {
+			add(fmt.Sprintf("no data of type %d", kind), join(header(1, 0), record(root, kind, nil)), nil)
+		}
+	}
+	foreigner("an address", 1, 3, unhex("0161 00 0102"))
+	for _, class := range []uint16{0, 1, 3, 255, 4096} {
+		add(fmt.Sprintf("OPT with size %d", class), join(header(0, 1), of_class(record(root, opt, unhex("000a 0000")), 1, class)),
+			join(header(0, 1), of_class(shown(root, opt, unhex("000a 0000")), 1, class)))
+		add(fmt.Sprintf("OPT with size %d and half an option", class),
+			join(header(0, 1), of_class(record(root, opt, unhex("000a 00")), 1, class)), nil)
+	}
 
 	// The types that NSEC lists.
 	list_of := func(about, windows string, good bool) {

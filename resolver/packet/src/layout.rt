@@ -18,7 +18,23 @@ pub enum Field {
     Rest,
 }
 
-pub fn layout(kind: u16) -> &'static [Field]
+const IN: u16 = 1;
+const OPT: u16 = 41;
+
+/// The fields of data in a class. The class of an OPT record holds a size instead.
+pub fn layout_in(kind: u16, class: u16) -> &'static [Field]
+    ensures { result.now ≡ specs.layout_in kind class }
+{
+    if class == IN {
+        return layout(kind);
+    }
+    if kind == OPT {
+        return layout(kind);
+    }
+    &[Field::Rest]
+}
+
+fn layout(kind: u16) -> &'static [Field]
     ensures { result.now ≡ specs.layout kind }
 {
     match kind {

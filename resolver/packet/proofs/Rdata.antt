@@ -196,7 +196,7 @@ rdata-rdata-returns-then-size-len known = sym (data_cut_off grind_qf)
 
 pub rdata-rdata-loop-next-init : needs.rdata-rdata-loop-next-init-goal
 rdata-rdata-loop-next-init known =
-    rw (known.new-found.ensures.value, known.into_iter.ensures.value, known.layout.ensures.value)
+    rw (known.new-found.ensures.value, known.into_iter.ensures.value, known.layout_in.ensures.value)
       (joined_starts _)
 
 pub rdata-rdata-returns-in_err-here : needs.rdata-rdata-returns-in_err-here-goal

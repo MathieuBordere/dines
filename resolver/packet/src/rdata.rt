@@ -1,13 +1,12 @@
 //! The data of records.
 
-use crate::layout::{layout, Field};
+use crate::layout::{layout_in, Field};
 use crate::name::name;
 use crate::reader::{byte, bytes};
 
-/// Reads the `size` bytes of data of a record of the type `kind`, writes out compressed names, and gives the position
-/// after the data.
-pub fn rdata(kind: u16, packet: &[u8], at: usize, size: usize) -> Option<(Vec<u8>, usize)>
-    ensures { result ≡ specs.rdata kind size packet.now at }
+/// Reads the `size` bytes of data of a record, writes out compressed names, and gives the position after the data.
+pub fn rdata(kind: u16, class: u16, packet: &[u8], at: usize, size: usize) -> Option<(Vec<u8>, usize)>
+    ensures { result ≡ specs.rdata kind class size packet.now at }
 {
     if at > packet.len() || size > packet.len() - at {
         return None;
@@ -15,7 +14,7 @@ pub fn rdata(kind: u16, packet: &[u8], at: usize, size: usize) -> Option<(Vec<u8
     let end = at + size;
     let mut found = Vec::new();
     let mut here = at;
-    for next in layout(kind) {
+    for next in layout_in(kind, class) {
         here = field(*next, &packet[..end], here, &mut found)?;
     }
     if here != end {

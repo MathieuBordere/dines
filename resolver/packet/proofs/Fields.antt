@@ -7,7 +7,7 @@ from Rattle.packet.crate.proofs.Reading use
     err, joined, joined_ends, joined_nothing, joined_regroups, no_byte, ok, then_gave
 from Rattle.packet.specs.Names use most_steps, name
 from Rattle.packet.specs.Rdata use
-    are_options, counted, field, fields, is_bitmap, layout, options, rdata, rest, windows
+    are_options, counted, field, fields, is_bitmap, layout_in, options, rdata, rest, windows
 from Rattle.packet.specs.Reader use
     Read, Reader, and_then, bytes, here, number, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌,
     ◌>>◌, ◌≤?◌
@@ -104,40 +104,40 @@ pub fields_end : {packet before : List ℕ} {at : ℕ} → joined before (fields
 unfolding fields
 fields_end = joined_ends
 
-mod _ {kind size at : ℕ} {packet : List ℕ} where
+mod _ {kind class size at : ℕ} {packet : List ℕ} where
   unfolding rdata and_then if◌then◌else◌
 
-  pub data_cut_off : length packet < at + size → rdata kind size packet at ≡ none
+  pub data_cut_off : length packet < at + size → rdata kind class size packet at ≡ none
   data_cut_off is = let fits_not : at + size ≤? length packet ≡ false = grind only is in rw fits_not refl
 
   mod _ (inside : at + size ≤ length packet) where
     fits : at + size ≤? length packet ≡ true
     fits = grind only inside
 
-    pub data_damaged : fields (layout kind) (take (at + size) packet) at ≡ none → rdata kind size packet at ≡ none
+    pub data_damaged : fields (layout_in kind class) (take (at + size) packet) at ≡ none → rdata kind class size packet at ≡ none
     data_damaged is = rw (fits, is) refl
 
     mod _ {found : List ℕ} {last : ℕ}
-        (read : fields (layout kind) (take (at + size) packet) at ≡ some (found, last)) where
-      pub data_ends : last ≡ at + size → rdata kind size packet at ≡ some (found, last)
+        (read : fields (layout_in kind class) (take (at + size) packet) at ≡ some (found, last)) where
+      pub data_ends : last ≡ at + size → rdata kind class size packet at ≡ some (found, last)
       data_ends is = let same : last == at + size ≡ true = grind only is in rw (fits, read, same) refl
 
-      pub data_ends_wrong : ¬ (last ≡ at + size) → rdata kind size packet at ≡ none
+      pub data_ends_wrong : ¬ (last ≡ at + size) → rdata kind class size packet at ≡ none
       data_ends_wrong is = let other : last == at + size ≡ false = grind only is in rw (fits, read, other) refl
 
-pub data_gives : {kind size at last : ℕ} {packet found : List ℕ}
-    → rdata kind size packet at ≡ some (found, last)
+pub data_gives : {kind class size at last : ℕ} {packet found : List ℕ}
+    → rdata kind class size packet at ≡ some (found, last)
     → (at + size ≤ length packet)
-      × (fields (layout kind) (take (at + size) packet) at ≡ some (found, last))
+      × (fields (layout_in kind class) (take (at + size) packet) at ≡ some (found, last))
       × (last ≡ at + size)
 unfolding rdata and_then if◌then◌else◌
-data_gives {kind} {size} {at} {last} {packet} {found} is =
+data_gives {kind} {class} {size} {at} {last} {packet} {found} is =
     let room : (at + size ≤ length packet) ⊎ (length packet < at + size) = omega in
     elim room [
       | inl inside ↦
           let fits : at + size ≤? length packet ≡ true = grind only inside in
           let (some_found, some_last, read, more) =
-            then_gave (fields (layout kind) (take (at + size) packet) at) _ (rw fits at is) in
+            then_gave (fields (layout_in kind class) (take (at + size) packet) at) _ (rw fits at is) in
           let ends : (some_last ≡ at + size) ⊎ ¬ (some_last ≡ at + size) = omega in
           elim ends [
             | inl ends ↦

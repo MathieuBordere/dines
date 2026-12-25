@@ -1,11 +1,12 @@
 //! Names without regard to case, and the signed form of records (RFC 4034, section 6).
 
-use crate::layout::{layout, Field};
+use crate::layout::{layout_in, Field};
 use crate::message::Record;
 use crate::name::Name;
 use crate::rdata::field;
 use crate::writer::{put, TOO_MANY};
 
+const IN: u16 = 1;
 const A6: u16 = 38;
 const NSEC: u16 = 47;
 
@@ -24,7 +25,7 @@ pub fn signed_order(records: &[Record]) -> Vec<Vec<u8>>
 {
     let mut all = Vec::new();
     for record in records {
-        all.push(signed_data(record.kind, &record.rdata));
+        all.push(signed_data(record.kind, record.class, &record.rdata));
     }
     all.sort_unstable();
     without_repeats(all)
@@ -51,10 +52,13 @@ pub fn signed_form(owner: &Name, kind: u16, class: u16, ttl: u32, labels: u8, it
     Some(out)
 }
 
-/// The data of one record with its names in lowercase.
-fn signed_data(kind: u16, bytes: &[u8]) -> Vec<u8>
-    ensures { result ≡ specs.signed_data kind bytes.now }
+/// The data of one record with its names in lowercase. In other classes than IN it isn't known where they are.
+fn signed_data(kind: u16, class: u16, bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.signed_data kind class bytes.now }
 {
+    if class != IN {
+        return bytes.to_vec();
+    }
     if kind == NSEC {
         return bytes.to_vec();
     }
@@ -65,7 +69,7 @@ fn signed_data(kind: u16, bytes: &[u8]) -> Vec<u8>
         add_lower(&bytes[start..], &mut out);
         return out;
     }
-    match lowered(layout(kind), bytes) {
+    match lowered(layout_in(kind, class), bytes) {
         Some(found) => found,
         None => bytes.to_vec(),
     }

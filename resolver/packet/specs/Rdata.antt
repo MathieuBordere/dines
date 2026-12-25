@@ -1,4 +1,4 @@
--- P5 and P6: the data of records, by type.
+-- P5 and P6: the data of records, by type and class.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
 from Rattle.packet.specs.Names use name
@@ -46,6 +46,11 @@ layout kind =
     else if kind == 50 then [ Fixed 4, Counted 0, Counted 1, Bitmap 0 ] -- NSEC3
     else if kind == 51 then [ Fixed 4, Counted 0 ] -- NSEC3PARAM
     else [ Rest ]
+
+-- Outside class IN (1) every type counts as unknown (RFC 3597, section 2). Dynamic updates have empty data there, whatever
+-- the type (RFC 2136, section 2.4). The class of an OPT record (41) holds a size instead (RFC 6891, section 6.1.2).
+unfoldable pub layout_in : (kind class : ℕ) → List Field
+layout_in kind class = if class == 1 then layout kind else if kind == 41 then layout kind else [ Rest ]
 
 -- ---- What each field looks like
 
@@ -99,13 +104,13 @@ fields [] = pure []
 fields (first ∷ others) = do found ← field first; more ← fields others; pure (found ++ more)
 
 -- The data has to end exactly where the record says.
-unfoldable pub rdata : (kind size : ℕ) → Reader (List ℕ)
-rdata kind size packet at =
+unfoldable pub rdata : (kind class size : ℕ) → Reader (List ℕ)
+rdata kind class size packet at =
     if at + size ≤? length packet
-      then and_then (fields (layout kind) (take (at + size) packet) at)
+      then and_then (fields (layout_in kind class) (take (at + size) packet) at)
         (λ found end. if end == at + size then some (found, end) else none)
       else none
 
 -- Data as records have it after reading: on its own it reads as itself. So its names aren't compressed.
-abbrev pub Fits : (kind : ℕ) → List ℕ → Type 0
-Fits kind found = rdata kind (length found) found 0 ≡ some (found, length found)
+abbrev pub Fits : (kind class : ℕ) → List ℕ → Type 0
+Fits kind class found = rdata kind class (length found) found 0 ≡ some (found, length found)
