@@ -1,6 +1,6 @@
 # The trial of Rattle
 
-Drafts for step 1 of [the plan](../docs/PLAN.md). Rattle compiles all of them. `sha256` and `number` are proven, **the other programs are not**.
+Drafts for step 1 of [the plan](../docs/PLAN.md). `sha256` and `number` are proven to be right, and `echo` to be free of undefined behaviour. **`speed` is not proven.**
 
 | Folder | What it is |
 |---|---|
@@ -18,18 +18,21 @@ Drafts for step 1 of [the plan](../docs/PLAN.md). Rattle compiles all of them. `
 |---|---|---|
 | `sha256` | `bazel build //sha256` | proven: for data of less than 2^61 bytes it returns the digest that its rules define, without panics or axioms |
 | `number` | `bazel build //number` | proven: for numbers of any length, `multiply` gives the exact product and `add_multiple` the exact sum with its carry, without panics or axioms |
-| These two proofs, with 10 deliberate mistakes in the code of each | the same | all refused |
+| `echo` | `bazel build //echo` | proven: no undefined behaviour, without axioms |
+| These three proofs, with 10 deliberate mistakes in the code of each | the same | all refused, 2 of `echo`'s by its types and not by the proof |
 | Rules of SHA-256 | AnTT computes 3 known digests from them | right |
 | `curve` | AnTT with its Mathlib | accepted, with 2 axioms |
 | Logic of `sha256` | as Rust, against 301 digests | all right |
 | `speed`, and `number` with it | in Rattle on x86-64, against 260 RSA-4096 and 280 P-384 signatures, of which 2 our own | all right |
-| `echo` | in Rattle on x86-64, with `echotest`, also under the frozen tests' clock | passed |
+| `echo` | the proven program on x86-64, with `echotest`, also under the frozen tests' clock | passed |
 
 "As Rust" means that a script removed the contracts, and Rust compiled the rest.
 
-## Open goals
+## What `echo`'s proof says
 
-Only `echo` is left, and it has no proofs yet. In the first run of its `.dev` target, `checked`, `watch`, `change` and `random` had open goals, and later functions may have some too.
+- **Proven:** no undefined behaviour, for any input. That includes overflows, indices and what the system calls require.
+- **Not proven:** that it echoes, or that it never panics. `echotest` checks the first.
+- **Never panicking is in reach.** With `#![never_panics]`, only calls to the library stay open: `println!`, `eprintln!`, `SystemTime::now`, `Instant::now` and reading the arguments. Handling packets and connections has no open goals. `std::os::linux` has a `clock_gettime` that is promised not to panic, so the resolver's shell can use that.
 
 ## The group law
 
@@ -62,20 +65,11 @@ Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86
 bazel build //speed                                      # compiles, without proofs
 bazel build --output_groups=code //sha256 //number       # the same, for libraries
 bazel run //sha256:sha256.dev                            # lists the open goals
-bazel build //sha256 //number //echo                     # proves; fails while goals are open
+bazel build //sha256 //number //echo                     # proves
 go run ./vectors > vectors.txt
 bazel-bin/speed/speed < vectors.txt
 antt check curve/src/Formulas.antt
+go run ./echotest bazel-bin/echo/echo
 ```
 
-`echo` only gets a program from Bazel once it is proven. To test it before that, from Rattle's folder:
-
-```sh
-lib=../../dines/trial/bazel-bin/external/rattle+/library
-build/rattle build --unproved --crate-name echo --output echo.bin \
-    --library-crates core,os,access,heap,global,alloc,std \
-    $(for c in core os access heap global alloc std; do echo $c=$lib/$c/$c.rti; done) \
-    echo=../../dines/trial/echo/src/main.rt,core,std
-```
-
-Then, in this folder: `go run ./echotest ../../rattle/rattle/echo.bin`. With `-clock`, it also needs the program `/usr/local/bin/clock` from the Docker image `dines-test`.
+With `-clock PROGRAM`, `echotest` also makes the calendar jump. That program is `/usr/local/bin/clock` in the Docker image `dines-test`.

@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌≤◌
+from Rattle.echo.crate.given use insert-given
+from native.List use length
+
+abbrev pub insert {𝓁} : insert-given {𝓁, _}
+insert = record { loop-index = λ now. now.index ≤ length now.sources.old; }

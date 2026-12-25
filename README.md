@@ -6,7 +6,7 @@ The aim is a machine-checked proof that the program keeps its main rules. For ex
 
 The intended language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
 
-**Status:** the test suite is finished and frozen. There is no resolver yet. A [trial](trial/README.md) of Rattle comes first, of which SHA-256 and the multiplication of big numbers are proven; if it fails, the resolver will be written in Go, without these proofs.
+**Status:** the test suite is finished and frozen. There is no resolver yet. A [trial](trial/README.md) of Rattle comes first, of which all planned proofs are done; if it fails, the resolver will be written in Go, without these proofs.
 
 ## Rules
 
