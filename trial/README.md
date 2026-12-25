@@ -21,8 +21,7 @@ Drafts for step 1 of [the plan](../docs/PLAN.md). Rattle compiles all of them, b
 | `curve` | AnTT with its Mathlib | accepted, with 2 axioms |
 | Logic of `sha256` | as Rust, against 301 digests | all right |
 | `speed`, and `number` with it | in Rattle on x86-64, against 260 RSA-4096 and 280 P-384 signatures, of which 2 our own | all right |
-| `echo` | in Rattle on x86-64, with `echotest` | passed |
-| `echo` under the frozen tests' clock | as Rust on ARM with stand-ins for the system calls | passed |
+| `echo` | in Rattle on x86-64, with `echotest`, also under the frozen tests' clock | passed |
 
 "As Rust" means that a script removed the contracts, and Rust compiled the rest.
 
@@ -85,4 +84,4 @@ build/rattle build --unproved --crate-name echo --output echo.bin \
     echo=../../dines/trial/echo/src/main.rt,core,std
 ```
 
-Then, in this folder: `go run ./echotest ../../rattle/rattle/echo.bin`.
+Then, in this folder: `go run ./echotest ../../rattle/rattle/echo.bin`. With `-clock`, it also needs the program `/usr/local/bin/clock` from the Docker image `dines-test`.
