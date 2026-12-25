@@ -20,7 +20,8 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 ### 2. Cache
 - Stores answers, missing names, failures and data that failed validation, each with its own longest lifetime from the contract.
 - One block of memory, reserved at the start: 16 MB if `cache-bytes` is not set. That bounds the cache, and avoids memory that is freed but not returned to Linux.
-- Two ways to search: by name and type, and by range for NSEC and NSEC3 proofs. The second answers missing names and wildcards, also with aliases (RFC 8198).
+- The block has two parts: a ring of entries, in which new ones overwrite the oldest, and an index of their places, sorted by type, zone and name. There is no hash table, so colliding names can't slow it down. The owner approved this on 25 December 2026.
+- Two ways to search, both in that index: by name and type, and by range for NSEC and NSEC3 proofs. The second answers missing names and wildcards, also with aliases (RFC 8198).
 - Data that a client fetched with checking disabled is kept apart.
 - **Proven:** never returns expired data, nothing outlives its signature, memory stays within `cache-bytes`, less trusted data never replaces more trusted data, and unchecked data never reaches a client that wants it checked.
 

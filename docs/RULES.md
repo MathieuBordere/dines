@@ -51,7 +51,7 @@ Time is the calendar in whole seconds, at the moment the question arrived.
 - **R1.** A packet only counts as the reply to a query if all of these match: address and port on both sides, ID, name, type and class (RFC 5452, section 9.1). It must also be marked as a reply, be an ordinary query by its opcode, and hold exactly one question. Anything else is skipped, and the query stays open.
 - **R2.** From a server that was asked about a zone, only records at or below that zone are used.
 - **R3.** A referral only counts if it leads to a zone below the current one, and at or above the name that is looked up.
-- **R4.** Of an answer, only the records that were asked for are used, the aliases that lead from the name to them, and the signatures and proofs for these.
+- **R4.** Of an answer, only the records that were asked for are used, the aliases that lead from the name to them, and the signatures and proofs for these. Only records of class IN are used, remembered or passed on.
 - **R5.** An alias that belongs to a DNAME record is worked out by the resolver itself. The server's version is not used (RFC 6672, section 5.3.1).
 - **R6.** No query goes to an address that the contract forbids, except to a configured `root-server`. An IPv4 address written as IPv6 is judged as the IPv4 address.
 - **R7.** With minimisation on, a server first gets a name with one label more than its zone. It only gets more after it answered that no other zone starts there. Names with very many labels may grow by several labels at a time, to stay within the limits (RFC 9156, section 2.3).
