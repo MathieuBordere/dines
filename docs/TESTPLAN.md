@@ -16,8 +16,9 @@ Add `-run REGEXP` to select tests and `-v` for details, including every query th
 
 | Group | Checks |
 |---|---|
-| `scenario` (173) | Referrals, glue, CNAME and DNAME, lame servers, retries, QNAME minimisation, DNSSEC; [imported](../testdata/scenarios/README.md) from Deckard and Unbound |
+| `scenario` (164) | Referrals, glue, CNAME and DNAME, lame servers, retries, QNAME minimisation, DNSSEC; [imported](../testdata/scenarios/README.md) from Deckard and Unbound |
 | `attack` (35) | Spoofed replies, poisoned records, ghost domains, missing or forged signatures, NXNSAttack, KeyTrap, costly NSEC3, silent and broken servers |
+| `proof` (12) | Real and flawed proofs that a domain is unsigned, with NSEC and NSEC3; missing keys |
 | `client` (17) | UDP and TCP, truncation, EDNS, access list, damaged and unusual questions, special names, configuration, start and stop |
 | `format` (3) | Any record type, any name, compressed data |
 | `cache` (10) | Lifetimes, missing names, failures, bad signatures, memory limit |
@@ -28,7 +29,7 @@ Add `-run REGEXP` to select tests and `-v` for details, including every query th
 ## In scope
 
 - IPv4 and IPv6, UDP and TCP, EDNS(0)
-- DNSSEC validation with NSEC and NSEC3; RSA, ECDSA and Ed25519 signatures, and DSA only when switched on
+- DNSSEC validation with NSEC and NSEC3; RSA, ECDSA and Ed25519 signatures
 - LAN-only access and special-use names such as `localhost`
 
 ## Out of scope
@@ -37,7 +38,7 @@ Add `-run REGEXP` to select tests and `-v` for details, including every query th
 - DoT, DoH and DoQ
 - Serving expired answers when servers are down
 - Automatic trust anchor rollover: a new root key needs a config change, and is logged every day until then
-- GOST and Ed448 signatures, which are treated as unsupported
+- DSA, GOST and Ed448 signatures, which are treated as unsupported
 
 Imported scenarios that depend on these are left out. The [overview](../testdata/scenarios/README.md) lists each one with its reason.
 
@@ -48,7 +49,7 @@ A wrong test is expensive once frozen, so before freezing:
 1. Imported scenarios stay byte-for-byte identical to the originals, with licence notices.
 2. The harness library has its own tests: `go test ./internal/...`.
 3. Every test must pass on Unbound or Knot Resolver, through adapters that follow the contract (`cmd/reference`).
-4. Every `client`, `format`, `cache`, `rootkey`, `transport` and `load` case must fail on a resolver with a matching mistake, either deliberate (`internal/faults`) or made by one of the references.
+4. Every `proof`, `client`, `format`, `cache`, `rootkey`, `transport` and `load` case must fail on a resolver with a matching mistake, either deliberate (`internal/faults`) or made by one of the references.
 5. A resolver that believes everything and has no limits must fail every attack. Two can't tell: the honest world, and very long names, which only hurt a resolver that asks label by label.
 
 ## Where the references fail
@@ -69,6 +70,7 @@ Our resolver must pass all of these. For scenarios, see their [overview](../test
 | `cache/TTL-0…`, `cache/missing-names-are-remembered-for-the-SOA-minimum` | Knot | Keeps both for longer |
 | `cache/a-dead-zone…` | Knot | Asks again for every question |
 | `transport/forgeries…` | Knot | Gives up after a packet with a cut-off header |
+| `scenario/dsa_unsigned` | Knot | Rejects the domain instead of treating it as unsigned |
 | `rootkey/an-unreachable-root…` | Knot | Does not recover in time |
 
 ## Freezing

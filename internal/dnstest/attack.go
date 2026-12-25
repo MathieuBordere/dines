@@ -56,7 +56,7 @@ func Cases() []Case {
 		cases []Case
 	}{
 		{"client", ClientCases}, {"format", FormatCases}, {"cache", CacheCases}, {"rootkey", RootKeyCases},
-		{"transport", TransportCases}, {"attack", Attacks}, {"load", LoadCases},
+		{"transport", TransportCases}, {"proof", ProofCases}, {"attack", Attacks}, {"load", LoadCases},
 	} {
 		for _, c := range g.cases {
 			c.Name = g.name + "/" + strings.ReplaceAll(c.Name, " ", "-")

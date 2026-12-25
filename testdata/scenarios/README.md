@@ -2,12 +2,12 @@
 
 | Directory | Scenarios | Source |
 |---|---|---|
-| `deckard/` | 170 | [Deckard](https://gitlab.nic.cz/knot/deckard), commit `e51f539570a2ccfd9d32e01281ade6fdbc76d185`, `sets/resolver`, unchanged |
+| `deckard/` | 162 | [Deckard](https://gitlab.nic.cz/knot/deckard), commit `e51f539570a2ccfd9d32e01281ade6fdbc76d185`, `sets/resolver`, unchanged |
 | `unbound/` | 1 | [Unbound](https://github.com/NLnetLabs/unbound), commit `e1a99ed`, `testdata`, unchanged |
-| `own/` | 2 | Written for this project |
+| `own/` | 1 | Written for this project |
 
 A scenario is only used if a real resolver passes it through our harness; see
-the [test plan](../../docs/TESTPLAN.md). Unbound 1.26.3 (built with DSA) and Knot Resolver
+the [test plan](../../docs/TESTPLAN.md). Unbound 1.26.3 and Knot Resolver
 5.7.5 are the references.
 
 ## Where the references disagree
@@ -35,15 +35,23 @@ Knot Resolver passes these and Unbound does not, so they fix a choice for us.
 
 ## DSA
 
-Eight scenarios have a DSA trust anchor and expect a rejection. On their own they
-would also pass if every DSA signature were refused, so `own/dsa_valid` and
-`own/dsa_forged` check both outcomes. Only these ten run with `allow-dsa yes`.
+We do not support DSA, so a domain signed only with it counts as unsigned;
+`own/dsa_unsigned` checks that. `val_adcopy` has a DSA trust anchor as well, but
+its expected answers hold either way.
 
 ## Left out
 
 | Scenario | Reason |
 |---|---|
 | `val_anchor_nx_nosig` | Deckard changed the expected answer to accept an unproven "does not exist" for a domain with its own trust anchor. We use the original from Unbound, which rejects it. |
+| `val_positive_nosigs` | Signed with DSA. Replaced by `attack/signatures-stripped`. |
+| `val_secds_nosig` | Signed with DSA. Replaced by `attack/signatures-stripped`. |
+| `val_faildnskey` | Signed with DSA. Replaced by `proof/keys-that-cannot-be-fetched`. |
+| `val_nokeyprime` | Signed with DSA. Replaced by `proof/a-root-without-keys`. |
+| `val_deleg_nons` | Signed with DSA. Replaced by `proof/NSEC-a-proof-without-NS`. |
+| `val_nsec3_nods_badsig` | Signed with DSA. Replaced by `proof/NSEC3-a-proof-with-a-bad-signature`. |
+| `val_nsec3_nods_soa` | Signed with DSA. Replaced by `proof/NSEC3-a-proof-from-the-child`. |
+| `val_nsec3_entnodata_optout_badopt` | Signed with DSA. Replaced by `proof/NSEC3-a-span-without-opt-out`. |
 | `fwd_val_cname_sibling` | needs a feature that is out of scope: forwarding |
 | `iter_cycle_noh` | needs a feature that is out of scope: switching off glue checks |
 | `iter_minmaxttl` | needs a feature that is out of scope: configurable TTL limits |

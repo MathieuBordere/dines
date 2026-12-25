@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,13 +72,12 @@ type option struct {
 
 // options returns the switches, all in the sense used by the file.
 func (c *ScenarioConfig) options() []option {
-	v4, v6, minimise, private, dsa := !c.NoIPv4, !c.NoIPv6, !c.NoMinimisation, !c.NoPrivate, slices.ContainsFunc(c.TrustAnchors, usesDSA)
+	v4, v6, minimise, private := !c.NoIPv4, !c.NoIPv6, !c.NoMinimisation, !c.NoPrivate
 	return []option{
 		{key: "ipv4", standard: true, value: v4},
 		{key: "ipv6", standard: true, value: v6},
 		{key: "qname-minimisation", standard: true, value: minimise},
 		{key: "allow-private-servers", value: private},
-		{key: "allow-dsa", value: dsa},
 	}
 }
 
@@ -88,14 +86,6 @@ func yesNo(b bool) string {
 		return "yes"
 	}
 	return "no"
-}
-
-// usesDSA reports whether a trust anchor in the form "name ttl class DS tag
-// algorithm ..." relies on DSA.
-func usesDSA(anchor string) bool {
-	f := strings.Fields(anchor)
-	i := slices.Index(f, "DS")
-	return i >= 0 && len(f) > i+2 && (f[i+2] == "3" || f[i+2] == "DSA")
 }
 
 // ParseProgramConfig reads a configuration file. Only the adapters for the
@@ -131,11 +121,11 @@ func ParseProgramConfig(r io.Reader) (c ScenarioConfig, listen netip.AddrPort, e
 			c.InsecureDomains = append(c.InsecureDomains, value)
 		case "cache-bytes":
 			c.CacheBytes, bad = strconv.ParseInt(value, 10, 64)
-		case "allow-dsa", "ipv4", "ipv6", "qname-minimisation", "allow-private-servers":
+		case "ipv4", "ipv6", "qname-minimisation", "allow-private-servers":
 			if value != "yes" && value != "no" {
 				bad = errors.New("expected yes or no")
-			} else if off := switches[key]; off != nil {
-				*off = value == "no"
+			} else {
+				*switches[key] = value == "no"
 			}
 		default:
 			bad = errors.New("unknown setting")

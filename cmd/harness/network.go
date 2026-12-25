@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"os/exec"
+	"sync"
 
 	"github.com/MathieuBordere/recurse/internal/dnstest"
 )
@@ -80,12 +81,17 @@ func serveUDP(ctx context.Context, n dnstest.Network, at netip.AddrPort, udp *ne
 	}
 }
 
+// elsewhere keeps packets that want the same source address from colliding.
+var elsewhere sync.Mutex
+
 // send delivers a packet, from another address if it asks for one.
 func send(udp *net.UDPConn, p dnstest.Packet, to netip.AddrPort) {
 	if !p.From.IsValid() {
 		udp.WriteToUDPAddrPort(p.Data, to)
 		return
 	}
+	elsewhere.Lock()
+	defer elsewhere.Unlock()
 	other, err := net.DialUDP("udp", net.UDPAddrFromAddrPort(p.From), net.UDPAddrFromAddrPort(to))
 	if err != nil {
 		panic(err)

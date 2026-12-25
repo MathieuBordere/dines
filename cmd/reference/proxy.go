@@ -187,6 +187,10 @@ func (p *proxy) answer(network string, from netip.Addr, query []byte) []byte {
 		if q.EDNS != nil && m.EDNS != nil {
 			m.EDNS.Options = q.EDNS.Options
 		}
+	case "demand-signatures":
+		if m.Flags&dnstest.FlagAD == 0 {
+			m.Rcode, m.Answer = dnstest.RcodeServFail, nil
+		}
 	case "always-authentic":
 		m.Flags |= dnstest.FlagAD
 	case "drop-unknown-types":

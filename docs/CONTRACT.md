@@ -22,10 +22,11 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 | `trust-anchor` | DS or DNSKEY record, such as `. IN DS 20326 8 2 E06D…`; repeatable | No validation |
 | `insecure-domain` | Domain below which nothing is validated; repeatable | None |
 | `allow-private-servers` | `yes` to query name servers at private addresses | `no` |
-| `allow-dsa` | `yes` to accept DSA signatures, instead of treating such zones as unsigned | `no` |
 | `ipv4`, `ipv6` | `no` to never query name servers that way | `yes` |
 | `qname-minimisation` | `no` to send full names to every server | `yes` |
 | `cache-bytes` | Memory for the cache | Up to the resolver |
+
+Domains signed only with algorithms that the resolver does not support, such as DSA, count as unsigned. RSA, ECDSA (P-256 and P-384) and Ed25519 are required.
 
 ## Clock
 

@@ -24,7 +24,7 @@ import (
 )
 
 // scenarioCount guards against scenarios going missing.
-const scenarioCount = 173
+const scenarioCount = 164
 
 // references are the resolvers that check the tests themselves. Each test must
 // pass on at least one of them.

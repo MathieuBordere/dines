@@ -1,11 +1,11 @@
-# Debian builds Unbound without DSA, which some scenarios need.
+# The checks were made with this version of Unbound.
 FROM debian:trixie-slim AS unbound
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc make libc6-dev libssl-dev libexpat1-dev
 WORKDIR /src
 RUN curl -sfLO https://nlnetlabs.nl/downloads/unbound/unbound-1.26.3.tar.gz \
 	&& echo "9a5d920d9bfbfda561a9e14fad286f3d76906d037c5a152c75c895539da5df04  unbound-1.26.3.tar.gz" | sha256sum -c \
 	&& tar xzf unbound-1.26.3.tar.gz --strip-components 1 \
-	&& ./configure --prefix=/usr --enable-dsa --disable-shared && make -j4 && make install DESTDIR=/out
+	&& ./configure --prefix=/usr --disable-dsa --disable-shared && make -j4 && make install DESTDIR=/out
 COPY clock.c .
 RUN gcc -static -O2 -Wall -Werror -o /out/clock clock.c
 

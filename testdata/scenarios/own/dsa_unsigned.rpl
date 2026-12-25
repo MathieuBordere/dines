@@ -5,7 +5,7 @@
 	stub-addr: 192.0.2.1
 CONFIG_END
 
-SCENARIO_BEGIN A valid DSA signature in RFC 2536 format is accepted
+SCENARIO_BEGIN A domain signed only with DSA counts as unsigned
 
 RANGE_BEGIN 0 100
 	ADDRESS 192.0.2.1
@@ -55,7 +55,7 @@ ENTRY_END
 STEP 10 CHECK_ANSWER
 ENTRY_BEGIN
 MATCH flags rcode question answer
-REPLY QR RD RA AD DO NOERROR
+REPLY QR RD RA DO NOERROR
 SECTION QUESTION
 www.example. IN A
 SECTION ANSWER
