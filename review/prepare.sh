@@ -36,4 +36,4 @@ $bazel //... >"$state/build" 2>&1 || status=$?
 grep -v '^  bazel-bin/' "$state/build" | tail -n 40
 echo "Exit status $status."
 [ "$status" = 0 ] || exit 1
-echo "You can run the same command, also after changing code to see whether its proof fails. Undo such changes with git checkout."
+echo "You can run the same command, also after changing code to see whether its proof fails. .git is read-only in the sandbox, so undo such changes with: git show HEAD:./PATH >PATH"
