@@ -96,6 +96,7 @@ Revoked and zone-signing keys, and a root that can't be reached, are not reporte
 
 - A client gets an answer within 15 seconds, if only SERVFAIL.
 - One question causes at most 150 outgoing queries: at most 80 if every label of the name has its own referral, and at most 50 if one zone holds all labels.
+- Identical questions that arrive together are looked up once. When 200 clients ask for the same new name at the same time, at most 5 queries for it go out. This also makes forged replies harder to land (RFC 5452, section 5).
 - 300 open questions about a silent or slow domain do not delay others: those are answered within 2 seconds.
 - 20,000 questions that the cache can answer, 50 at a time, take at most 15 seconds.
 - One question costs at most 1 second of processor time, however many keys and signatures the servers send, also if all key tags differ. Ten questions that lead to costly NSEC3 proofs together cost no more than that either.
