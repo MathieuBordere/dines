@@ -1,66 +1,79 @@
 # Plan
 
-Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: proposal, for review.
+Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: proposal, for review. The Rattle compiler is being built.
 
 ## Design
-- **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) makes all decisions. It gets the time, random numbers and incoming packets as input, and returns what to send. That makes it provable without a model of the network.
-- **The shell** (network, operation) moves packets, reads the clock and enforces time limits. It is small, and mostly tested.
-- Components only meet through small interfaces with contracts, so each can be proven and replaced on its own.
+- **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) is one function: a state and an event go in, a new state and a list of actions come out. Time, random numbers and packets are part of the event. That makes it provable without a model of the network.
+- **One thread.** The shell (network, operation) runs a single event loop without blocking calls. Data races can't exist, and one thread is enough: Unbound passes the load tests with one.
+- **Work in small portions.** Expensive checks, such as many signatures, are cut into bounded pieces, so that one question never holds up the others.
+- **Written to be proven.** Bounded loops and explicit limits from the start, no open-ended recursion.
+- **x86-64 only.** Rattle's proofs only cover x86-64 Linux, and the tests need the same processor as the program. Building and testing happen on the home server, not on the ARM Mac.
 
 ## Components
 
 ### 1. Packets
 - Reads and writes messages, names and records, including compression, EDNS and all DNSSEC records. Unknown record types pass through unchanged.
-- Produces the exact form of records that signatures cover, and the DNSSEC order of names.
+- Produces the exact form of records that signatures cover. Names inside records become lowercase only for the types that require it, so not for NSEC (RFC 4034, section 6.2; RFC 6840, section 5.1).
+- Never writes compressed names in newer record types, and only accepts them where RFC 3597 allows it.
 - **Proven:** never crashes or reads outside a packet, always finishes, and reads back what it wrote.
 
 ### 2. Cache
 - Stores answers, missing names, failures and data that failed validation, each with its own longest lifetime from the contract.
-- Marks how far each entry can be trusted. Throws out old entries when full.
-- **Proven:** never returns expired data, nothing outlives its signature, memory stays within `cache-bytes`, and less trusted data never replaces more trusted data.
+- One block of memory, reserved at the start. That bounds the cache, and avoids memory that is freed but not returned to Linux.
+- Two ways to search: by name and type, and by range for NSEC and NSEC3 proofs. The second answers missing names and wildcards, also with aliases (RFC 8198).
+- Data that a client fetched with checking disabled is kept apart.
+- **Proven:** never returns expired data, nothing outlives its signature, memory stays within `cache-bytes`, less trusted data never replaces more trusted data, and unchecked data never reaches a client that wants it checked.
 
 ### 3. Resolving
-- One state machine per question: find the closest known servers, send a minimal name, follow referrals and aliases, and try another server on failure.
-- Merges identical questions. Keeps count of queries, time and aliases.
+- One state machine per question: find the closest known servers, send a minimal name, follow referrals, CNAME and DNAME, and merge identical questions.
+- Tries another server after a failure or a wrong signature, and one that failed before when no other works. Skips damaged and forged packets, and keeps waiting for the real reply.
+- Answers special names itself: `localhost`, `invalid`, `onion` and the reverse zones of private networks.
 - **Proven:** every question ends within its limits, a reply only counts if it matches an open query, servers are only believed about names in their own zone, and forbidden addresses are never queried.
 
 ### 4. DNSSEC
 - Builds the chain from a trust anchor through DS and DNSKEY records to the answer. Checks NSEC and NSEC3 proofs, wildcards and expiry dates.
-- Labels each result secure, insecure or bogus. Limits the number of signatures and hashes per question. Answers from cached proofs (RFC 8198).
-- **Proven:** "secure" only with a complete, valid chain or proof, "insecure" only if the parent proves it or the configuration says so, and the work limits hold.
+- Labels each result secure, insecure or bogus. Limits all signatures and hashes per question, whatever their key tags.
+- **Proven:** "secure" only with a complete, valid chain or proof. "Insecure" only if the parent proves that there is no DS record, if all DS records use unsupported algorithms or digests, or if the configuration says so. NSEC3 proofs that are too costly are never secure.
 
 ### 5. Crypto
 - SHA-1, SHA-256, SHA-384 and SHA-512; RSA; ECDSA P-256 and P-384; Ed25519. It only checks signatures, so there are no secrets that timing could leak.
-- Built on one shared big-number library. Tested with the standards' examples and Project Wycheproof's tricky signatures first.
-- **Proven:** accepts a signature exactly when its standard does, including every check on keys and padding.
+- Built on one shared big-number library. Tested with the standards' examples and Project Wycheproof's tricky signatures.
+- **Proven first:** never crashes, always finishes, the hashes match their standard, big-number arithmetic is right, and every check on lengths, ranges, padding and keys is made.
+- **Proven last:** a signature is accepted exactly when the standard's formulas accept it. Rattle's library already has the group law for curves like P-256 and P-384, which saves much of that work; I found none for Ed25519. If this costs too much, the owner decides whether tests are enough for a curve.
 
 ### 6. Network
-- UDP and TCP for clients, and towards name servers. A new random port and ID for each query, from the kernel's random generator. Access list, truncation, large replies over TCP.
-- Slow clients or servers never hold up others.
-- **Proven:** no data races, and clients outside the access list get no answer.
+- UDP and TCP over IPv4 and IPv6, for clients and towards name servers. A new random port and ID for each query, from the kernel's random generator. Access list, truncation, large replies over TCP.
+- Wakes at least once a second to read the calendar. Timeouts use the monotonic clock.
+- **Proven:** clients outside the access list get no answer, and limits on open connections and questions hold.
 
 ### 7. Operation
-- Reads the configuration, writes the log, warns daily about unknown root keys, and starts and stops cleanly. Follows the calendar when it jumps.
+- Reads the configuration, writes the log, warns daily about unknown root keys, and starts and stops cleanly.
 - **Proven:** never crashes on any configuration. The rest is only tested.
 
 ## Order
-1. **Trial:** build Rattle, then write and prove a small version of the cache. *Result: a decision to continue or switch to Go, based on effort, proof time and speed.*
-2. **Rules:** write what each component guarantees, in plain language next to the formal version, with the RFC sections. *Result: rules that the owner approved; proofs rely on nothing else.*
-3. **Working resolver:** packets, resolving, cache and network first, then DNSSEC and crypto, then operation. Crypto speed is measured here. *Result: all frozen tests pass, nothing proven beyond the trial.*
-4. **Proofs of the core:** packets, cache, resolving, DNSSEC. The proofs of DNSSEC take the crypto as given for now. *Result: the main rules hold, assuming the crypto is right.*
-5. **Proofs of the crypto:** hashes, RSA, ECDSA, Ed25519. *Result: that assumption is gone.*
-6. **Proofs of the shell, and the whole program:** one theorem that joins the parts, with a list of everything it still assumes.
-7. **Use:** a comparison with Unbound on real domains, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
+1. **Trial, aimed at what could fail:**
+   - A static program that echoes UDP and TCP, reads both clocks and stops on SIGTERM, run by the test harness's clock.
+   - SHA-256 and big-number multiplication, both proven.
+   - The speed of RSA-4096 and P-384 checks, not proven yet.
 
-The frozen tests run after every step. If one looks wrong, work stops until the owner decides. The total is roughly 20 hours of Claude's working time, give or take a factor of 3, plus waiting for builds and proofs.
+   *Result: a decision to continue or switch to Go, and a real estimate of the effort.*
+2. **Rules:** write what each component guarantees, in plain language next to the formal version, with the RFC sections. This also settles unclear cases, such as Ed25519's edge cases. *Result: rules that the owner approved; proofs rely on nothing else.*
+3. **Resolver with its proofs:** packets, cache, resolving, then DNSSEC. Each is proven as it is written, because code that was only written to pass tests is hard to prove later. Crypto gets its first group of proofs. *Result: all frozen tests pass, and the main rules hold if the crypto is right.*
+4. **The rest of the crypto proofs:** RSA, ECDSA, Ed25519. *Result: that condition is gone.*
+5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes.
+6. **Use:** a comparison with Unbound on real domains, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
+
+From step 3 on, the frozen tests of the finished parts run after every change. If one looks wrong, work stops until the owner decides.
+
+**Effort:** the first guess was 20 hours of Claude's working time, give or take a factor of 3. A reviewer expects the crypto proofs alone to take far more. Nobody has measured it yet, so the trial's estimate replaces this one.
 
 ## Limits and risks
 - **Not proven:** that it always finds an existing answer, its speed, and running out of memory outside the cache. The tests cover these.
 - **Still trusted:** Rattle's own tools and known holes, its model of Linux and the processor, and our own rules.
-- **Rattle is an unmaintained research preview,** "not for production". The trial shows early whether it is workable.
-- **Slow crypto** could break the contract's limits. That shows in step 3, before we spend time proving it.
+- **Rattle is an unmaintained research preview,** "not for production".
+- **Slow crypto** could break the contract's limits. The trial measures it.
 - **Wrong rules** are the biggest risk for DNSSEC, whose rules are spread over many RFCs. The tests check them independently.
 
-## Open decisions
-- Write our own packet parser (proposed), or use the third-party `rattle-dns`, which lists no DNSSEC records?
-- Is Go the right fallback if the trial fails?
+## Decisions
+- **Our own packet parser,** because of the rule to use only the standard library. The third-party `rattle-dns` lists no DNSSEC records either.
+- **Go is the fallback.** Its standard library has all the crypto and makes static programs. It needs `//go:debug rsa1024min=0` for the short RSA keys in the scenarios, and a limit on its memory.
