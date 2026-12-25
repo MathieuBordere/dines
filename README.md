@@ -1,11 +1,16 @@
 <h1><img src="docs/logo.svg" alt="dines" width="264"></h1>
 
-A recursive, DNSSEC-validating DNS resolver written from scratch, for a home network.
+An attempt at a formally verified DNS resolver: recursive, DNSSEC-validating, written from scratch, for a home network.
 
-**Status:** the test suite is finished and frozen. There is no resolver yet, and its language is still open.
+The aim is a machine-checked proof that the program keeps its main rules. For example, it never crashes on a packet, never returns expired data, and only calls an answer secure if the chain of signatures is complete and valid. The [plan](docs/PLAN.md) lists what will be proven for each part, and what won't.
+
+The intended language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
+
+**Status:** the test suite is finished and frozen. There is no resolver yet, and nothing is verified. A [trial](trial/README.md) of Rattle comes first; if it fails, the resolver will be written in Go, without these proofs.
 
 ## Rules
 
+- Proofs show that the program follows its written rules, not that the rules are right. So the owner approves the rules, and the tests check them independently.
 - The resolver uses only the standard library of its language.
 - The tests were written first and are frozen, so the resolver has to fit the tests and not the other way around. If a frozen test looks wrong, work stops until the owner decides.
 
@@ -13,6 +18,7 @@ A recursive, DNSSEC-validating DNS resolver written from scratch, for a home net
 
 | | |
 |---|---|
+| [Plan](docs/PLAN.md) | The design, what will be proven, and in which order |
 | [Contract](docs/CONTRACT.md) | What the resolver must do, and how the tests start and configure it |
 | [Test plan](docs/TESTPLAN.md) | What is tested, how the tests themselves are checked, and what is frozen |
 | [Environment](docs/ENVIRONMENT.md) | Where the resolver will run |
@@ -20,7 +26,7 @@ A recursive, DNSSEC-validating DNS resolver written from scratch, for a home net
 
 ## Running the tests
 
-This needs Docker and Go. The tests run in containers without a network, against a simulated internet.
+This needs Docker and Go, because the test suite is written in Go. The resolver can be in any language. The tests run in containers without a network, against a simulated internet.
 
 ```sh
 ./test.sh -resolver PROGRAM              # test a resolver
@@ -30,7 +36,7 @@ This needs Docker and Go. The tests run in containers without a network, against
 ./frozen.sh                              # check that nothing frozen has changed
 ```
 
-Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux program for the processor of the Docker host, in any language. The full suite takes about 7 minutes on the two reference resolvers.
+Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux program for the processor of the Docker host. The full suite takes about 7 minutes on the two reference resolvers.
 
 ## Layout
 
@@ -42,6 +48,7 @@ Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux pro
 | `cmd/reference` | Makes Unbound and Knot Resolver follow the contract | Yes |
 | `docker` | The container image, and the program that simulates the calendar | Yes |
 | `testdata/scenarios` | Tests from Deckard and Unbound | Yes |
+| `trial` | Drafts that try out Rattle | No |
 | `docs` | The documents above; the contract and the test plan are frozen | Partly |
 
 ## Licences
