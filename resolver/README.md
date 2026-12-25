@@ -16,7 +16,7 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 
 **Tested:** the specifications themselves, because a proof can't tell whether they are right. `packettest` makes random messages with every type of record that has names or checks, damages others, and compares with the packet code of the frozen tests. It also has cases for single rules. It checks every byte that `write` gives, and lets the frozen code read those packets. The signed forms are compared with a second version in Go, and with signatures that the frozen code makes.
 
-**Choices that the rules leave open,** for the owner to approve:
+**Choices that the rules leave open.** The owner approved them on 25 December 2026:
 
 - **A name may have at most 256 labels and pointers in a packet,** its end included. The longest name has 127 labels, so honest packets stay far below that. Without a limit, a packet of 64 KB could cost about 67 million steps, instead of 3 million.
 - **DNAME and KX records are checked as well,** though P5 doesn't list them. Both have a name, which may not be compressed.
