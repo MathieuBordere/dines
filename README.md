@@ -50,6 +50,7 @@ Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux pro
 | `docker` | The container image, and the program that simulates the calendar | Yes |
 | `testdata/scenarios` | Tests from Deckard and Unbound | Yes |
 | `trial` | Drafts that try out Rattle | No |
+| `review` | Lets another AI review commits | No |
 | `docs` | The documents above; the contract and the test plan are frozen | Partly |
 
 ## Licences

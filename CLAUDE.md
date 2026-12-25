@@ -21,6 +21,18 @@ Read [README.md](README.md) first, then the [plan](docs/PLAN.md). [trial/README.
 - `./test.sh` needs Docker, Go and a resolver for the processor of the Docker host. Rattle only makes programs for x86-64 Linux.
 - Tests that depend on time run in seconds, because `docker/clock.c` simulates the calendar.
 
+## Reviews
+
+After each finished piece, and before you report it as done:
+
+1. Run `./frozen.sh` and the tests that matter, and commit.
+2. Run `review/review.sh`. Google's `agy` reviews the commits since the last review, and remembers the earlier ones. The first time it needs a BASE commit.
+3. Try to reproduce every finding. Findings can be wrong, and so can their citations: read the RFC yourself.
+4. Fix it, or refute it with a reason. Add refuted ones that could come back to `review/REJECTED.md`. Commit.
+5. Write the answers to a file outside the repository, one line per finding, and run `review/review.sh -note FILE`.
+
+Stop after three rounds. Tell the owner what was found, what was fixed, what was refuted and why, and what you still disagree on. Findings about frozen files or approved decisions always go to the owner first.
+
 ## Style
 
 - Keep all prose short, in documents, comments and commits.

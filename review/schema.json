@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "replies", "findings"],
+  "properties": {
+    "summary": { "type": "string", "description": "What you checked, what you could not check, and your overall judgement, in a few sentences" },
+    "replies": {
+      "type": "array",
+      "description": "One for each of your earlier findings that the author answered in this message",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "reason"],
+        "properties": {
+          "id": { "type": "string" },
+          "verdict": { "enum": ["settled", "still open"] },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "New findings only, the most serious first. May be empty",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "severity", "file", "line", "claim", "evidence", "suggestion"],
+        "properties": {
+          "id": { "type": "string", "description": "F1, F2 and so on, never reused within this conversation" },
+          "severity": { "enum": ["blocker", "major", "minor"] },
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "claim": { "type": "string", "description": "What is wrong, and what goes wrong because of it" },
+          "evidence": { "type": "string", "description": "A quote, a command with its output, or an RFC section with its text" },
+          "suggestion": { "type": "string" }
+        }
+      }
+    }
+  }
+}
