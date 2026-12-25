@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MathieuBordere/recurse/internal/dnstest"
+	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
 // proxy stands between the clients and a reference resolver, and makes at most

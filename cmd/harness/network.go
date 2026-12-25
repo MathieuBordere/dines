@@ -13,7 +13,7 @@ import (
 	"os/exec"
 	"sync"
 
-	"github.com/MathieuBordere/recurse/internal/dnstest"
+	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
 // listen serves an address of the simulated internet on port 53, until the

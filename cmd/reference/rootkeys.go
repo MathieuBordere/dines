@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/MathieuBordere/recurse/internal/dnstest"
+	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
 // watchRootKeys adds the daily check of the root's keys, which the reference

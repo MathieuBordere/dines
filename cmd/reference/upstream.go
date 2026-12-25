@@ -10,7 +10,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/MathieuBordere/recurse/internal/dnstest"
+	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
 // upstream stands between a reference resolver and the server of evil.net, to

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/MathieuBordere/recurse/internal/dnstest"
+	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
 func yesNo(b bool) string {

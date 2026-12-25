@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/MathieuBordere/recurse/internal/faults"
+	"github.com/MathieuBordere/dines/internal/faults"
 )
 
 // faultTests returns a test per fault, which passes if the case notices it.

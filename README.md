@@ -1,4 +1,4 @@
-# recurse
+# dines
 
 A recursive, DNSSEC-validating DNS resolver written from scratch, for a home network.
 

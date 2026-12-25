@@ -23,7 +23,7 @@ fi
 arch=$(docker info --format '{{.Architecture}}' | sed 's/aarch64/arm64/; s/x86_64/amd64/')
 (cd "$repo" && GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -o "$build/" ./cmd/harness ./cmd/reference)
 cp -r "$repo/docker/Dockerfile" "$repo/docker/clock.c" "$repo/testdata/scenarios" "$build/"
-docker build -q -t recurse-test "$build" >/dev/null
+docker build -q -t dines-test "$build" >/dev/null
 
 # The tests mostly wait, so more parts than processors is fine.
 parts=${PARTS:-16}
@@ -33,7 +33,7 @@ i=0
 while [ "$i" -lt "$parts" ]; do
 	docker run --rm --network none --cap-add NET_ADMIN \
 		--sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
-		${mount:+-v "$mount:/resolver:ro"} recurse-test -shard "$i/$parts" "$@" > "$build/out.$i" 2>&1 &
+		${mount:+-v "$mount:/resolver:ro"} dines-test -shard "$i/$parts" "$@" > "$build/out.$i" 2>&1 &
 	pids="$pids $!"
 	i=$((i + 1))
 done

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MathieuBordere/recurse/internal/dnstest"
+	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
 // scenarioCount guards against scenarios going missing.
