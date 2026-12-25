@@ -1,6 +1,17 @@
+# Debian builds Unbound without DSA, which some scenarios need.
+FROM debian:trixie-slim AS unbound
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc make libc6-dev libssl-dev libexpat1-dev
+WORKDIR /src
+RUN curl -sfLO https://nlnetlabs.nl/downloads/unbound/unbound-1.26.3.tar.gz \
+	&& echo "9a5d920d9bfbfda561a9e14fad286f3d76906d037c5a152c75c895539da5df04  unbound-1.26.3.tar.gz" | sha256sum -c \
+	&& tar xzf unbound-1.26.3.tar.gz --strip-components 1 \
+	&& ./configure --prefix=/usr --enable-dsa --disable-shared && make -j4 && make install DESTDIR=/out
+COPY clock.c .
+RUN gcc -shared -fPIC -O2 -Wall -Werror -o /out/clock.so clock.c
+
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends unbound iproute2 libfaketime \
-	&& ln -s "$(find /usr/lib -name libfaketime.so.1)" /usr/lib/libfaketime.so.1
-ENV FAKETIME_LIB=/usr/lib/libfaketime.so.1
+RUN apt-get update && apt-get install -y --no-install-recommends knot-resolver iproute2 libssl3t64 libexpat1
+COPY --from=unbound /out/usr/sbin/unbound /usr/sbin/unbound
+COPY --from=unbound /out/clock.so /usr/lib/clock.so
 COPY crosscheck /usr/local/bin/crosscheck
 ENTRYPOINT ["/usr/local/bin/crosscheck"]

@@ -29,6 +29,11 @@ type Config struct {
 	// DisableQNAMEMinimisation sends the full name to every server.
 	DisableQNAMEMinimisation bool
 
+	// AllowDSA accepts DSA/SHA-1 signatures. RFC 8624 forbids validators to do
+	// so, because they are too weak. Zones signed only with DSA count as
+	// unsigned when this is off.
+	AllowDSA bool
+
 	// CacheBytes bounds the memory used by the cache. Zero means the default.
 	CacheBytes int64
 

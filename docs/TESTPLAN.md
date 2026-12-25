@@ -12,7 +12,7 @@ The network and the configuration are injected through the small public API in `
 |---|---|---|
 | Root keys (written) | Daily log record for an unknown or invalid root key | Own |
 | Wire format | Parsing and packing, name compression, truncated and looping input, fuzzing | RFC examples, Unbound unit tests |
-| Scenarios (139 imported) | Referrals, glue, CNAME/DNAME, lame servers, retries, QNAME minimisation, DNSSEC | Deckard `.rpl` files; own and Unbound ones to follow |
+| Scenarios (173 so far) | Referrals, glue, CNAME/DNAME, lame servers, retries, QNAME minimisation, DNSSEC | Deckard `.rpl` files; own and Unbound ones to follow |
 | Cache | TTL countdown and limits, negative answers, serving stale answers, size limit | Unbound, PowerDNS, RFC 2308, RFC 8767 |
 | Hostile servers | Spoofed replies, out-of-zone records, ghost domains, NXNSAttack, KeyTrap, costly NSEC3 | Unbound, published CVEs |
 | Server | UDP and TCP on real loopback sockets, truncation, EDNS, access list, malformed clients, shutdown | PowerDNS |
@@ -21,7 +21,7 @@ The network and the configuration are injected through the small public API in `
 ## In scope
 
 - IPv4 and IPv6, UDP and TCP, EDNS(0)
-- DNSSEC validation with NSEC and NSEC3; RSA, ECDSA and Ed25519 signatures
+- DNSSEC validation with NSEC and NSEC3; RSA, ECDSA and Ed25519 signatures, and DSA only when switched on
 - LAN-only access and special-use names such as `localhost`
 
 ## Out of scope
@@ -29,9 +29,9 @@ The network and the configuration are injected through the small public API in `
 - Hosting zones, zone transfers, DNS64, client subnet, response policy zones
 - DoT, DoH and DoQ
 - Automatic trust anchor rollover: a new root key needs a config change, and is logged every day until then
-- DSA, GOST and Ed448 signatures, which are treated as unsupported
+- GOST and Ed448 signatures, which are treated as unsupported
 
-Imported scenarios that depend on these are left out. [EXCLUDED.md](../testdata/scenarios/EXCLUDED.md) lists each one with its reason.
+Imported scenarios that depend on these are left out. The [overview](../testdata/scenarios/README.md) lists each one with its reason.
 
 ## Checking the tests
 
@@ -40,7 +40,7 @@ A wrong test is expensive once frozen, so before freezing:
 1. Imported scenarios stay byte-for-byte identical to the originals, with licence notices.
 2. The scenario runner has its own tests, including scenarios that must fail.
 3. Deliberately broken stub resolvers must be caught.
-4. A real Unbound must pass every scenario through our runner: `internal/dnstest/crosscheck/run.sh` (needs Docker).
+4. Unbound or Knot Resolver must pass every scenario through our runner: `internal/dnstest/crosscheck/run.sh` (needs Docker).
 
 ## Freezing
 

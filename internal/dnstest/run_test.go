@@ -208,10 +208,10 @@ func TestParseScenarioRejects(t *testing.T) {
 	}
 }
 
-// Resolvers that never do any work must fail the imported scenarios, apart
+// Resolvers that never do any work must fail the scenarios, apart
 // from those where failing is the whole answer.
-func TestImportedScenariosNeedARealResolver(t *testing.T) {
-	files, err := filepath.Glob("../../testdata/scenarios/deckard/*.rpl")
+func TestScenariosNeedARealResolver(t *testing.T) {
+	files, err := filepath.Glob("../../testdata/scenarios/*/*.rpl")
 	if err != nil || len(files) == 0 {
 		t.Fatal("no scenarios", err)
 	}

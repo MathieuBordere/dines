@@ -302,14 +302,19 @@ func (c *ScenarioConfig) set(key, value string) error {
 		n, err := strconv.ParseInt(unquoted, 10, 64)
 		c.Start = time.Unix(n, 0)
 		return err
-	case "query-minimization":
+	case "query-minimization", "qname-minimisation":
 		c.NoMinimisation = !on
 	case "do-ip4":
 		c.NoIPv4 = !on
 	case "do-ip6":
 		c.NoIPv6 = !on
-	case "stub-name", "server":
-		// The root servers are configured by address only.
+	case "name":
+		// Unbound's own scenarios name the zone that the servers are for.
+		if unquoted != "." {
+			c.Unsupported = append(c.Unsupported, "stub zone "+value)
+		}
+	case "stub-name", "server", "stub-zone", "target-fetch-policy", "fake-sha1":
+		// These have no bearing on which answers are right.
 	default:
 		c.Unsupported = append(c.Unsupported, key+": "+value)
 	}

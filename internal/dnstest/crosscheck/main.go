@@ -1,7 +1,7 @@
 //go:build linux
 
-// Command crosscheck plays the scenarios against a real Unbound, to show that
-// the scenario runner itself is right. It binds the scenarios' addresses, so it
+// Command crosscheck plays the scenarios against Unbound and Knot Resolver, to
+// show that the scenario runner itself is right. It binds the scenarios' addresses, so it
 // only belongs in a throwaway container without a network. See run.sh.
 package main
 
@@ -25,34 +25,61 @@ import (
 
 var subject = netip.MustParseAddrPort("127.0.0.1:5300")
 
+// reference is a real resolver with one way of configuring it.
+type reference struct {
+	name    string
+	command []string
+	config  func(dir string, s *dnstest.Scenario) error
+}
+
+var references = []reference{
+	unbound("unbound, Deckard's settings", "\ttarget-fetch-policy: \"0 0 0 0 0\"\n\tharden-referral-path: yes\n\tharden-algo-downgrade: yes\n\tuse-caps-for-id: yes\n"),
+	unbound("unbound, default settings", ""),
+	{"knot", []string{"kresd", "-n", "-c", "config", "."}, knotConfig},
+}
+
+func unbound(name, extra string) reference {
+	return reference{name, []string{"unbound", "-d", "-c", "unbound.conf"}, func(dir string, s *dnstest.Scenario) error {
+		return unboundConfig(dir, s, extra)
+	}}
+}
+
 func main() {
 	verbose := flag.Bool("v", false, "show failure details")
+	only := flag.String("only", "", "use only the reference resolvers whose name starts with this")
 	flag.Parse()
 	failed := 0
 	for _, file := range flag.Args() {
 		name := strings.TrimSuffix(filepath.Base(file), ".rpl")
-		// Deckard's settings are stricter than Unbound's defaults. Passing with
-		// either shows that the runner reads the scenario correctly.
-		err := play(file, true)
-		if err == nil {
-			fmt.Println("ok  ", name)
-			continue
+		// One pass is enough to show that the runner reads the scenario
+		// correctly and that its expectations can be met.
+		var failures []string
+		passed := false
+		for _, ref := range references {
+			if !strings.HasPrefix(ref.name, *only) {
+				continue
+			}
+			err := play(file, ref)
+			if err == nil {
+				fmt.Printf("ok   %s (%s)\n", name, ref.name)
+				passed = true
+				break
+			}
+			msg := err.Error()
+			if !*verbose {
+				msg, _, _ = strings.Cut(msg, "\n")
+			}
+			failures = append(failures, fmt.Sprintf("FAIL %s (%s) %s", name, ref.name, msg))
 		}
-		if play(file, false) == nil {
-			fmt.Println("ok  ", name, "(default settings)")
-			continue
+		if !passed {
+			failed++
+			fmt.Println(strings.Join(failures, "\n"))
 		}
-		failed++
-		msg := err.Error()
-		if !*verbose {
-			msg, _, _ = strings.Cut(msg, "\n")
-		}
-		fmt.Println("FAIL", name, msg)
 	}
 	fmt.Printf("%d of %d failed\n", failed, flag.NArg())
 }
 
-func play(file string, strict bool) error {
+func play(file string, ref reference) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -79,15 +106,16 @@ func play(file string, strict bool) error {
 		defer stop()
 	}
 
-	// Unbound reads its clock from this file through libfaketime.
-	now := s.Config.Start
-	if now.IsZero() {
-		now = dnstest.DefaultStart
+	// The preloaded clock.c shifts the resolver's calendar by this many seconds.
+	start := s.Config.Start
+	if start.IsZero() {
+		start = dnstest.DefaultStart
 	}
+	offset := time.Until(start)
 	clock := filepath.Join(dir, "clock")
 	setClock := func() error {
 		tmp := clock + ".next"
-		if err := os.WriteFile(tmp, []byte(now.UTC().Format("@2006-01-02 15:04:05\n")), 0o644); err != nil {
+		if err := os.WriteFile(tmp, fmt.Append(nil, int64(offset/time.Second)), 0o644); err != nil {
 			return err
 		}
 		return os.Rename(tmp, clock)
@@ -96,19 +124,19 @@ func play(file string, strict bool) error {
 		return err
 	}
 	internet.Sleep = func(d time.Duration) {
-		now = now.Add(d)
+		offset += d
 		if err := setClock(); err != nil {
 			panic(err)
 		}
 	}
 
-	if err := writeConfig(dir, s, strict); err != nil {
+	if err := ref.config(dir, s); err != nil {
 		return err
 	}
 	var output bytes.Buffer
-	cmd := exec.CommandContext(ctx, "unbound", "-d", "-c", filepath.Join(dir, "unbound.conf"))
+	cmd := exec.CommandContext(ctx, ref.command[0], ref.command[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &output, &output
-	cmd.Env = append(os.Environ(), "TZ=UTC", "LD_PRELOAD="+os.Getenv("FAKETIME_LIB"), "FAKETIME_NO_CACHE=1", "FAKETIME_TIMESTAMP_FILE="+clock)
+	cmd.Env = append(os.Environ(), "TZ=UTC", "LD_PRELOAD=/usr/lib/clock.so", "CLOCK_OFFSET_FILE="+clock)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -124,11 +152,11 @@ func play(file string, strict bool) error {
 		}
 		select {
 		case <-exited:
-			return fmt.Errorf("unbound stopped: %s", output.String())
+			return fmt.Errorf("resolver stopped: %s", output.String())
 		default:
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("unbound did not start: %w", err)
+			return fmt.Errorf("resolver did not start: %w", err)
 		}
 	}
 	return s.Run(ctx, internet, query)
@@ -143,7 +171,7 @@ func query(ctx context.Context, q []byte) []byte {
 	if d, ok := ctx.Deadline(); ok {
 		c.SetDeadline(d)
 	}
-	// Unbound drops some garbage without a reply, so do not wait long for it.
+	// Resolvers drop some garbage without a reply, so do not wait long for it.
 	if _, err := dnstest.Unpack(q); err != nil {
 		c.SetDeadline(time.Now().Add(100 * time.Millisecond))
 	}
@@ -227,7 +255,48 @@ func serveTCP(ctx context.Context, n *dnstest.Internet, at netip.AddrPort, c net
 	}
 }
 
-func writeConfig(dir string, s *dnstest.Scenario, strict bool) error {
+// knotConfig mirrors Deckard's own template for Knot Resolver.
+func knotConfig(dir string, s *dnstest.Scenario) error {
+	c := &s.Config
+	var b strings.Builder
+	b.WriteString(`net.listen('127.0.0.1', 5300, { kind = 'dns' })
+net.bufsize(4096)
+modules = { 'policy', 'hints' }
+policy.add(policy.suffix(policy.PASS, { todname('test.') }))
+cache.size = 2*MB
+trust_anchors.remove('.')
+for _, name in ipairs({ 'ta_update', 'ta_signal_query', 'priming', 'detect_time_skew' }) do
+	modules.unload(name)
+end
+`)
+	fmt.Fprintf(&b, "option('NO_MINIMIZE', %t)\nnet.ipv4 = %t\nnet.ipv6 = %t\n", c.NoMinimisation, !c.NoIPv4, !c.NoIPv6)
+	b.WriteString("hints.root({ ['k.root-servers.net'] = { ")
+	for _, a := range c.RootServers {
+		fmt.Fprintf(&b, "'%s', ", a)
+	}
+	b.WriteString("} })\n")
+	// Knot only combines several anchors for one name when they share a file.
+	anchors := map[string]string{}
+	for _, ta := range c.TrustAnchors {
+		owner := strings.ToLower(strings.Fields(ta)[0])
+		anchors[owner] += ta + "\n"
+	}
+	n := 0
+	for _, records := range anchors {
+		name := fmt.Sprintf("anchor%d", n)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(records), 0o644); err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "trust_anchors.add_file('%s', true)\n", name)
+		n++
+	}
+	for _, d := range c.InsecureDomains {
+		fmt.Fprintf(&b, "trust_anchors.set_insecure({ '%s' })\n", d)
+	}
+	return os.WriteFile(filepath.Join(dir, "config"), []byte(b.String()), 0o644)
+}
+
+func unboundConfig(dir string, s *dnstest.Scenario, extra string) error {
 	yes := func(b bool) string {
 		if b {
 			return "yes"
@@ -257,7 +326,6 @@ func writeConfig(dir string, s *dnstest.Scenario, strict bool) error {
 	use-syslog: no
 	num-threads: 1
 	verbosity: 0
-	root-hints: "hints"
 	trust-anchor-signaling: no
 	edns-buffer-size: 4096
 	max-udp-size: 4096
@@ -267,9 +335,8 @@ func writeConfig(dir string, s *dnstest.Scenario, strict bool) error {
 	unblock-lan-zones: yes
 	do-not-query-localhost: yes
 `, yes(!c.NoIPv6), dir, yes(!c.NoMinimisation))
-	if strict {
-		b.WriteString("\ttarget-fetch-policy: \"0 0 0 0 0\"\n\tharden-referral-path: yes\n\tharden-algo-downgrade: yes\n\tuse-caps-for-id: yes\n")
-	}
+	b.WriteString(extra)
+	b.WriteString("\troot-hints: \"hints\"\n")
 	if c.NoIPv4 {
 		b.WriteString("\tdo-not-query-address: 0.0.0.0/0\n")
 	}
