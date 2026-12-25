@@ -1,6 +1,6 @@
 # Plan
 
-Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: the drafts of the [trial](../trial/README.md) (step 1) and of the [rules](RULES.md) (step 2) are written, and all proofs of the trial are done. Next, the owner decides whether to continue with Rattle, with an estimate of the effort.
+Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: the drafts of the [trial](../trial/README.md) (step 1) and of the [rules](RULES.md) (step 2) are written, and all proofs of the trial are done. Next, the owner decides whether to continue with Rattle, with the [estimate](#effort) below.
 
 ## Design
 - **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) is one function: a state and an event go in, a new state and a list of actions come out. Time, random numbers and packets, with their sender, are part of the event. That makes it provable without a model of the network. The access list, the root key warning and reading the configuration are in the core too.
@@ -67,7 +67,28 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 
 From step 3 on, the frozen tests of the finished parts run after every change. If one looks wrong, work stops until the owner decides.
 
-**Effort:** the first guess was 20 hours of Claude's working time, give or take a factor of 3. A reviewer expects the crypto proofs alone to take far more. Nobody has measured it yet, so the trial's estimate replaces this one.
+## Effort
+
+About **26 hours** of Claude's working time, and between 12 and 46. That includes building and testing, but not the time that the owner needs for decisions.
+
+| Part | Lines of code | Lines of specifications and proofs | Hours |
+|---|---|---|---|
+| Packets | 800 | 4,000 | 2.5 |
+| Cache | 800 | 4,800 | 2.5 |
+| Resolving | 1,500 | 6,000 | 3.5 |
+| DNSSEC | 1,200 | 7,200 | 4 |
+| Crypto, first group of proofs | 1,000 | 4,000 | 2.5 |
+| Network and operation | 1,300 | 2,600 | 2 |
+| Crypto, the rest (step 4) | | 6,000 | 3 |
+| Whole program (step 5) | | 2,500 | 1 |
+| Passing the frozen tests | | | 3 |
+| Reviews | | | 2 |
+
+- **Speed, measured:** the last proofs of the trial took 7 minutes for 240 lines, so 35 a minute, with all checks. They had lemmas from the drafts to build on, so harder ones will be slower. Writing the trial's drafts went at 80 a minute, and the test suite at 20, with the owner's decisions in between. The hours use 35. The range uses 80 and 20, with 1 to 4 hours for reviews and 2 to 6 for the tests.
+- **Lines, guessed:** `sha256` has 3 lines of specifications and proofs for each line of code, and `number` 8. Rattle's larger examples have 3 to 9. The table assumes 2 to 6, and the lines of code are a guess too.
+- **Least certain:** resolving and DNSSEC, since the trial proved only arithmetic and loops, and no rules over many steps. Then the rest of the crypto: nothing was tried yet for arithmetic modulo a prime.
+- **Checkpoint:** packets come first. If they take over 5 hours, or over 10 lines of proof for each line of code, the owner decides again.
+- **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
 ## Limits and risks
 - **Not proven:** that it always finds an existing answer, its speed, and running out of memory outside the cache. The tests cover these.
