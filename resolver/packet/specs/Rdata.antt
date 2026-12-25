@@ -11,6 +11,7 @@ from native.List use drop, length, take
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
+from std.Path use ◌≡◌
 
 -- ---- Which fields a type has
 
@@ -100,3 +101,7 @@ rdata kind size packet at =
       then and_then (fields (layout kind) (take (at + size) packet) at)
         (λ found end. if end == at + size then some (found, end) else none)
       else none
+
+-- Data as records have it after reading: on its own it reads as itself. So its names aren't compressed.
+abbrev pub Fits : (kind : ℕ) → List ℕ → Type 0
+Fits kind found = rdata kind (length found) found 0 ≡ some (found, length found)

@@ -1,14 +1,15 @@
 -- P1 and P5: whole messages (RFC 1035, section 4.1).
 
 from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.packet.specs.Names use name
 from Rattle.packet.specs.Rdata use rdata
 from Rattle.packet.specs.Reader use
-    Read, Reader, and_then, number, pure, require, times, if◌then◌else◌, ◌==◌, ◌>>=◌, ◌>>◌
+    Read, Reader, and_then, number, pure, require, times, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌, ◌>>◌
 from Rattle.packet.types use message-Message, message-Question, message-Record
 from native.List use length
 from std.Bool use Bool, false, true, ◌&&◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
 -- Their names are seen as bytes.
@@ -72,3 +73,30 @@ contents = do
 -- `none` if the message is damaged. What follows the last record doesn't matter.
 unfoldable pub message : (packet : List ℕ) → Option Message
 message packet = and_then (contents packet 0) λ found _. some found
+
+-- ---- P2: which messages can be written
+
+abbrev pub two_bytes : ℕ → List ℕ
+two_bytes = big_endian 2
+
+abbrev pub four_bytes : ℕ → List ℕ
+four_bytes = big_endian 4
+
+-- Whether the size of the data fits in the 2 bytes that a packet has for it.
+unfoldable pub are_small : List Record → Bool
+are_small [] = true
+are_small (first ∷ others) = length first.rdata <? 65536 && are_small others
+
+unfoldable pub can_write : List Record → Bool
+can_write records = length records <? 65536 && are_small records
+
+unfoldable pub writable : Message → Bool
+writable it =
+    length it.questions <? 65536 && can_write it.answers && can_write it.authority && can_write it.additional
+    && (without_options it.answers && without_options it.authority && one_options it.additional)
+
+unfoldable pub header : Message → List ℕ
+header it =
+    two_bytes it.id ++ two_bytes it.flags
+    ++ two_bytes (length it.questions) ++ two_bytes (length it.answers)
+    ++ two_bytes (length it.authority) ++ two_bytes (length it.additional)

@@ -96,7 +96,7 @@ rdata-field-overflow_add-at known =
 
 pub rdata-field-returns-then-next-at : needs.rdata-field-returns-then-next-at-goal
 rdata-field-returns-then-next-at known =
-    let size = known.len.ensures.value ∙ ap length known.bytes-found-in-PlainName.ensures.value in
+    let size = known.len.ensures.value ∙ ap length known.bytes-found-in-PlainName.ensures.same in
     rw known.in-PlainName.is
       (not_plain (sym known.name-found-in-PlainName.ensures.value ∙ known.in_ok-found-3.is)
         (rw size at known.if-next-at.is))
@@ -147,14 +147,14 @@ rdata-field-returns known = elim known.match-field.branch [
         equal_appends way.extend_from_slice.ensures.value)
   | inr (inl way) ↦ rw way.value-is
       (_, rw way.in-Name.is (sym way.name-found.ensures.value ∙ way.in_ok-found-2.is),
-        rw way.bytes.ensures.value at (equal_appends way.extend_from_slice-in-Name.ensures.value))
+        rw way.bytes.ensures.same at (equal_appends way.extend_from_slice-in-Name.ensures.value))
   | inr (inr (inl way)) ↦
-      let size = way.len.ensures.value ∙ ap length way.bytes-found-in-PlainName.ensures.value in
+      let size = way.len.ensures.value ∙ ap length way.bytes-found-in-PlainName.ensures.same in
       rw way.value-is
         (_, rw way.in-PlainName.is
             (plain (sym way.name-found-in-PlainName.ensures.value ∙ way.in_ok-found-3.is)
               (rw size at way.if-next-at.is)),
-          rw way.bytes-found-in-PlainName.ensures.value at
+          rw way.bytes-found-in-PlainName.ensures.same at
             (equal_appends way.extend_from_slice-in-PlainName.ensures.value))
   | inr (inr (inr (inl way))) ↦ rw way.value-is
       (_, rw way.in-Counted.is

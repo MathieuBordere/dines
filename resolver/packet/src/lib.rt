@@ -8,6 +8,8 @@ mod message;
 mod name;
 mod rdata;
 mod reader;
+mod writer;
 
 pub use message::{message, Message, Question, Record};
 pub use name::Name;
+pub use writer::write;

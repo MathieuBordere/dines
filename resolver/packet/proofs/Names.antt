@@ -180,25 +180,28 @@ finish_too_long {before} (some (rest, next)) ends long =
       grind only (ends rest next refl, length-append before rest, long) in
     rw over refl
 
--- A name has at least the zero at its end.
-not_empty : (steps start : ℕ) (packet : List ℕ) (at : ℕ) {found : List ℕ} {next : ℕ}
+-- What `name_from` gives has the form of a name.
+abbrev pub IsWritten : List ℕ → Type 0
+IsWritten found = (labels : List (List ℕ)) × AreLabels labels × (found ≡ written labels)
+
+pub gives_written : (steps start : ℕ) (packet : List ℕ) (at : ℕ) {found : List ℕ} {next : ℕ}
     → name_from steps start packet at ≡ some (found, next)
-    → 1 ≤ length found
+    → IsWritten found
 unfolding name_from
-not_empty zero _ _ _ is = absurd (cc only is)
-not_empty (suc steps) start packet at {found} {next = end} is =
-    by (λ target _ _. not_empty steps target packet target) (number 1 packet at) refl
+gives_written zero _ _ _ is = absurd (cc only is)
+gives_written (suc steps) start packet at {found} {next = end} is =
+    by (λ start place _ _. gives_written steps start packet place) (number 1 packet at) refl
   where
     Shorter : Type 0
-    Shorter = (target : ℕ) (rest : List ℕ) (last : ℕ)
-        → name_from steps target packet target ≡ some (rest, last)
-        → 1 ≤ length rest
+    Shorter = (start place : ℕ) (rest : List ℕ) (last : ℕ)
+        → name_from steps start packet place ≡ some (rest, last)
+        → IsWritten rest
 
     never : {X : Type 0} → name_from (suc steps) start packet at ≡ none → X
     never nothing = absurd (cc only (nothing, is))
 
     pointer : Shorter → {size next : ℕ} → number 1 packet at ≡ some (size, next) → 192 ≤ size
-        → (second : Read ℕ) → number 1 packet next ≡ second → 1 ≤ length found
+        → (second : Read ℕ) → number 1 packet next ≡ second → IsWritten found
     pointer _ read least none second = never (pointer_cut_off read least second)
     pointer shorter {size} read least (some (low, after)) second =
         let target = (size - 192) * 256 + low in
@@ -209,11 +212,30 @@ not_empty (suc steps) start packet at {found} {next = end} is =
                 then_gave (name_from steps target packet target) _
                   (sym (at_pointer read least second first before) ∙ is) in
               let whole : rest ≡ found = cc only same in
-              rw whole at (shorter target rest last inner)
+              rw whole at (shorter target target rest last inner)
           | inr wrong ↦ never (pointer_wrong read least second wrong)
         ]
 
-    by : Shorter → (first : Read ℕ) → number 1 packet at ≡ first → 1 ≤ length found
+    label : Shorter → {size next : ℕ} → number 1 packet at ≡ some (size, next) → 1 ≤ size → size < 64
+        → IsWritten found
+    label shorter {size} {next} read least most =
+        let room : (next + size ≤ length packet) ⊎ (length packet < next + size) = omega in
+        elim room [
+          | inl inside ↦
+              let (rest, last, inner, same) =
+                then_gave (name_from steps start packet (next + size)) _
+                  (sym (at_label read least most inside) ∙ is) in
+              let whole : found ≡ size ∷ (take size (drop next packet) ++ rest) = cc only same in
+              let (labels, are, rest_is) = shorter start (next + size) rest last inner in
+              let sized : length (take size (drop next packet)) ≡ size =
+                length-take_of_le size (drop next packet) (omega (length-drop next packet, inside)) in
+              (take size (drop next packet) ∷ labels, (omega (sized, least), omega (sized, most), are),
+                whole ∙ ap (λ l. size ∷ (take size (drop next packet) ++ l)) rest_is
+                  ∙ ap (λ n. n ∷ (take size (drop next packet) ++ written labels)) (sym sized))
+          | inr outside ↦ never (label_cut_off read least most outside)
+        ]
+
+    by : Shorter → (first : Read ℕ) → number 1 packet at ≡ first → IsWritten found
     by _ none read = never (cut_off read)
     by shorter (some (size, next)) read =
         let kinds : (size ≡ 0) ⊎ ((1 ≤ size) × (size < 64)) ⊎ ((64 ≤ size) × (size < 192)) ⊎ (192 ≤ size) =
@@ -221,22 +243,22 @@ not_empty (suc steps) start packet at {found} {next = end} is =
         elim kinds [
           | inl ended ↦
               let same : some ([ 0 ], next) ≡ some (found, end) = sym (at_end read ended) ∙ is in
-              let whole : [ 0 ] ≡ found = cc only same in
-              rw (← whole) omega
-          | inr (inl (least, most)) ↦
-              let room : (next + size ≤ length packet) ⊎ (length packet < next + size) = omega in
-              elim room [
-                | inl inside ↦
-                    let (rest, last, _, same) =
-                      then_gave (name_from steps start packet (next + size)) _
-                        (sym (at_label read least most inside) ∙ is) in
-                    let whole : size ∷ (take size (drop next packet) ++ rest) ≡ found = cc only same in
-                    rw (← whole) omega
-                | inr outside ↦ never (label_cut_off read least most outside)
-              ]
+              let whole : found ≡ [ 0 ] = cc only same in
+              ([], tt, whole)
+          | inr (inl (least, most)) ↦ label shorter read least most
           | inr (inr (inl (least, most))) ↦ never (reserved read least most)
           | inr (inr (inr least)) ↦ pointer shorter read least (number 1 packet next) refl
         ]
+
+not_empty : (steps start : ℕ) (packet : List ℕ) (at : ℕ) {found : List ℕ} {next : ℕ}
+    → name_from steps start packet at ≡ some (found, next)
+    → 1 ≤ length found
+not_empty steps start packet at {found} is =
+    let (labels, _, written_so) = gives_written steps start packet at is in some_bytes labels written_so
+  where
+    some_bytes : (labels : List (List ℕ)) → found ≡ written labels → 1 ≤ length found
+    some_bytes [] same = rw same omega
+    some_bytes (_ ∷ _) same = rw same omega
 
 -- `used` steps were done. What the rest gives, together with what was read, is the whole name.
 abbrev pub Part : (packet : List ℕ) (used start here : ℕ) (before : List ℕ) (end : Option ℕ)

@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some
 from Rattle.packet.crate.proofs.Names use part_fails, starts, cut_off
 from Rattle.packet.crate.proofs.Reading use
-    err, joined, joined_ends, joined_nothing, joined_regroups, no_byte, ok
+    err, joined, joined_ends, joined_nothing, joined_regroups, no_byte, ok, then_gave
 from Rattle.packet.specs.Names use most_steps, name
 from Rattle.packet.specs.Rdata use
     are_options, counted, field, fields, is_bitmap, layout, options, rdata, rest, windows
@@ -109,6 +109,29 @@ mod _ {kind size at : ℕ} {packet : List ℕ} where
 
       pub data_ends_wrong : ¬ (last ≡ at + size) → rdata kind size packet at ≡ none
       data_ends_wrong is = let other : last == at + size ≡ false = grind only is in rw (fits, read, other) refl
+
+pub data_gives : {kind size at last : ℕ} {packet found : List ℕ}
+    → rdata kind size packet at ≡ some (found, last)
+    → (at + size ≤ length packet)
+      × (fields (layout kind) (take (at + size) packet) at ≡ some (found, last))
+      × (last ≡ at + size)
+unfolding rdata and_then if◌then◌else◌
+data_gives {kind} {size} {at} {last} {packet} {found} is =
+    let room : (at + size ≤ length packet) ⊎ (length packet < at + size) = omega in
+    elim room [
+      | inl inside ↦
+          let fits : at + size ≤? length packet ≡ true = grind only inside in
+          let (some_found, some_last, read, more) =
+            then_gave (fields (layout kind) (take (at + size) packet) at) _ (rw fits at is) in
+          let ends : (some_last ≡ at + size) ⊎ ¬ (some_last ≡ at + size) = omega in
+          elim ends [
+            | inl ends ↦
+                let same = sym (data_ends inside read ends) ∙ is in
+                (inside, read ∙ sym (data_ends inside read ends) ∙ is, cc only (same, ends))
+            | inr ends ↦ absurd (cc only (sym (data_ends_wrong inside read ends), is))
+          ]
+      | inr outside ↦ absurd (cc only (sym (data_cut_off outside), is))
+    ]
 
 -- ---- Bitmaps
 

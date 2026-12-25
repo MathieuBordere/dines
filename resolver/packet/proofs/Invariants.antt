@@ -4,15 +4,20 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
 from Rattle.packet.crate.given use
     message-one_options-given, message-questions-given, message-records-given, message-without_options-given,
-    name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given
+    name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given,
+    writer-are_small-given, writer-find_end-given, writer-remember-given, writer-write_questions-given,
+    writer-write_records-given
 from Rattle.packet.crate.proofs.Fields use OptionsLeft, WindowsLeft
 from Rattle.packet.crate.proofs.Names use Part
 from Rattle.packet.crate.proofs.Reading use joined
-from Rattle.packet.specs.Messages use one_options, question, resource, without_options
+from Rattle.packet.crate.proofs.Writing use Wrote
+from Rattle.packet.specs.Messages use Question, Record, are_small, one_options, question, resource, without_options
 from Rattle.packet.specs.Names use most_steps, name
 from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout
 from Rattle.packet.specs.Reader use times
 from native.List use drop, length, take
+from std.Bool use true
+from std.List use List, ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub name-name {𝓁} : name-name-given {𝓁, _}
@@ -63,4 +68,39 @@ message-without_options = record {
 abbrev pub message-one_options {𝓁} : message-one_options-given {𝓁, _}
 message-one_options = record {
   loop-i = λ now. one_options now.records.now ≡ one_options (drop now.i now.records.now);
+}
+
+-- ---- Writing
+
+abbrev pub writer-are_small {𝓁} : writer-are_small-given {𝓁, _}
+writer-are_small = record {
+  loop-record = λ now. are_small now.records.now ≡ are_small now.record-iterator;
+}
+
+abbrev pub writer-write_questions {𝓁} : writer-write_questions-given {𝓁, _}
+writer-write_questions = record {
+  loop-question = λ now.
+      (done : List Question) × (now.questions.now ≡ done ++ now.question-iterator)
+      × Wrote question now.out-initial.old now.out.old done;
+}
+
+abbrev pub writer-write_records {𝓁} : writer-write_records-given {𝓁, _}
+writer-write_records = record {
+  loop-record = λ now.
+      (done : List Record) × (now.records.now ≡ done ++ now.record-iterator)
+      × (are_small now.record-iterator ≡ true)
+      × Wrote resource now.out-initial.old now.out.old done;
+}
+
+abbrev pub writer-find_end {𝓁} : writer-find_end-given {𝓁, 0}
+writer-find_end = record {
+  labels = λ _. Unit;
+  labels-measure = λ now. length now.wire - now.at;
+  loop-place = λ _. Unit;
+}
+
+abbrev pub writer-remember {𝓁} : writer-remember-given {𝓁, 0}
+writer-remember = record {
+  labels = λ _. Unit;
+  labels-measure = λ now. length now.wire - now.at;
 }

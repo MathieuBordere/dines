@@ -1,0 +1,353 @@
+-- What is written without compression reads as itself, wherever it is in a packet.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌%◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.packet.crate.proofs.Fields use
+    data_ends, data_gives, good_bitmap, good_options, plain, some_rest
+from Rattle.packet.crate.proofs.Names use at_end, at_label, finish, gives_written, starts
+from Rattle.packet.crate.proofs.Reading use
+    after_byte, byte_at, enough, is_number, no, ok, required, sized, sized_inside, then_gave, yes
+from Rattle.packet.specs.Names use AreLabels, IsName, most_steps, name, name_from, written
+from Rattle.packet.specs.Rdata use
+    Fits, are_options, counted, field, fields, is_bitmap, layout, rdata
+from Rattle.packet.specs.Rdata use rest as rest_of
+from Rattle.packet.specs.Reader use
+    Read, Reader, and_then, bytes, here, number, pure, require, if◌then◌else◌, ◌<?◌, ◌==◌, ◌>>=◌,
+    ◌>>◌, ◌≤?◌
+from Rattle.packet.types use
+    Bitmap, Counted, Fixed, Name, Options, PlainName, Rest, layout-Field as Field
+from native.List use
+    drop, drop_left, length, length-append, length-drop, length-take_of_le, take, take_left, take_of_length-le
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bytes at a place
+
+abbrev pub Holds : (packet : List ℕ) (at : ℕ) → List ℕ → Type 0
+Holds packet at found =
+    (before : List ℕ) × (after : List ℕ) × (packet ≡ before ++ (found ++ after)) × (length before ≡ at)
+
+pub holds_first : {packet : List ℕ} {at : ℕ} (one two : List ℕ)
+    → Holds packet at (one ++ two) → Holds packet at one
+holds_first one two (before, after, is, place) =
+    (before, two ++ after, is ∙ ap (λ l. before ++ l) (append_assoc one two after), place)
+
+pub holds_second : {packet : List ℕ} {at : ℕ} (one two : List ℕ)
+    → Holds packet at (one ++ two) → Holds packet (at + length one) two
+holds_second one two (before, after, is, place) =
+    (before ++ one, after,
+      is ∙ ap (λ l. before ++ l) (append_assoc one two after) ∙ sym (append_assoc before one (two ++ after)),
+      length-append before one ∙ ap (λ n. n + length one) place)
+
+mod _ {packet : List ℕ} {at : ℕ} {found : List ℕ} (holds : Holds packet at found) where
+  pub holds_inside : at + length found ≤ length packet
+  holds_inside =
+      let (before, after, is, place) = holds in
+      omega (ap length is, length-append before (found ++ after), length-append found after, place)
+
+  holds_drop : (after : List ℕ) × (drop at packet ≡ found ++ after)
+  holds_drop =
+      let (before, after, is, place) = holds in
+      (after, ap (λ l. drop at l) is ∙ ap (λ n. drop n (before ++ (found ++ after))) (sym place)
+        ∙ drop_left before (found ++ after))
+
+  pub holds_bytes : bytes (length found) packet at ≡ some (found, at + length found)
+  holds_bytes =
+      let (after, is) = holds_drop in
+      enough packet at (length found) holds_inside
+      ∙ ap (λ l. some (l, at + length found)) (ap (take (length found)) is ∙ take_left found after)
+
+pub holds_byte : {packet : List ℕ} {at value : ℕ} {more : List ℕ}
+    → Holds packet at (value ∷ more)
+    → number 1 packet at ≡ some (value, at + 1)
+holds_byte {value} {more} holds =
+    let same : value ≡ of_big_endian [ value ] = omega in
+    sym (is_number _ _ {listed = [ value ]} same refl (holds_bytes (holds_first [ value ] more holds)))
+
+pub holds_pair : {packet : List ℕ} {at value : ℕ}
+    → value < 2 ^ 16
+    → Holds packet at (big_endian 2 value)
+    → number 2 packet at ≡ some (value, at + 2)
+holds_pair {value} small holds =
+    let same : value ≡ of_big_endian (big_endian 2 value) = omega small in
+    sym (is_number _ _ {listed = big_endian 2 value} same refl (holds_bytes holds))
+
+pub holds_quad : {packet : List ℕ} {at value : ℕ}
+    → value < 2 ^ 32
+    → Holds packet at (big_endian 4 value)
+    → number 4 packet at ≡ some (value, at + 4)
+holds_quad {value} small holds =
+    let same : value ≡ of_big_endian (big_endian 4 value) = omega small in
+    sym (is_number _ _ {listed = big_endian 4 value} same refl (holds_bytes holds))
+
+holds_cut : {packet : List ℕ} {at : ℕ} {found : List ℕ}
+    → Holds packet at found
+    → Holds (take (at + length found) packet) at found
+holds_cut {packet} {at} {found} (before, after, is, place) =
+    let size : at + length found ≡ length (before ++ found) = omega (place, length-append before found) in
+    (before, [],
+      ap (λ l. take (at + length found) l) (is ∙ sym (append_assoc before found after))
+        ∙ ap (λ n. take n ((before ++ found) ++ after)) size
+        ∙ take_left (before ++ found) after
+        ∙ ap (λ l. before ++ l) (sym (append-nil found)),
+      place)
+
+-- ---- Names
+
+pub gives_name : {packet : List ℕ} {at : ℕ} {found : List ℕ} {next : ℕ}
+    → name packet at ≡ some (found, next)
+    → IsName found
+unfolding finish and_then
+gives_name {packet} {at} {found} is =
+    let (rest, last, read, more) =
+      then_gave (name_from most_steps at packet at) _ (sym (starts packet at).2 ∙ is) in
+    let (labels, are, whole) = gives_written most_steps at packet at read in
+    let size : (length rest ≤ 255) ⊎ (255 < length rest) = omega in
+    elim size [
+      | inl short ↦
+          let fits : length rest ≤? 255 ≡ true = grind only short in
+          let same : rest ≡ found = cc only (sym (yes fits) ∙ more) in
+          let good : IsName rest = (labels, are, whole, short) in
+          rw same at good
+      | inr long ↦
+          let fits_not : length rest ≤? 255 ≡ false = grind only long in
+          absurd (cc only (sym (no fits_not) ∙ more))
+    ]
+
+written_back : (steps start : ℕ) (labels : List (List ℕ)) {packet : List ℕ} {at : ℕ}
+    → AreLabels labels
+    → length labels < steps
+    → Holds packet at (written labels)
+    → name_from steps start packet at ≡ some (written labels, at + length (written labels))
+written_back zero _ _ _ few _ = absurd (omega only few)
+written_back (suc steps) start [] _ _ holds = at_end (holds_byte {more = []} holds) refl
+written_back (suc steps) start (label ∷ labels) {packet} {at} (least, most, are) few holds =
+    let after_size = holds_second [ length label ] (label ++ written labels) holds in
+    let here_label = holds_first label (written labels) after_size in
+    let here_rest = holds_second label (written labels) after_size in
+    let one : take (length label) (drop (at + 1) packet) ≡ label =
+      let (after, is) = holds_drop here_label in ap (take (length label)) is ∙ take_left label after in
+    at_label (holds_byte holds) least (omega most) (holds_inside here_label)
+    ∙ ok (written_back steps start labels are (omega few) here_rest)
+    ∙ ap (λ l. some (length label ∷ (l ++ written labels), at + 1 + length label + length (written labels))) one
+    ∙ ap (λ n. some (written (label ∷ labels), n)) (omega (length-append label (written labels)))
+
+few_labels : (labels : List (List ℕ)) → AreLabels labels → 2 * length labels + 1 ≤ length (written labels)
+few_labels [] _ = omega
+few_labels (label ∷ labels) (least, _, are) =
+    omega (few_labels labels are, least, length-append label (written labels))
+
+pub name_back : {packet found : List ℕ} {at : ℕ}
+    → IsName found
+    → Holds packet at found
+    → name packet at ≡ some (found, at + length found)
+unfolding finish
+name_back {packet} {found} {at} (labels, are, is, short) holds =
+    let few = few_labels labels are in
+    let read = written_back most_steps at labels are (omega (few, short, ap length is)) (rw is at holds) in
+    let fits : length (written labels) ≤? 255 ≡ true = grind only (short, ap length is) in
+    (starts packet at).2 ∙ ok read ∙ yes fits ∙ ap (λ l. some (l, at + length l)) (sym is)
+
+-- ---- One field
+
+abbrev pub IsField : Field → List ℕ → Type 0
+IsField (Fixed count) found = length found ≡ count
+IsField Name found = IsName found
+IsField PlainName found = IsName found
+IsField Counted found = (counted : List ℕ) × (found ≡ length counted ∷ counted)
+IsField Bitmap found = is_bitmap found ≡ true
+IsField Options found = are_options found ≡ true
+IsField Rest _ = Unit
+
+-- The fields that take all bytes that are left.
+abbrev pub TakesAll : Field → Type 0
+TakesAll Bitmap = Unit
+TakesAll Options = Unit
+TakesAll Rest = Unit
+TakesAll _ = ⊥
+
+kept : (holds : Bool) {packet : List ℕ} {at : ℕ} {rest found : List ℕ} {next : ℕ}
+    → (require holds >> pure rest) packet at ≡ some (found, next)
+    → (holds ≡ true) × (found ≡ rest)
+unfolding if◌then◌else◌ and_then
+kept true is = (refl, cc only is)
+kept false is = absurd (cc only is)
+
+pub rest_back : {packet : List ℕ} {at : ℕ} {found : List ℕ}
+    → Holds packet at found
+    → length packet ≡ at + length found
+    → rest_of packet at ≡ some (found, at + length found)
+rest_back {packet} {at} {found} holds all =
+    let (after, is) = holds_drop holds in
+    let whole : take (length found) (drop at packet) ≡ drop at packet =
+      take_of_length-le (drop at packet) (omega (length-drop at packet, all)) in
+    let one : take (length found) (drop at packet) ≡ found = ap (take (length found)) is ∙ take_left found after in
+    some_rest (omega all) ∙ ap (λ l. some (l, length packet)) (sym whole ∙ one)
+    ∙ ap (λ n. some (found, n)) all
+
+pub field_gives : (first : Field) {packet : List ℕ} {at : ℕ} {found : List ℕ} {next : ℕ}
+    → field first packet at ≡ some (found, next)
+    → IsField first found
+unfolding field and_then
+field_gives (Fixed count) {packet} {at} is = (sized packet at is).0
+field_gives Name is = gives_name is
+field_gives PlainName {packet} {at} is =
+    let (rest, last, read, more) = then_gave (name packet at) _ is in
+    rw (kept _ more).1 (gives_name read)
+field_gives Counted {packet} {at} {found} is =
+    let (count, _, first, read) = then_gave (number 1 packet at) _ is in
+    let inside = sized_inside packet at read in
+    let (byte, got) = has_some packet at (omega inside) in
+    let same : count ≡ byte = cc only (sym first ∙ byte_at packet at got) in
+    let whole : found ≡ take (count + 1) (drop at packet) = cc only (sym (enough packet at (count + 1) inside) ∙ read) in
+    let after = drop (at + 1) packet in
+    let suc_is : count + 1 ≡ suc count = omega in
+    let next : take (count + 1) (byte ∷ after) ≡ byte ∷ take count after =
+      ap (λ n. take n (byte ∷ after)) suc_is in
+    let size : length (take count after) ≡ count =
+      length-take_of_le count after (omega (length-drop (at + 1) packet, inside)) in
+    (take count after,
+      whole ∙ ap (take (count + 1)) (drop_next packet at got) ∙ next
+        ∙ ap (λ n. n ∷ take count after) (sym same ∙ sym size))
+field_gives Bitmap {packet} {at} is =
+    let (rest, last, read, more) = then_gave (rest_of packet at) _ is in
+    rw (kept _ more).1 (kept _ more).0
+field_gives Options {packet} {at} is =
+    let (rest, last, read, more) = then_gave (rest_of packet at) _ is in
+    rw (kept _ more).1 (kept _ more).0
+field_gives Rest _ = tt
+
+pub field_back : (first : Field) {packet : List ℕ} {at : ℕ} {found : List ℕ}
+    → IsField first found
+    → Holds packet at found
+    → (TakesAll first → length packet ≡ at + length found)
+    → field first packet at ≡ some (found, at + length found)
+unfolding field
+field_back (Fixed count) {packet} {at} {found} size holds _ =
+    rw (← size) (holds_bytes holds)
+field_back Name is holds _ = name_back is holds
+field_back PlainName is holds _ = plain (name_back is holds) refl
+field_back Counted {packet} {at} {found} (counted, is) holds _ =
+    let listed = rw is at holds in
+    let size : length counted + 1 ≡ length found = omega (ap length is) in
+    ok (holds_byte listed) ∙ ap (λ n. bytes n packet at) size ∙ holds_bytes holds
+field_back Bitmap is holds all = good_bitmap (rest_back holds (all tt)) is
+field_back Options is holds all = good_options (rest_back holds (all tt)) is
+field_back Rest _ holds all = rest_back holds (all tt)
+
+-- ---- Several fields
+
+abbrev pub AreFields : List Field → List ℕ → Type 0
+AreFields [] found = found ≡ []
+AreFields (first ∷ others) found =
+    (one : List ℕ) × (more : List ℕ) × (found ≡ one ++ more) × IsField first one × AreFields others more
+
+-- Only the last field may take all that is left.
+abbrev pub Proper : List Field → Type 0
+Proper [] = Unit
+Proper (first ∷ []) = Unit
+Proper (first ∷ next ∷ others) = ¬ TakesAll first × Proper (next ∷ others)
+
+fields_give : (layout : List Field) {packet : List ℕ} {at : ℕ} {found : List ℕ} {next : ℕ}
+    → fields layout packet at ≡ some (found, next)
+    → AreFields layout found
+unfolding fields
+fields_give [] is = cc only is
+fields_give (first ∷ others) {packet} {at} is =
+    let (one, middle, read, left) = then_gave (field first packet at) _ is in
+    let (more, last, read_more, same) = then_gave (fields others packet middle) _ left in
+    (one, more, cc only same, field_gives first read, fields_give others read_more)
+
+proper_parts : (first : Field) (others : List Field)
+    → Proper (first ∷ others)
+    → Proper others × (TakesAll first → others ≡ [])
+proper_parts _ [] _ = (tt, λ _. refl)
+proper_parts _ (_ ∷ _) (goes_on, proper) = (proper, λ takes. absurd (goes_on takes))
+
+nothing_more : (others : List Field) (more : List ℕ) → others ≡ [] → AreFields others more → more ≡ []
+nothing_more [] _ _ is = is
+nothing_more (_ ∷ _) _ none_left _ = absurd (cc only none_left)
+
+fields_back : (layout : List Field) {packet : List ℕ} {at : ℕ} {found : List ℕ}
+    → Proper layout
+    → AreFields layout found
+    → Holds packet at found
+    → length packet ≡ at + length found
+    → fields layout packet at ≡ some (found, at + length found)
+unfolding fields
+fields_back [] _ is _ _ = rw is (ap (λ n. some ([], n)) omega)
+fields_back (first ∷ others) {packet} {at} {found} proper (one, more, is, is_one, are_more) holds all =
+    let parts = rw is at holds in
+    let size : length found ≡ length one + length more = ap length is ∙ length-append one more in
+    let last : TakesAll first → length packet ≡ at + length one =
+      λ takes. omega (all, size, ap length (nothing_more others more ((proper_parts first others proper).1 takes) are_more)) in
+    ok (field_back first is_one (holds_first one more parts) last)
+    ∙ ok (fields_back others (proper_parts first others proper).0 are_more (holds_second one more parts) (omega (all, size)))
+    ∙ ap (λ n. some (one ++ more, n)) (omega size) ∙ ap (λ l. some (l, at + length found)) (sym is)
+
+-- `Proper` computes away, which hides from the checker what it is about. This doesn't.
+data IsProper (fields : List Field) : Type 0 where
+  proper : Proper fields → IsProper fields
+
+either : (holds : Bool) {one two : List Field}
+    → IsProper one → IsProper two → IsProper (if holds then one else two)
+unfolding if◌then◌else◌
+either true one _ = one
+either false _ two = two
+
+id : ¬ ⊥
+id wrong = wrong
+
+is_proper_layout : (kind : ℕ) → IsProper (layout kind)
+unfolding layout
+is_proper_layout kind =
+    either _ (proper tt)
+    (either _ (proper tt)
+    (either _ (proper tt)
+    (either _ {one = [ Name, Name, Fixed 20 ]} (proper (id, (id, tt)))
+    (either _ {one = [ Name, Name ]} (proper (id, tt))
+    (either _ {one = [ Fixed 2, Name ]} (proper (id, tt))
+    (either _ {one = [ Fixed 18, Name, Rest ]} (proper (id, (id, tt)))
+    (either _ {one = [ Fixed 2, Name, Name ]} (proper (id, (id, tt)))
+    (either _ {one = [ Name, Rest ]} (proper (id, tt))
+    (either _ {one = [ Fixed 6, Name ]} (proper (id, tt))
+    (either _ {one = [ Fixed 4, Counted, Counted, Counted, Name ]} (proper (id, (id, (id, (id, tt)))))
+    (either _ {one = [ Fixed 2, PlainName ]} (proper (id, tt))
+    (either _ (proper tt)
+    (either _ (proper tt)
+    (either _ {one = [ Fixed 4, Rest ]} (proper (id, tt))
+    (either _ {one = [ Fixed 18, PlainName, Rest ]} (proper (id, (id, tt)))
+    (either _ {one = [ PlainName, Bitmap ]} (proper (id, tt))
+    (either _ {one = [ Fixed 4, Counted, Counted, Bitmap ]} (proper (id, (id, (id, tt))))
+    (either _ {one = [ Fixed 4, Counted ]} (proper (id, tt)) (proper tt)))))))))))))))))))
+
+proper_layout : (kind : ℕ) → Proper (layout kind)
+proper_layout kind = elim (is_proper_layout kind) [ proper is ↦ is ]
+
+-- ---- The data of a record
+
+pub gives_fitting : {kind size at last : ℕ} {packet found : List ℕ}
+    → rdata kind size packet at ≡ some (found, last)
+    → Fits kind found
+gives_fitting {kind} {found} is =
+    let are = fields_give (layout kind) (data_gives is).1 in
+    let all : take (0 + length found) found ≡ found = take_of_length-le found omega in
+    let holds : Holds found 0 found = ([], [], sym (append-nil found), refl) in
+    let read = fields_back (layout kind) (proper_layout kind) are holds omega in
+    let size : 0 + length found ≡ length found = omega in
+    data_ends omega (rw all (rw size at read)) (sym size)
+
+pub fitting_back : {kind at : ℕ} {packet found : List ℕ}
+    → Fits kind found
+    → Holds packet at found
+    → rdata kind (length found) packet at ≡ some (found, at + length found)
+fitting_back {kind} {at} {packet} {found} fits holds =
+    let are = fields_give (layout kind) (data_gives fits).1 in
+    let inside = holds_inside holds in
+    let size : length (take (at + length found) packet) ≡ at + length found =
+      length-take_of_le (at + length found) packet inside in
+    data_ends inside (fields_back (layout kind) (proper_layout kind) are (holds_cut holds) size) refl

@@ -19,8 +19,8 @@ pub struct Record {
     pub kind: u16,
     pub class: u16,
     pub ttl: u32,
-    /// Its names are not compressed.
     pub rdata: Vec<u8>,
+    ghost fits: { specs.Fits kind rdata },
 }
 
 #[derive(Drop)]
@@ -110,7 +110,7 @@ fn record(packet: &[u8], at: usize) -> Option<(Record, usize)>
 }
 
 /// Whether none of the records is an OPT record.
-fn without_options(records: &[Record]) -> bool
+pub fn without_options(records: &[Record]) -> bool
     ensures { result ≡ specs.without_options records.now }
 {
     for record in records {
@@ -122,7 +122,7 @@ fn without_options(records: &[Record]) -> bool
 }
 
 /// Whether there is at most one OPT record, and owned by the root.
-fn one_options(records: &[Record]) -> bool
+pub fn one_options(records: &[Record]) -> bool
     ensures { result ≡ specs.one_options records.now }
 {
     for i in 0..records.len() {

@@ -1,0 +1,180 @@
+//! Writes messages.
+//!
+//! Only the names in front of records are compressed. The list of names that were written before is no more than a
+//! hint: each compressed name is read again, and written in full if it doesn't come back.
+
+use crate::message::{one_options, without_options, Message, Question, Record};
+use crate::name::{name, Name};
+
+/// A pointer has 14 bits.
+const POINTABLE: usize = 0x4000;
+/// How many ends of names to remember. More would make long messages slow to write.
+const MOST_SEEN: usize = 64;
+const TOO_MANY: usize = 65536;
+
+/// Writes the message, or gives `None` if it has more records or data than a packet can say, or a misplaced OPT record.
+/// The packet may be longer than what fits in UDP or TCP.
+pub fn write(message: &Message) -> Option<Vec<u8>>
+    ensures {
+        elim result [
+            | None ↦ specs.writable message.now ≡ false
+            | Some packet ↦ specs.message packet ≡ Some message.now
+        ]
+    }
+{
+    if !writable(message) {
+        return None;
+    }
+    let mut out = header(message);
+    let mut seen = Vec::new();
+    write_questions(&message.questions, &mut out, &mut seen);
+    write_records(&message.answers, &mut out, &mut seen);
+    write_records(&message.authority, &mut out, &mut seen);
+    write_records(&message.additional, &mut out, &mut seen);
+    Some(out)
+}
+
+fn writable(message: &Message) -> bool
+    ensures { result ≡ specs.writable message.now }
+{
+    message.questions.len() < TOO_MANY
+        && can_write(&message.answers)
+        && can_write(&message.authority)
+        && can_write(&message.additional)
+        && (without_options(&message.answers)
+            && without_options(&message.authority)
+            && one_options(&message.additional))
+}
+
+fn can_write(records: &[Record]) -> bool
+    ensures { result ≡ specs.can_write records.now }
+{
+    records.len() < TOO_MANY && are_small(records)
+}
+
+fn are_small(records: &[Record]) -> bool
+    ensures { result ≡ specs.are_small records.now }
+{
+    for record in records {
+        if record.rdata.len() >= TOO_MANY {
+            return false;
+        }
+    }
+    true
+}
+
+fn header(message: &Message) -> Vec<u8>
+    requires { specs.writable message.now ≡ true }
+    ensures { result ≡ specs.header message.now }
+{
+    let mut out = Vec::new();
+    put(message.id, &mut out);
+    put(message.flags, &mut out);
+    put(message.questions.len() as u16, &mut out);
+    put(message.answers.len() as u16, &mut out);
+    put(message.authority.len() as u16, &mut out);
+    put(message.additional.len() as u16, &mut out);
+    out
+}
+
+fn put(value: u16, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.two_bytes value }
+{
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+fn write_questions<'a>(questions: &'a [Question], out: &mut Vec<u8>, seen: &mut Vec<(usize, &'a [u8])>)
+    ensures {
+        (added : List ℕ) × (out.new ≡ out.old ++ added)
+        × (specs.times (length questions.now) specs.question out.new (length out.old)
+            ≡ Some (questions.now, length out.new))
+    }
+{
+    for question in questions {
+        write_name(&question.owner, out, seen);
+        put(question.kind, out);
+        put(question.class, out);
+    }
+}
+
+fn write_records<'a>(records: &'a [Record], out: &mut Vec<u8>, seen: &mut Vec<(usize, &'a [u8])>)
+    requires { specs.are_small records.now ≡ true }
+    ensures {
+        (added : List ℕ) × (out.new ≡ out.old ++ added)
+        × (specs.times (length records.now) specs.resource out.new (length out.old)
+            ≡ Some (records.now, length out.new))
+    }
+{
+    for record in records {
+        write_name(&record.owner, out, seen);
+        put(record.kind, out);
+        put(record.class, out);
+        out.extend_from_slice(&record.ttl.to_be_bytes());
+        put(record.rdata.len() as u16, out);
+        out.extend_from_slice(&record.rdata);
+    }
+}
+
+fn write_name<'a>(name: &'a Name, out: &mut Vec<u8>, seen: &mut Vec<(usize, &'a [u8])>)
+    ensures {
+        (added : List ℕ) × (out.new ≡ out.old ++ added)
+        × (specs.name out.new (length out.old) ≡ Some (name.now, length out.new))
+    }
+{
+    let wire = name.bytes();
+    let start = out.len();
+    if let Some((cut, place)) = find_end(wire, seen) {
+        if place < POINTABLE {
+            out.extend_from_slice(&wire[..cut]);
+            put(0xC000 + place as u16, out);
+            if reads_as(out, start, wire) {
+                remember(wire, cut, start, seen);
+                return;
+            }
+            out.truncate(start);
+        }
+    }
+    out.extend_from_slice(wire);
+    remember(wire, wire.len(), start, seen);
+}
+
+/// Whether the packet ends with this name.
+fn reads_as(packet: &[u8], at: usize, wire: &[u8]) -> bool
+    ensures { result ≡ true → specs.name packet.now at ≡ Some (wire.now, length packet.now) }
+{
+    match name(packet, at) {
+        Some((found, next)) => next == packet.len() && found.bytes() == wire,
+        None => false,
+    }
+}
+
+/// Finds the longest end of a name that was written before: where it begins in the name, and in the packet.
+fn find_end(wire: &[u8], seen: &[(usize, &[u8])]) -> Option<(usize, usize)>
+    ensures { elim result [ None ↦ ⊤ | Some found ↦ found.0 ≤ length wire.now ] }
+{
+    let mut at = 0;
+    'labels: while at < wire.len() && wire[at] != 0 {
+        for (place, end) in seen {
+            if *end == &wire[at..] {
+                return Some((at, *place));
+            }
+        }
+        at += 1 + wire[at] as usize;
+    }
+    None
+}
+
+/// Remembers the ends of a name of which the first `count` bytes were written at `start`.
+fn remember<'a>(wire: &'a [u8], count: usize, start: usize, seen: &mut Vec<(usize, &'a [u8])>) {
+    if start >= POINTABLE {
+        return;
+    }
+    let mut at = 0;
+    'labels: while at < count && at < wire.len() && wire[at] != 0 {
+        if seen.len() >= MOST_SEEN || start + at >= POINTABLE {
+            return;
+        }
+        seen.push((start + at, &wire[at..]));
+        at += 1 + wire[at] as usize;
+    }
+}

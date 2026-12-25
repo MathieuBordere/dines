@@ -1,0 +1,314 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Writer {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.packet.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.packet.crate.proofs.Edns use misplaced, well_placed
+from Rattle.packet.crate.proofs.Reading use gave
+from Rattle.packet.crate.proofs.Stable use stable_question, stable_resource
+from Rattle.packet.crate.proofs.Writing use
+    cut_back, few_and_small, first_large, small_first, still_small, what_fits, wrote_in_full, wrote_message, wrote_nothing,
+    wrote_one_more, wrote_question, wrote_record
+from Rattle.packet.specs.Messages use
+    are_small, can_write, four_bytes, header, one_options, two_bytes, without_options, writable
+from Rattle.packet.specs.Reader use ◌<?◌
+from native.List use length, take, take_left
+from std.Bool use false, true, ◌&&◌
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- are_small
+
+pub writer-are_small-returns-then-len-ge65536 : needs.writer-are_small-returns-then-len-ge65536-goal
+writer-are_small-returns-then-len-ge65536 known =
+    sym (rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant
+      ∙ first_large (rw known.len.ensures.value at known.if-len-ge65536.is))
+
+pub writer-are_small-loop-record-preserved : needs.writer-are_small-loop-record-preserved-goal
+writer-are_small-loop-record-preserved known =
+    rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant
+    ∙ still_small (rw known.len.ensures.value at known.if-len-ge65536.is)
+
+pub writer-are_small-returns : needs.writer-are_small-returns-goal
+unfolding are_small
+writer-are_small-returns known =
+    sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-record.invariant)
+
+-- ---- can_write
+
+pub writer-can_write-returns : needs.writer-can_write-returns-goal
+unfolding can_write
+writer-can_write-returns known =
+    elim known.after-if-len-lt65536.branch [
+      | inl way ↦
+          let few : length known.args.records.now <? 65536 ≡ true =
+            grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+          let small = sym way.are_small.ensures.value ∙ way.if-are_small.is in
+          way.value-is ∙ sym (rw (few, small) refl)
+      | inr way ↦ way.value-is ∙ sym (elim way.not-then-len-lt65536.branch [
+        | inl way ↦
+            let many : length known.args.records.now <? 65536 ≡ false =
+              grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            rw many refl
+        | inr way ↦
+            let few : length known.args.records.now <? 65536 ≡ true =
+              grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            let large = sym way.are_small.ensures.value ∙ way.if-are_small.is in
+            rw (few, large) refl
+      ])
+    ]
+
+-- ---- header
+
+pub writer-header-cast-len : needs.writer-header-cast-len-goal
+writer-header-cast-len known = rw known.len.ensures.value (what_fits known.requires).0
+
+pub writer-header-cast-len-2 : needs.writer-header-cast-len-2-goal
+writer-header-cast-len-2 known = rw known.len-2.ensures.value (few_and_small (what_fits known.requires).1).0
+
+pub writer-header-cast-len-3 : needs.writer-header-cast-len-3-goal
+writer-header-cast-len-3 known = rw known.len-3.ensures.value (few_and_small (what_fits known.requires).2).0
+
+pub writer-header-cast-len-4 : needs.writer-header-cast-len-4-goal
+writer-header-cast-len-4 known = rw known.len-4.ensures.value (few_and_small (what_fits known.requires).3).0
+
+pub writer-header-returns : needs.writer-header-returns-goal
+unfolding header
+writer-header-returns known =
+    let it = known.args.message.now in
+    let a = two_bytes it.id in
+    let b = two_bytes it.flags in
+    let c = two_bytes (length it.questions) in
+    let d = two_bytes (length it.answers) in
+    let e = two_bytes (length it.authority) in
+    let f = two_bytes (length it.additional) in
+    known.put-6.ensures.value ∙ ap (λ n. known.borrow-put-5.new ++ two_bytes n) known.len-4.ensures.value ∙ ap (λ l. l ++ f)
+      (known.put-5.ensures.value ∙ ap (λ n. known.borrow-put-4.new ++ two_bytes n) known.len-3.ensures.value ∙ ap (λ l. l ++ e)
+        (known.put-4.ensures.value ∙ ap (λ n. known.borrow-put-3.new ++ two_bytes n) known.len-2.ensures.value ∙ ap (λ l. l ++ d)
+          (known.put-3.ensures.value ∙ ap (λ n. known.borrow-put-2.new ++ two_bytes n) known.len.ensures.value ∙ ap (λ l. l ++ c)
+            (known.put-2.ensures.value ∙ ap (λ l. l ++ b)
+              (known.put.ensures.value ∙ ap (λ l. l ++ a) known.new-out.ensures.value)))))
+
+-- ---- write_name
+
+pub writer-write_name-returns-then-reads_as : needs.writer-write_name-returns-then-reads_as-goal
+writer-write_name-returns-then-reads_as known =
+    let read = known.reads_as.ensures.value known.if-reads_as.is in
+    (known.index.result.now ++ two_bytes (49152 + known.in-Some.field-0.1),
+      known.end-out ∙ known.put.ensures.value
+        ∙ ap (λ l. l ++ two_bytes (49152 + known.in-Some.field-0.1)) (equal_appends known.extend_from_slice.ensures.value)
+        ∙ append_assoc known.args.out.old known.index.result.now (two_bytes (49152 + known.in-Some.field-0.1)),
+      rw known.end-out (rw (known.deref-then-place-lt16384.ensures.value, known.len-start.ensures.value,
+        known.bytes-wire.ensures.same) at read))
+
+pub writer-write_name-returns : needs.writer-write_name-returns-goal
+writer-write_name-returns known =
+    let old = known.args.out.old in
+    let same : known.after-match-find_end.out ≡ old =
+      elim known.after-match-find_end.branch [
+        | inl pointed ↦ pointed.out-is ∙ elim pointed.if-place-lt16384.branch [
+          | inl way ↦
+              let start = way.index.result.now in
+              let pointer = two_bytes (49152 + pointed.in-Some.field-0.1) in
+              let grown = way.put.ensures.value
+                ∙ ap (λ l. l ++ pointer) (equal_appends way.extend_from_slice.ensures.value)
+                ∙ append_assoc old start pointer in
+              way.out-is ∙ cut_back (start ++ pointer) grown known.len-start.ensures.value way.truncate.ensures.keeps
+          | inr way ↦ way.out-is
+          ]
+        | inr way ↦ way.out-is
+      ] in
+    let grown = equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ l. l ++ known.bytes-wire.result.now) same
+      ∙ ap (λ l. old ++ l) known.bytes-wire.ensures.same in
+    wrote_in_full known.bytes-wire.ensures.valid grown
+
+-- ---- reads_as
+
+pub writer-reads_as-returns : needs.writer-reads_as-returns-goal
+writer-reads_as-returns known said =
+    elim known.match-name.branch [
+      | inl way ↦ elim way.after-if-next-len.branch [
+        | inl whole ↦
+            let read = gave known.name.ensures.value way.in-Some.is in
+            let next = whole.if-next-len.is ∙ way.len.ensures.value in
+            let bytes = (same_bytes whole.bytes.result.now known.args.wire.now).0
+              (sym whole.eq.ensures.value ∙ whole.if-eq.is) in
+            read ∙ ap (λ n. some (way.in-Some.field-0.0, n)) next
+            ∙ ap (λ l. some (l, length known.args.packet.now)) (sym whole.bytes.ensures.same ∙ bytes)
+        | inr other ↦ absurd (cc only (way.value-2-is, other.value-is, said))
+        ]
+      | inr way ↦ absurd (cc only (way.value-2-is, said))
+    ]
+
+-- ---- write_questions
+
+pub writer-write_questions-loop-question-init : needs.writer-write_questions-loop-question-init-goal
+writer-write_questions-loop-question-init known =
+    ([], sym known.into_iter.ensures.value, wrote_nothing)
+
+pub writer-write_questions-loop-question-preserved : needs.writer-write_questions-loop-question-preserved-goal
+writer-write_questions-loop-question-preserved known =
+    let (done, all, wrote) = known.loop-question.invariant in
+    let item = known.in-Some.field-0.now in
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let grown = known.put-2.ensures.value
+      ∙ ap (λ l. l ++ two_bytes item.class) known.put.ensures.value
+      ∙ append_assoc known.borrow-write_name-2.new (two_bytes item.kind) (two_bytes item.class) in
+    (done ++ [ item ],
+      all ∙ ap (λ l. done ++ l) next ∙ sym (append_assoc done [ item ] known.borrow-next.new),
+      wrote_one_more stable_question wrote
+        (wrote_question known.write_name.ensures.value known.ranges-question.question-kind
+          known.ranges-question.question-class grown))
+
+pub writer-write_questions-returns : needs.writer-write_questions-returns-goal
+writer-write_questions-returns known =
+    let (done, all, wrote) = known.loop-question.invariant in
+    let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let whole : done ≡ known.args.questions.now =
+      sym (all ∙ ap (λ l. done ++ l) nothing ∙ append-nil done) in
+    rw known.end-out (rw whole at wrote)
+
+-- ---- write_records
+
+pub writer-write_records-loop-record-init : needs.writer-write_records-loop-record-init-goal
+writer-write_records-loop-record-init known =
+    ([], sym known.into_iter.ensures.value, ap are_small known.into_iter.ensures.value ∙ known.requires, wrote_nothing)
+
+pub writer-write_records-cast-len : needs.writer-write_records-cast-len-goal
+writer-write_records-cast-len known =
+    let (_, _, small, _) = known.loop-record.invariant in
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    rw known.len.ensures.value (small_first (rw next at small)).0
+
+pub writer-write_records-loop-record-preserved : needs.writer-write_records-loop-record-preserved-goal
+writer-write_records-loop-record-preserved known =
+    let (done, all, small, wrote) = known.loop-record.invariant in
+    let item = known.in-Some.field-0.now in
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (size_small, others_small) = small_first (rw next at small) in
+    let facts = known.ranges-record in
+    let named = known.borrow-write_name-2.new in
+    let k = two_bytes item.kind in
+    let c = two_bytes item.class in
+    let t = four_bytes item.ttl in
+    let s = two_bytes (length item.rdata) in
+    let one : known.borrow-put-2.new ≡ named ++ k ++ c =
+      known.put-2.ensures.value ∙ ap (λ l. l ++ c) known.put.ensures.value in
+    let two : known.borrow-extend_from_slice.new ≡ named ++ k ++ c ++ t =
+      equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. known.borrow-put-2.new ++ l) known.to_be_bytes.ensures.value ∙ ap (λ l. l ++ t) one in
+    let three : known.borrow-put-3.new ≡ named ++ k ++ c ++ t ++ s =
+      known.put-3.ensures.value ∙ ap (λ n. known.borrow-extend_from_slice.new ++ two_bytes n) known.len.ensures.value
+      ∙ ap (λ l. l ++ s) two in
+    let four : known.borrow-extend_from_slice-2.new ≡ named ++ k ++ c ++ t ++ s ++ item.rdata =
+      equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ l. known.borrow-put-3.new ++ l) known.deref.ensures.value ∙ ap (λ l. l ++ item.rdata) three in
+    let grown : known.borrow-extend_from_slice-2.new ≡ named ++ (k ++ (c ++ (t ++ (s ++ item.rdata)))) =
+      four ∙ append_assoc (named ++ k ++ c ++ t) s item.rdata
+      ∙ append_assoc (named ++ k ++ c) t (s ++ item.rdata)
+      ∙ append_assoc (named ++ k) c (t ++ (s ++ item.rdata))
+      ∙ append_assoc named k (c ++ (t ++ (s ++ item.rdata))) in
+    (done ++ [ item ],
+      all ∙ ap (λ l. done ++ l) next ∙ sym (append_assoc done [ item ] known.borrow-next.new),
+      others_small,
+      wrote_one_more stable_resource wrote
+        (wrote_record known.write_name.ensures.value facts.record-kind facts.record-class facts.record-ttl size_small
+          facts.record-invariant.fits grown))
+
+pub writer-write_records-returns : needs.writer-write_records-returns-goal
+writer-write_records-returns known =
+    let (done, all, _, wrote) = known.loop-record.invariant in
+    let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let whole : done ≡ known.args.records.now =
+      sym (all ∙ ap (λ l. done ++ l) nothing ∙ append-nil done) in
+    rw known.end-out (rw whole at wrote)
+
+-- ---- write
+
+pub writer-write-write_records-requires : needs.writer-write-write_records-requires-goal
+writer-write-write_records-requires known =
+    let fits = what_fits (sym known.writable.ensures.value ∙ known.if-not-writable.is) in
+    rw known.deref-2.ensures.value (few_and_small fits.1).1
+
+pub writer-write-write_records-2-requires : needs.writer-write-write_records-2-requires-goal
+writer-write-write_records-2-requires known =
+    let fits = what_fits (sym known.writable.ensures.value ∙ known.if-not-writable.is) in
+    rw known.deref-3.ensures.value (few_and_small fits.2).1
+
+pub writer-write-write_records-3-requires : needs.writer-write-write_records-3-requires-goal
+writer-write-write_records-3-requires known =
+    let fits = what_fits (sym known.writable.ensures.value ∙ known.if-not-writable.is) in
+    rw known.deref-4.ensures.value (few_and_small fits.3).1
+
+pub writer-write-returns : needs.writer-write-returns-goal
+writer-write-returns known =
+    let fits = what_fits (sym known.writable.ensures.value ∙ known.if-not-writable.is) in
+    wrote_message known.ranges.message-id known.ranges.message-flags
+      fits.0 (few_and_small fits.1).0 (few_and_small fits.2).0 (few_and_small fits.3).0 fits.4
+      (rw (known.deref.ensures.value, known.header-out.ensures.value) at known.write_questions.ensures.value)
+      (rw known.deref-2.ensures.value at known.write_records.ensures.value)
+      (rw known.deref-3.ensures.value at known.write_records-2.ensures.value)
+      (rw known.deref-4.ensures.value at known.write_records-3.ensures.value)
+
+pub writer-writable-returns : needs.writer-writable-returns-goal
+unfolding writable
+writer-writable-returns known =
+    elim known.after-if-len-lt65536.branch [
+      | inl way ↦
+          let few : length known.args.message.now.questions <? 65536 ≡ true = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+          let answers = rw way.deref.ensures.value at (sym way.can_write.ensures.value) ∙ way.if-can_write.is in
+          let authority = rw way.deref-then-can_write.ensures.value at (sym way.can_write-then-can_write.ensures.value) ∙ way.if-can_write-then-can_write.is in
+          let additional = rw way.deref-then-can_write-2.ensures.value at (sym way.can_write-then-can_write-2.ensures.value) ∙ way.if-can_write-then-can_write-2.is in
+          let one = rw way.deref-then-can_write-3.ensures.value at (sym way.without_options.ensures.value) ∙ way.if-without_options.is in
+          let two = rw way.deref-then-without_options.ensures.value at (sym way.without_options-then-without_options.ensures.value) ∙ way.if-without_options-then-without_options.is in
+          let three = rw way.deref-then-without_options-2.ensures.value at (sym way.one_options.ensures.value) ∙ way.if-one_options.is in
+          way.value-is ∙ sym (rw (few, answers, authority, additional, one, two, three) refl)
+      | inr way ↦ way.value-is ∙ sym (elim way.not-then-len-lt65536.branch [
+        | inl way ↦
+            let few : length known.args.message.now.questions <? 65536 ≡ false = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            rw few refl
+        | inr (inl way) ↦
+            let few : length known.args.message.now.questions <? 65536 ≡ true = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            let answers = rw way.deref.ensures.value at (sym way.can_write.ensures.value) ∙ way.if-can_write.is in
+            rw (few, answers) refl
+        | inr (inr (inl way)) ↦
+            let few : length known.args.message.now.questions <? 65536 ≡ true = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            let answers = rw way.deref.ensures.value at (sym way.can_write.ensures.value) ∙ way.if-can_write.is in
+            let authority = rw way.deref-then-can_write.ensures.value at (sym way.can_write-then-can_write.ensures.value) ∙ way.if-can_write-then-can_write.is in
+            rw (few, answers, authority) refl
+        | inr (inr (inr (inl way))) ↦
+            let few : length known.args.message.now.questions <? 65536 ≡ true = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            let answers = rw way.deref.ensures.value at (sym way.can_write.ensures.value) ∙ way.if-can_write.is in
+            let authority = rw way.deref-then-can_write.ensures.value at (sym way.can_write-then-can_write.ensures.value) ∙ way.if-can_write-then-can_write.is in
+            let additional = rw way.deref-then-can_write-2.ensures.value at (sym way.can_write-then-can_write-2.ensures.value) ∙ way.if-can_write-then-can_write-2.is in
+            rw (few, answers, authority, additional) refl
+        | inr (inr (inr (inr (inl way)))) ↦
+            let few : length known.args.message.now.questions <? 65536 ≡ true = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            let answers = rw way.deref.ensures.value at (sym way.can_write.ensures.value) ∙ way.if-can_write.is in
+            let authority = rw way.deref-then-can_write.ensures.value at (sym way.can_write-then-can_write.ensures.value) ∙ way.if-can_write-then-can_write.is in
+            let additional = rw way.deref-then-can_write-2.ensures.value at (sym way.can_write-then-can_write-2.ensures.value) ∙ way.if-can_write-then-can_write-2.is in
+            let one = rw way.deref-then-can_write-3.ensures.value at (sym way.without_options.ensures.value) ∙ way.if-without_options.is in
+            rw (few, answers, authority, additional, one) refl
+        | inr (inr (inr (inr (inr (inl way))))) ↦
+            let few : length known.args.message.now.questions <? 65536 ≡ true = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            let answers = rw way.deref.ensures.value at (sym way.can_write.ensures.value) ∙ way.if-can_write.is in
+            let authority = rw way.deref-then-can_write.ensures.value at (sym way.can_write-then-can_write.ensures.value) ∙ way.if-can_write-then-can_write.is in
+            let additional = rw way.deref-then-can_write-2.ensures.value at (sym way.can_write-then-can_write-2.ensures.value) ∙ way.if-can_write-then-can_write-2.is in
+            let one = rw way.deref-then-can_write-3.ensures.value at (sym way.without_options.ensures.value) ∙ way.if-without_options.is in
+            let two = rw way.deref-then-without_options.ensures.value at (sym way.without_options-then-without_options.ensures.value) ∙ way.if-without_options-then-without_options.is in
+            rw (few, answers, authority, additional, one, two) refl
+        | inr (inr (inr (inr (inr (inr way))))) ↦
+            let few : length known.args.message.now.questions <? 65536 ≡ true = grind only (known.len.ensures.value, way.if-len-lt65536.is) in
+            let answers = rw way.deref.ensures.value at (sym way.can_write.ensures.value) ∙ way.if-can_write.is in
+            let authority = rw way.deref-then-can_write.ensures.value at (sym way.can_write-then-can_write.ensures.value) ∙ way.if-can_write-then-can_write.is in
+            let additional = rw way.deref-then-can_write-2.ensures.value at (sym way.can_write-then-can_write-2.ensures.value) ∙ way.if-can_write-then-can_write-2.is in
+            let one = rw way.deref-then-can_write-3.ensures.value at (sym way.without_options.ensures.value) ∙ way.if-without_options.is in
+            let two = rw way.deref-then-without_options.ensures.value at (sym way.without_options-then-without_options.ensures.value) ∙ way.if-without_options-then-without_options.is in
+            let three = rw way.deref-then-without_options-2.ensures.value at (sym way.one_options.ensures.value) ∙ way.if-one_options.is in
+            rw (few, answers, authority, additional, one, two, three) refl
+      ])
+    ]

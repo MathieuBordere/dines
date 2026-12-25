@@ -1,0 +1,215 @@
+-- Packets that grow at their end. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.packet.crate.proofs.Back use
+    Holds, fitting_back, holds_first, holds_pair, holds_quad, holds_second, name_back
+from Rattle.packet.crate.proofs.Reading use ok, required, then_gave
+from Rattle.packet.crate.proofs.Stable use Stable, stable_name, stable_question, stable_resource, stable_times
+from Rattle.packet.specs.Messages use
+    Message, Question, Record, are_small, can_write, contents, four_bytes, header, message, one_options, question,
+    resource, two_bytes, without_options, writable
+from Rattle.packet.specs.Names use IsName, name
+from Rattle.packet.specs.Rdata use Fits
+from Rattle.packet.specs.Reader use Reader, and_then, number, pure, times, ◌<?◌, ◌>>=◌
+from native.List use length, length-append, take, take_left
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Added : (old new : List ℕ) → Type 0
+Added old new = (added : List ℕ) × (new ≡ old ++ added)
+
+pub added_more : {old new newer : List ℕ} (more : List ℕ) → Added old new → newer ≡ new ++ more → Added old newer
+added_more {old} more (added, is) grown =
+    (added ++ more, grown ∙ ap (λ l. l ++ more) is ∙ append_assoc old added more)
+
+pub added_then : {old new newer : List ℕ} → Added old new → Added new newer → Added old newer
+added_then first (more, is) = added_more more first is
+
+pub cut_back : {old new cut : List ℕ} {at : ℕ} (added : List ℕ)
+    → new ≡ old ++ added → at ≡ length old → cut ≡ take at new → cut ≡ old
+cut_back {old} {new} added grown here is =
+    is ∙ ap (λ n. take n new) here ∙ ap (take (length old)) grown ∙ take_left old added
+
+-- These things were written after `old`, and nothing else.
+abbrev pub Wrote : {A : Type 0} → Reader A → (old new : List ℕ) → List A → Type 0
+Wrote read old new things =
+    (added : List ℕ) × (new ≡ old ++ added)
+    × (times (length things) read new (length old) ≡ some (things, length new))
+
+mod _ {A : Type 0} {read : Reader A} where
+  pub wrote_nothing : {old : List ℕ} → Wrote read old old []
+  unfolding times
+  wrote_nothing {old} = ([], sym (append-nil old), refl)
+
+  times_one_more : (done : List A) {packet : List ℕ} {at middle next : ℕ} {last : A}
+      → times (length done) read packet at ≡ some (done, middle)
+      → read packet middle ≡ some (last, next)
+      → times (length (done ++ [ last ])) read packet at ≡ some (done ++ [ last ], next)
+  unfolding times and_then
+  times_one_more [] {packet} {at} {middle} {next} {last} is one =
+      let start : middle ≡ at = cc only is in
+      let here : read packet at ≡ some (last, next) = rw start at one in
+      ok here
+  times_one_more (first ∷ done) {packet} {at} is one =
+      let (x, between, read_first, left) = then_gave (read packet at) _ is in
+      let (xs, last, read_rest, same) = then_gave (times (length done) read packet between) _ left in
+      ok read_first ∙ ok (times_one_more done (read_rest ∙ cc only same) one) ∙ cc only same
+
+  -- What was written stays readable when the packet grows.
+  pub still_there : {old new packet : List ℕ} {things : List A}
+      → Stable read → Wrote read old new things → Added new packet
+      → times (length things) read packet (length old) ≡ some (things, length new)
+  still_there {old} {new} {things} stable (_, _, is) (more, grown) =
+      ap (λ l. times (length things) read l (length old)) grown
+      ∙ stable_times (length things) stable new more (length old) things (length new) is
+
+  pub wrote_one_more : {old new newer : List ℕ} {done : List A} {last : A}
+      → Stable read → Wrote read old new done
+      → Added new newer × (read newer (length new) ≡ some (last, length newer))
+      → Wrote read old newer (done ++ [ last ])
+  wrote_one_more {done} stable wrote (grown, one) =
+      let (added, is) = added_then (wrote.0, wrote.1) grown in
+      (added, is, times_one_more done (still_there stable wrote grown) one)
+
+-- ---- Things that start with a name
+
+abbrev pub WroteName : (old new found : List ℕ) → Type 0
+WroteName old new found =
+    (added : List ℕ) × (new ≡ old ++ added) × (name new (length old) ≡ some (found, length new))
+
+pub wrote_in_full : {old new found : List ℕ} → IsName found → new ≡ old ++ found → WroteName old new found
+wrote_in_full {old} {found} is grown =
+    let holds : Holds (old ++ found) (length old) found =
+      (old, [], ap (λ l. old ++ l) (sym (append-nil found)), refl) in
+    (found, grown,
+      ap (λ l. name l (length old)) grown ∙ name_back is holds
+      ∙ ap (λ n. some (found, n)) (sym (ap length grown ∙ length-append old found)))
+
+mod _ {old named new : List ℕ} {owner : List ℕ} {kind class : ℕ}
+    (wrote : WroteName old named owner) (kind_small : kind < 2 ^ 16) (class_small : class < 2 ^ 16) where
+  at_end_of : (found : List ℕ) → new ≡ named ++ found → Holds new (length named) found
+  at_end_of found is = (named, [], is ∙ ap (λ l. named ++ l) (sym (append-nil found)), refl)
+
+  name_there : (more : List ℕ) → new ≡ named ++ more → name new (length old) ≡ some (owner, length named)
+  name_there more is =
+      ap (λ l. name l (length old)) is ∙ stable_name named more (length old) owner (length named) wrote.2
+
+  pub wrote_question : new ≡ named ++ (two_bytes kind ++ two_bytes class)
+      → Added old new
+        × (question new (length old) ≡ some (record { owner = owner; kind = kind; class = class; }, length new))
+  unfolding question
+  wrote_question is =
+      let holds = at_end_of _ is in
+      let size : length new ≡ length named + 2 + 2 = omega (ap length is, length-append named (two_bytes kind ++ two_bytes class)) in
+      (added_more _ (wrote.0, wrote.1) is,
+        ok (name_there _ is)
+        ∙ ok (holds_pair kind_small (holds_first (two_bytes kind) (two_bytes class) holds))
+        ∙ ok (holds_pair class_small (holds_second (two_bytes kind) (two_bytes class) holds))
+        ∙ ap (λ n. some (record { owner = owner; kind = kind; class = class; }, n)) (sym size))
+
+  pub wrote_record : {ttl : ℕ} {found : List ℕ}
+      → ttl < 2 ^ 32 → length found < 2 ^ 16 → Fits kind found
+      → new ≡ named ++ (two_bytes kind ++ (two_bytes class ++ (four_bytes ttl ++ (two_bytes (length found) ++ found))))
+      → Added old new
+        × (resource new (length old)
+            ≡ some (record { owner = owner; kind = kind; class = class; ttl = ttl; rdata = found; }, length new))
+  unfolding resource
+  wrote_record {ttl} {found} ttl_small size_small fits is =
+      let from_size = two_bytes (length found) ++ found in
+      let from_ttl = four_bytes ttl ++ from_size in
+      let from_class = two_bytes class ++ from_ttl in
+      let of_kind = at_end_of (two_bytes kind ++ from_class) is in
+      let of_class = holds_second (two_bytes kind) from_class of_kind in
+      let of_ttl = holds_second (two_bytes class) from_ttl of_class in
+      let of_size = holds_second (four_bytes ttl) from_size of_ttl in
+      let of_found = holds_second (two_bytes (length found)) found of_size in
+      let size : length new ≡ length named + 2 + 2 + 4 + 2 + length found =
+        omega (ap length is, length-append named (two_bytes kind ++ from_class)) in
+      (added_more _ (wrote.0, wrote.1) is,
+        ok (name_there _ is)
+        ∙ ok (holds_pair kind_small (holds_first (two_bytes kind) from_class of_kind))
+        ∙ ok (holds_pair class_small (holds_first (two_bytes class) from_ttl of_class))
+        ∙ ok (holds_quad ttl_small (holds_first (four_bytes ttl) from_size of_ttl))
+        ∙ ok (holds_pair size_small (holds_first (two_bytes (length found)) found of_size))
+        ∙ ok (fitting_back fits of_found)
+        ∙ ap (λ n. some (record { owner = owner; kind = kind; class = class; ttl = ttl; rdata = found; }, n)) (sym size))
+
+-- ---- Whole messages
+
+pub both : {a b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both {a = true} is = (refl, is)
+both {a = false} is = absurd (cc only is)
+
+mod _ {first : Record} {others : List Record} where
+  unfolding are_small
+
+  pub small_first : are_small (first ∷ others) ≡ true → (length first.rdata < 2 ^ 16) × (are_small others ≡ true)
+  small_first is = let (size, small) = both is in (grind only size, small)
+
+  pub first_large : 65536 ≤ length first.rdata → are_small (first ∷ others) ≡ false
+  first_large is = let wrong : length first.rdata <? 65536 ≡ false = grind only is in rw wrong refl
+
+  pub still_small : length first.rdata < 65536 → are_small (first ∷ others) ≡ are_small others
+  still_small is = let right : length first.rdata <? 65536 ≡ true = grind only is in rw right refl
+
+pub few_and_small : {records : List Record}
+    → can_write records ≡ true → (length records < 2 ^ 16) × (are_small records ≡ true)
+unfolding can_write
+few_and_small is = let (few, small) = both is in (grind only few, small)
+
+-- What `writable` says, one thing at a time.
+pub what_fits : {it : Message} → writable it ≡ true
+    → (length it.questions < 2 ^ 16) × (can_write it.answers ≡ true) × (can_write it.authority ≡ true)
+      × (can_write it.additional ≡ true)
+      × ((without_options it.answers && without_options it.authority && one_options it.additional) ≡ true)
+unfolding writable
+what_fits is =
+    let (four, options) = both is in
+    let (three, additional) = both four in
+    let (two, authority) = both three in
+    let (questions, answers) = both two in
+    (grind only questions, answers, authority, additional, options)
+
+pub wrote_message : {it : Message} {one two three packet : List ℕ}
+    → it.id < 2 ^ 16 → it.flags < 2 ^ 16
+    → length it.questions < 2 ^ 16 → length it.answers < 2 ^ 16
+    → length it.authority < 2 ^ 16 → length it.additional < 2 ^ 16
+    → (without_options it.answers && without_options it.authority && one_options it.additional) ≡ true
+    → Wrote question (header it) one it.questions
+    → Wrote resource one two it.answers
+    → Wrote resource two three it.authority
+    → Wrote resource three packet it.additional
+    → message packet ≡ some it
+unfolding message contents header
+wrote_message {it} {three} {packet} small-id small-flags small-questions small-answers small-authority small-additional options
+    questions answers authority additional =
+    let end : Added packet packet = ([], sym (append-nil packet)) in
+    let after_authority : Added three packet = (additional.0, additional.1) in
+    let after_answers = added_then (authority.0, authority.1) after_authority in
+    let after_questions = added_then (answers.0, answers.1) after_answers in
+    let after_header : Added (header it) packet = added_then {old = header it} (questions.0, questions.1) after_questions in
+    let a = two_bytes it.id in
+    let b = two_bytes it.flags in
+    let c = two_bytes (length it.questions) in
+    let d = two_bytes (length it.answers) in
+    let e = two_bytes (length it.authority) in
+    let f = two_bytes (length it.additional) in
+    let whole : Holds packet 0 (a ++ b ++ c ++ d ++ e ++ f) =
+      ([], after_header.0, after_header.1, refl) in
+    let five = holds_first (a ++ b ++ c ++ d ++ e) f whole in
+    let four = holds_first (a ++ b ++ c ++ d) e five in
+    let three = holds_first (a ++ b ++ c) d four in
+    let two = holds_first (a ++ b) c three in
+    ok (ok (holds_pair small-id (holds_first a b two))
+      ∙ ok (holds_pair small-flags (holds_second a b two))
+      ∙ ok (holds_pair small-questions (holds_second (a ++ b) c three))
+      ∙ ok (holds_pair small-answers (holds_second (a ++ b ++ c) d four))
+      ∙ ok (holds_pair small-authority (holds_second (a ++ b ++ c ++ d) e five))
+      ∙ ok (holds_pair small-additional (holds_second (a ++ b ++ c ++ d ++ e) f whole))
+      ∙ ok (still_there {old = header it} stable_question questions after_questions)
+      ∙ ok (still_there stable_resource answers after_answers)
+      ∙ ok (still_there stable_resource authority after_authority)
+      ∙ ok (still_there stable_resource additional end)
+      ∙ ok (required options))

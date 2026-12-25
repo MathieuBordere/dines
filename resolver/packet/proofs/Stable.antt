@@ -1,0 +1,116 @@
+-- What a packet has at some place stays the same if bytes are added at its end.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.packet.crate.proofs.Fields use data_ends, data_gives
+from Rattle.packet.crate.proofs.Reading use enough, ok, sized_inside, then_gave
+from Rattle.packet.specs.Messages use question, resource
+from Rattle.packet.specs.Names use elsewhere, most_steps, name, name_from
+from Rattle.packet.specs.Rdata use rdata
+from Rattle.packet.specs.Reader use
+    Reader, and_then, bytes, fail, here, number, pure, require, times, if◌then◌else◌, ◌>>=◌, ◌>>◌
+from native.List use drop, drop-append_of_le, length, length-append, length-drop, take, take-append_of_le
+from std.Bool use Bool, false, true
+from std.List use List, ◌++◌
+from std.Option use none, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Stable : {A : Type 0} → Reader A → Type 0
+Stable read =
+    (packet more : List ℕ) (at : ℕ) (found : _) (next : ℕ)
+    → read packet at ≡ some (found, next)
+    → read (packet ++ more) at ≡ some (found, next)
+
+pub stable_then : {A B : Type 0} {p : Reader A} {q : A → Reader B}
+    → Stable p → ((x : A) → Stable (q x)) → Stable (p >>= q)
+stable_then {p} first second packet more at found next is =
+    let (x, between, one, two) = then_gave (p packet at) _ is in
+    ok (first packet more at x between one) ∙ second x packet more between found next two
+
+mod _ {A : Type 0} where
+  stable_if : (holds : Bool) {p q : Reader A} → Stable p → Stable q → Stable (if holds then p else q)
+  unfolding if◌then◌else◌
+  stable_if true first _ = first
+  stable_if false _ second = second
+
+  stable_elsewhere : (place : ℕ) {p : Reader A} → Stable p → Stable (elsewhere place p)
+  stable_elsewhere place {p} there packet more at found next is =
+      let (x, between, one, two) = then_gave (p packet place) _ is in
+      ok (there packet more place x between one) ∙ two
+
+  stable_pure : (x : A) → Stable (pure x)
+  stable_pure _ _ _ _ _ _ is = is
+
+  stable_fail : Stable (fail {A = A})
+  stable_fail _ _ _ _ _ is = absurd (cc only is)
+
+stable_here : Stable here
+stable_here _ _ _ _ _ is = is
+
+stable_bytes : (count : ℕ) → Stable (bytes count)
+stable_bytes count packet more at found next is =
+    let inside = sized_inside packet at is in
+    let longer : at + count ≤ length (packet ++ more) = omega (length-append packet more, inside) in
+    enough (packet ++ more) at count longer
+    ∙ ap (λ l. some (l, at + count))
+        (ap (take count) (drop-append_of_le at packet more (omega inside))
+          ∙ take-append_of_le count (drop at packet) more (omega (length-drop at packet, inside)))
+    ∙ sym (enough packet at count inside)
+    ∙ is
+
+pub stable_number : (count : ℕ) → Stable (number count)
+stable_number count = stable_then (stable_bytes count) λ digits. stable_pure _
+
+stable_require : (holds : Bool) → Stable (require holds)
+stable_require holds = stable_if holds (stable_pure tt) stable_fail
+
+pub stable_times : {A : Type 0} {p : Reader A} (count : ℕ) → Stable p → Stable (times count p)
+unfolding times
+stable_times zero _ = stable_pure _
+stable_times (suc count) one =
+    stable_then one λ x. stable_then (stable_times count one) λ xs. stable_pure _
+
+stable_name_from : (steps start : ℕ) → Stable (name_from steps start)
+unfolding name_from
+stable_name_from zero _ = stable_fail
+stable_name_from (suc steps) start =
+    stable_then (stable_number 1) λ size.
+      stable_if _ (stable_pure _)
+        (stable_if _
+          (stable_then (stable_bytes size) λ label.
+            stable_then (stable_name_from steps start) λ rest. stable_pure _)
+          (stable_if _
+            (stable_then (stable_number 1) λ low.
+              stable_then (stable_require _) λ _.
+                stable_elsewhere _ (stable_name_from steps _))
+            stable_fail))
+
+pub stable_name : Stable name
+unfolding name
+stable_name =
+    stable_then stable_here λ start.
+      stable_then (stable_name_from most_steps start) λ found.
+        stable_then (stable_require _) λ _. stable_pure found
+
+pub stable_rdata : (kind size : ℕ) → Stable (rdata kind size)
+stable_rdata kind size packet more at found next is =
+    let (inside, read, last) = data_gives is in
+    let same : take (at + size) (packet ++ more) ≡ take (at + size) packet =
+      take-append_of_le (at + size) packet more inside in
+    data_ends (omega (length-append packet more, inside)) (rw same read) last
+
+pub stable_question : Stable question
+unfolding question
+stable_question =
+    stable_then stable_name λ owner.
+      stable_then (stable_number 2) λ kind.
+        stable_then (stable_number 2) λ class. stable_pure _
+
+pub stable_resource : Stable resource
+unfolding resource
+stable_resource =
+    stable_then stable_name λ owner.
+      stable_then (stable_number 2) λ kind.
+        stable_then (stable_number 2) λ class.
+          stable_then (stable_number 4) λ ttl.
+            stable_then (stable_number 2) λ size.
+              stable_then (stable_rdata kind size) λ found. stable_pure _

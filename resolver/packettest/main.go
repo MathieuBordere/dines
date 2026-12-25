@@ -1,11 +1,13 @@
-// Packettest checks how the resolver reads packets, with the program show.
+// Packettest checks how the resolver reads and writes packets, with the program show.
 //
 //	packettest [-seed N] [-count N] SHOW
 //
 // It makes random messages with every type of record that has names or checks,
 // and compares what show reads with what was written. Then it damages packets
 // in many ways, and compares with the packet code of the frozen tests, plus
-// the checks of data that rule P5 adds. Last come cases for single rules.
+// the checks of data that rule P5 adds. Then come cases for single rules. Of
+// each message that was read, it also checks the packet that the resolver
+// writes: byte by byte, and with the packet code of the frozen tests.
 package main
 
 import (
@@ -90,24 +92,45 @@ func run(show string, seed uint64, count int) error {
 	if err != nil {
 		return err
 	}
-	for i, c := range checks {
+	next := func() ([]byte, bool) {
 		if len(output) < 4 {
-			return fmt.Errorf("the output ends before packet %d", i)
+			return nil, false
 		}
 		size := int(binary.BigEndian.Uint32(output))
 		if len(output) < 4+size {
+			return nil, false
+		}
+		part := output[4 : 4+size]
+		output = output[4+size:]
+		return part, true
+	}
+	judged := 0
+	for i, c := range checks {
+		got, whole := next()
+		written, both := next()
+		if !whole || !both {
 			return fmt.Errorf("the output ends in packet %d", i)
 		}
-		got := output[4 : 4+size]
-		output = output[4+size:]
 		if !bytes.Equal(got, c.want) {
 			return fmt.Errorf("packet %d (%s) differs\npacket %x\ngot    %x\nwant   %x", i, c.about, c.packet, got, c.want)
+		}
+		if want := compact(c.want); !bytes.Equal(written, want) {
+			return fmt.Errorf("packet %d (%s) is written differently\nmessage %x\ngot     %x\nwant    %x", i, c.about, c.want, written, want)
+		}
+		if c.want == nil {
+			continue
+		}
+		if again, known := judge(written); known {
+			judged++
+			if !bytes.Equal(again, c.want) {
+				return fmt.Errorf("packet %d (%s) was written as %x, which reads as\n%x instead of\n%x", i, c.about, written, again, c.want)
+			}
 		}
 	}
 	if len(output) > 0 {
 		return fmt.Errorf("%d bytes of output are left", len(output))
 	}
-	fmt.Println("all packets were read as expected")
+	fmt.Printf("all packets were read and written as expected; the frozen code read %d of the written ones\n", judged)
 	return nil
 }
 
@@ -504,6 +527,56 @@ func fits(layout []field, data []byte) bool {
 	return len(data) == 0
 }
 
+// ---- Written messages
+
+// compact gives the packet for a message that show wrote. Owners point to the
+// first copy of their longest end, if a pointer can reach it and it is among
+// the first 64 ends.
+func compact(shown []byte) []byte {
+	if shown == nil {
+		return nil
+	}
+	packet := slices.Clone(shown[:12])
+	left := shown[12:]
+	take := func(count int) []byte {
+		part := left[:count]
+		left = left[count:]
+		return part
+	}
+	seen := map[string]int{}
+	owner := func() {
+		size := 1
+		for left[size-1] != 0 {
+			size += 1 + int(left[size-1])
+		}
+		name := string(take(size))
+		for name != "\x00" {
+			if at, ok := seen[name]; ok {
+				packet = binary.BigEndian.AppendUint16(packet, 0xC000|uint16(at))
+				return
+			}
+			if len(packet) < 0x4000 && len(seen) < 64 {
+				seen[name] = len(packet)
+			}
+			packet = append(packet, name[:1+int(name[0])]...)
+			name = name[1+int(name[0]):]
+		}
+		packet = append(packet, 0)
+	}
+	for range binary.BigEndian.Uint16(shown[4:]) {
+		owner()
+		packet = append(packet, take(4)...)
+	}
+	for len(left) > 0 {
+		owner()
+		packet = append(packet, take(8)...)
+		size := binary.BigEndian.Uint32(take(4))
+		packet = binary.BigEndian.AppendUint16(packet, uint16(size))
+		packet = append(packet, take(int(size))...)
+	}
+	return packet
+}
+
 // ---- Cases for single rules
 
 const too_long = "a name in 257 steps"
@@ -646,6 +719,27 @@ func cases() []check {
 		add(fmt.Sprintf("a name in %d steps", 256+more),
 			join(header(2, 0), record(root, 999, data), record(pointer(top), 999, nil)), message)
 	}
+
+	// Names around the last place that a pointer can reach, 0x3FFF, and more
+	// ends than the writer remembers.
+	for _, filler := range []int{0x3FFE, 0x3FFF, 0x4000} {
+		// The first record starts at 19, and has 11 bytes before its data.
+		data := make([]byte, filler-30)
+		var written, want []byte
+		for _, name := range []string{"\x01b\x01c\x00", "\x01b\x01c\x00", "\x01c\x00", "\x01a\x00"} {
+			written = append(written, record([]byte(name), 999, nil)...)
+			want = append(want, shown([]byte(name), 999, nil)...)
+		}
+		add(fmt.Sprintf("names from %#x", filler), join(header(5, 0), record(root, 999, data), written),
+			join(header(5, 0), shown(root, 999, data), want))
+	}
+	var many, many_shown []byte
+	for i := range 200 {
+		name := []byte{1, byte(i % 100), 0}
+		many = append(many, record(name, 999, nil)...)
+		many_shown = append(many_shown, shown(name, 999, nil)...)
+	}
+	add("100 names, each twice", join(header(200, 0), many), join(header(200, 0), many_shown))
 
 	// The OPT record.
 	edns := record(root, opt, unhex("000a 0002 0102"))

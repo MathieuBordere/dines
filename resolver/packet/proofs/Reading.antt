@@ -130,6 +130,16 @@ mod _ (packet : List ℕ) (at : ℕ) where
         | inr outside ↦ absurd (cc only (sym (too_few count outside) ∙ read))
       ]
 
+  pub sized_inside : {count : ℕ} {found : List ℕ} {next : ℕ}
+      → bytes count packet at ≡ some (found, next)
+      → at + count ≤ length packet
+  sized_inside {count} read =
+      let cases : (at + count ≤ length packet) ⊎ (length packet < at + count) = omega in
+      elim cases [
+        | inl inside ↦ inside
+        | inr outside ↦ absurd (cc only (sym (too_few count outside) ∙ read))
+      ]
+
   pub is_number : {count value next : ℕ} {found listed : List ℕ}
       → value ≡ of_big_endian listed
       → found ≡ listed

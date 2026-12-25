@@ -3,6 +3,7 @@ mod Message {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.packet.crate.needs {𝓁} as needs
 from Prim.Native.Nat use suc, ◌%◌, ◌+◌, ◌-◌, ◌^◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.packet.crate.proofs.Back use gives_fitting
 from Rattle.packet.crate.proofs.Edns use
     misplaced, not_without, only_one, still_one, still_without, well_placed
 from Rattle.packet.crate.proofs.Reading use
@@ -101,6 +102,10 @@ message-record-returns known =
       ∙ ok (gave known.quad-ttl.ensures.value known.in_ok-ttl.is)
       ∙ ok (gave known.pair-size.ensures.value known.in_ok-size.is)
       ∙ ok (gave known.rdata-rdata.ensures.value known.in_ok-rdata.is))
+
+pub message-record-invariant_of-result : needs.message-record-invariant_of-result-goal
+message-record-invariant_of-result known =
+    record { fits = gives_fitting (gave known.rdata-rdata.ensures.value known.in_ok-rdata.is); }
 
 -- ---- questions
 
@@ -327,7 +332,7 @@ pub message-one_options-returns-then-kind-eq41 : needs.message-one_options-retur
 message-one_options-returns-then-kind-eq41 known =
     let whole = rw (drop_next known.args.records.now known.loop-i.i known.element-records.is) at known.loop-i.invariant
       ∙ only_one known.if-kind-eq41.is in
-    let size = known.len-then-kind-eq41.ensures.value ∙ ap length known.bytes.ensures.value in
+    let size = known.len-then-kind-eq41.ensures.value ∙ ap length known.bytes.ensures.same in
     let owner = known.element-records.value.owner in
     elim known.after-if-len-eq1.branch [
       | inl way ↦

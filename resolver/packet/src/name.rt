@@ -23,7 +23,8 @@ impl Model for Name {
 
 impl Name {
     pub fn bytes(&self) -> &[u8]
-        ensures { result.now ≡ self.now }
+        ensures same { result.now ≡ self.now }
+        ensures valid { specs.IsName self.now }
     {
         &self.wire
     }
