@@ -73,7 +73,7 @@ Every answer gets one of three labels:
 
 Two terms for a name and a type, from decision 10:
 
-- *The closest trust anchor* is the deepest one at or above the name. For DS records it must be above the name, except at the root.
+- *The closest trust anchor* is the deepest one at or above the name. Trust anchors with an algorithm or digest that we don't support are ignored everywhere, as if they weren't configured: a frozen scenario requires it (`dsa_unsigned`). For DS records it must be above the name, except at the root.
 - *A zone may speak for* them if it is secure and lies at or above the name, with no trust anchor and no `insecure-domain` below the zone that is also at or above the name. For DS records, the zone and those two count only if they are above the name, except at the root.
 
 ### Signatures
@@ -98,17 +98,19 @@ RFC 4035 asks that the signer is the very zone that holds the record. D1 also ac
 
 ### Proofs that something is missing
 
-NSEC and NSEC3 records only count if they are secure. One that came from a wildcard doesn't count: its signature must count all labels of its owner name, except a leading `*`. The owner name of an NSEC3 record is a hash directly below the zone. NSEC3 records only count with hash 1, flags 0 or 1, and at most 50 extra rounds. They count for nothing if those of one zone in one reply differ in salt or rounds, and one proof never mixes them (RFC 5155, section 8.2).
+NSEC and NSEC3 records only count if they are secure, and signed by a zone that may speak for the name and type that the proof is about. For D11.2, that is the DS set of the delegation. All records of one proof come from the same zone. One that came from a wildcard doesn't count: its signature must count all labels of its owner name, except a leading `*`. The owner name of an NSEC3 record is a hash directly below the zone. NSEC3 records only count with hash 1, flags 0 or 1, and at most 50 extra rounds. They count for nothing if those of one zone in one reply differ in salt or rounds, and one proof never mixes them (RFC 5155, section 8.2).
 
-- **D7.** *A name is missing* if it falls in the gap of a record from a zone that may speak for the name:
-  - for NSEC, it comes after the first name of the record and before the second, in the order of RFC 4034 (section 6.1). If the second isn't after the first, the record is the last of its zone, and everything after the first is in the gap;
+- **D7.** *A name is missing* if it falls in the gap of a record, or lies below a name that is missing. The gap is:
+  - for NSEC, everything after the first name of the record and before the second, in the order of RFC 4034 (section 6.1). If the second isn't after the first, the record is the last of its zone, and everything after the first is in the gap;
   - for NSEC3, the same goes for the hashes, except that they form a circle: in the last record, everything after the first hash *or* before the second is in the gap (RFC 5155, section 3.1.7). With two equal hashes, that is everything but this hash.
 
   For NSEC there are two more conditions:
   - the second name isn't below the missing name, or else the name exists without records;
   - if the record's own name is above the missing name, it lists no DNAME, and no NS without SOA. Otherwise the name belongs to somebody else (RFC 6840, section 4.1).
-- **D8.** *The closest encloser* is the longest existing ancestor. NSEC shows it by the names around the gap. NSEC3 shows it by a record that matches the ancestor, together with one that shows that the next closer name is missing. The matching record lists no DNAME, and no NS without SOA (RFC 5155, section 8.3).
-- **D9.** *"This name doesn't exist"* is secure if the name is missing, and so is `*` below its closest encloser (RFC 4035, section 5.4; RFC 5155, section 8.4).
+
+  For NSEC3 there is one more: the name in the gap lies directly below the closest encloser, by D8 or, for D3, by the signature. A gap alone proves nothing, since the hashes of names below a delegation fall in gaps of the parent too.
+- **D8.** *The closest encloser* is the longest existing ancestor. NSEC shows it by the names around the gap. NSEC3 shows it by a record that matches the ancestor, together with one that has the next closer name in its gap: the ancestor of the name, or the name itself, with one label more. The matching record lists no DNAME, and no NS without SOA (RFC 5155, section 8.3).
+- **D9.** *"This name doesn't exist"* is secure if the name is missing, and so is `*` below its closest encloser (RFC 4035, section 5.4; RFC 5155, section 8.4). With NSEC3, only the next closer name and that `*` have to fall in a gap. The name itself may lie below the next closer name.
 - **D10.** *"This name has no such type"* is secure in one of these cases (RFC 5155, sections 8.5 to 8.7; RFC 6840, section 4):
   - a record matches the name, and lists neither the type nor CNAME, also if the type is DS (RFC 5155, section 8.6);
   - an NSEC record shows that the name exists without records: D7 holds, except that the second name is below it;
@@ -122,8 +124,11 @@ NSEC and NSEC3 records only count if they are secure. One that came from a wildc
   1. The configuration says so: there is no closest trust anchor, or an `insecure-domain` is at or above the name. For DS records it must be above the name.
   2. A zone that may speak for the DS records of a delegation proves that it is unsigned. The delegation lies at or above the name, and below the closest trust anchor. For DS records it must lie above the name. Proven means: a record matches the delegation, with NS and without DS or SOA (RFC 6840, section 4.4). Or the next closer name of the delegation, below a closest encloser by D8, lies in the gap of an NSEC3 record with the opt-out flag (RFC 5155, section 8.9).
   3. In the same place there is a secure DS set, but all its records use algorithms or digests that we don't support (RFC 6840, section 5.2).
-  4. The next closer name lies in such an opt-out gap, below a closest encloser by D8 or, for a wildcard answer, by the signature. An unsigned delegation may hide there, so what follows from it is never secure (RFC 5155, sections 8.6 and 9.2). That covers a wildcard answer (D3), a missing name (D9), and a missing type. For the last, no other proof is needed, whatever the type: a frozen scenario requires it (`val_nsec3_optout_ad`).
-  5. The question is for RRSIG records themselves. Nobody signs those (RFC 4035, section 2.2).
+  4. The next closer name lies in such an opt-out gap, below a closest encloser by D8 or, for a wildcard answer, by the signature. An unsigned delegation may hide there, so what follows from it is never secure (RFC 5155, sections 8.6 and 9.2). The rest of the proof must still hold:
+     - for a wildcard answer, the signature of the set itself (D1);
+     - for a missing name, also that `*` below the closest encloser is missing (D9), or else it is bogus (`val_nsec3_b1_nameerror_nowc`);
+     - for a missing type, nothing more, whatever the type: a frozen scenario requires it (`val_nsec3_optout_ad`).
+  5. The data is a set of RRSIG records, in the answer to a question for that type. Nobody signs those (RFC 4035, section 2.2). Any other answer to such a question, like an alias, a missing name or a missing type, needs its proof as usual.
 - **D12.** Missing signatures alone never make data insecure. Nor does a server that fails, a proof that is too costly, or a limit that is reached.
 
 ### Answers
