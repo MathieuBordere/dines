@@ -31,6 +31,8 @@ type ScenarioConfig struct {
 	NoIPv4, NoIPv6  bool
 	NoPrivate       bool           // Servers at private addresses must be avoided.
 	Allow           []netip.Prefix // Clients that may ask. The default is 127.0.0.1.
+	NoClients       bool           // Leaves out who may ask.
+	Listen          netip.Addr     // Where the resolver listens. The default is 127.0.0.1.
 	CacheBytes      int64
 	Unsupported     []string // Settings with no counterpart in the resolver.
 }

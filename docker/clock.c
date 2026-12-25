@@ -1,26 +1,34 @@
 /*
  * Usage: clock OFFSET_FILE PROGRAM [ARGUMENT ...]
  *
- * Runs a program whose calendar is shifted by the number of seconds in
- * OFFSET_FILE, which may change at any time. It works at the level of system
+ * Runs a program whose calendar is shifted by the number of nanoseconds in
+ * OFFSET_FILE, a 64-bit integer that may change at any time. When started by
+ * root, it runs the program as an ordinary user without any privileges. It works at the level of system
  * calls, so it does not matter how the program was built. Processes started by
  * the program are shifted too. Other clocks keep running normally.
  *
  * Programs usually read the clock through the vDSO, without a system call. So
  * the vDSO is hidden from them, which makes them fall back to the system call.
+ *
+ * Timers of the kernel that wait for a moment on the calendar are not shifted.
+ * A program that uses them gets a warning.
  */
 #define _GNU_SOURCE
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/futex.h>
 #include <linux/seccomp.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/syscall.h>
@@ -51,7 +59,7 @@ typedef struct user_regs_struct regs_t;
 #error "unsupported architecture"
 #endif
 
-static const char *offset_file;
+static const _Atomic long *offset;
 static pid_t program;
 
 static void die(const char *what)
@@ -60,16 +68,14 @@ static void die(const char *what)
 	exit(125);
 }
 
-static long offset(void)
+static void open_offset(const char *file)
 {
-	char buf[32];
-	int fd = open(offset_file, O_RDONLY | O_CLOEXEC);
-	ssize_t n = fd < 0 ? -1 : read(fd, buf, sizeof buf - 1);
-	if (n <= 0)
-		die(offset_file);
+	int fd = open(file, O_RDONLY | O_CLOEXEC);
+	void *at = fd < 0 ? MAP_FAILED : mmap(NULL, sizeof *offset, PROT_READ, MAP_SHARED, fd, 0);
+	if (at == MAP_FAILED)
+		die(file);
 	close(fd);
-	buf[n] = 0;
-	return atol(buf);
+	offset = at;
 }
 
 static int get_regs(pid_t pid, regs_t *r)
@@ -99,14 +105,24 @@ static int put(pid_t pid, unsigned long to, void *data, size_t size)
 	return process_vm_writev(pid, &from, 1, &dest, 1, 0) == (ssize_t)size;
 }
 
-static void read_clock(pid_t pid)
+/* Warns once about waiting for a moment on the calendar. */
+static void warn(void)
+{
+	static int warned;
+	if (!warned++)
+		fprintf(stderr, "clock: warning: the program uses a kernel timer on the calendar clock, which does not follow the simulated date\n");
+}
+
+static void handle_call(pid_t pid)
 {
 	regs_t r;
 	struct timespec now;
 	if (get_regs(pid, &r) != 0)
 		return;
 	clock_gettime(CLOCK_REALTIME, &now);
-	now.tv_sec += offset();
+	long shifted = now.tv_sec * 1000000000 + now.tv_nsec + atomic_load(offset);
+	now.tv_sec = shifted / 1000000000;
+	now.tv_nsec = shifted % 1000000000;
 	switch (NUMBER(r)) {
 	case SYS_clock_gettime:
 		if (put(pid, ARG1(r), &now, sizeof now))
@@ -114,7 +130,8 @@ static void read_clock(pid_t pid)
 		break;
 	case SYS_gettimeofday: {
 		struct timeval tv = { now.tv_sec, now.tv_nsec / 1000 };
-		if (ARG0(r) && put(pid, ARG0(r), &tv, sizeof tv))
+		struct timezone utc = { 0, 0 };
+		if ((!ARG0(r) || put(pid, ARG0(r), &tv, sizeof tv)) && (!ARG1(r) || put(pid, ARG1(r), &utc, sizeof utc)))
 			skip_call(pid, &r, 0);
 		break;
 	}
@@ -124,6 +141,18 @@ static void read_clock(pid_t pid)
 			skip_call(pid, &r, now.tv_sec);
 		break;
 #endif
+	case SYS_clock_nanosleep:
+		if (ARG0(r) == CLOCK_REALTIME && ARG1(r) & TIMER_ABSTIME)
+			warn();
+		break;
+	case SYS_timerfd_create:
+	case SYS_timer_create:
+		if (ARG0(r) == CLOCK_REALTIME || ARG0(r) == CLOCK_REALTIME_ALARM)
+			warn();
+		break;
+	case SYS_futex:
+		warn();
+		break;
 	}
 }
 
@@ -139,12 +168,16 @@ static void hide_vdso(pid_t pid)
 		errno = 0;
 		if (ptrace(PTRACE_PEEKDATA, pid, at, 0) == 0)
 			lists++;
+		if (errno == ESRCH)
+			return; /* The program was killed. */
 		if (errno)
 			die("read stack");
 	}
 	for (;; at += 2 * sizeof(long)) {
 		errno = 0;
 		long type = ptrace(PTRACE_PEEKDATA, pid, at, 0);
+		if (errno == ESRCH)
+			return;
 		if (errno)
 			die("read auxiliary vector");
 		if (type == AT_NULL)
@@ -154,7 +187,7 @@ static void hide_vdso(pid_t pid)
 	}
 }
 
-/* Stops the program at system calls that read the calendar. */
+/* Stops the program at system calls that read the calendar or may wait for it. */
 static void install_filter(void)
 {
 #define LOAD(field) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, field))
@@ -169,6 +202,19 @@ static void install_filter(void)
 #ifdef SYS_time
 		IF(SYS_time, RETURN(SECCOMP_RET_TRACE)),
 #endif
+		IF(SYS_clock_nanosleep, RETURN(SECCOMP_RET_TRACE)),
+		IF(SYS_timerfd_create, RETURN(SECCOMP_RET_TRACE)),
+		IF(SYS_timer_create, RETURN(SECCOMP_RET_TRACE)),
+		/* Futexes are far too common to stop at all of them. */
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_futex, 0, 8),
+		LOAD(args[1]),
+		BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, FUTEX_CLOCK_REALTIME, 1, 0),
+		RETURN(SECCOMP_RET_ALLOW),
+		LOAD(args[3]), /* The address of the deadline, in two halves. */
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2),
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[3]) + 4),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 3, 0),
+		RETURN(SECCOMP_RET_TRACE),
 		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clock_gettime, 1, 0),
 		RETURN(SECCOMP_RET_ALLOW),
 		LOAD(args[0]),
@@ -181,6 +227,14 @@ static void install_filter(void)
 		die("seccomp");
 }
 
+/* Becomes the user "nobody", which also gives up all capabilities. */
+static void drop_privileges(void)
+{
+	const int nobody = 65534;
+	if (setgroups(0, NULL) != 0 || setresgid(nobody, nobody, nobody) != 0 || setresuid(nobody, nobody, nobody) != 0)
+		die("drop privileges");
+}
+
 static void forward(int sig) { kill(program, sig); }
 
 int main(int argc, char **argv)
@@ -190,13 +244,14 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: clock OFFSET_FILE PROGRAM [ARGUMENT ...]\n");
 		return 125;
 	}
-	offset_file = argv[1];
-	offset();
+	open_offset(argv[1]);
 	program = fork();
 	if (program < 0)
 		die("fork");
 	if (program == 0) {
 		raise(SIGSTOP);
+		if (getuid() == 0)
+			drop_privileges();
 		install_filter();
 		execvp(argv[2], argv + 2);
 		die(argv[2]);
@@ -224,7 +279,7 @@ int main(int argc, char **argv)
 		}
 		int sig = WSTOPSIG(status), event = status >> 16;
 		if (event == PTRACE_EVENT_SECCOMP)
-			read_clock(pid);
+			handle_call(pid);
 		else if (event == PTRACE_EVENT_EXEC)
 			hide_vdso(pid);
 		ptrace(PTRACE_CONT, pid, 0, event ? 0 : sig);

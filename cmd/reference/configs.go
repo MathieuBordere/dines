@@ -36,7 +36,7 @@ end
 	for _, p := range c.Allow {
 		fmt.Fprintf(&b, "view:addr('%s', policy.all(policy.PASS))\n", p)
 	}
-	b.WriteString("view:addr('0.0.0.0/0', policy.all(policy.DROP))\n")
+	b.WriteString("view:addr('0.0.0.0/0', policy.all(policy.NO_ANSWER))\nview:addr('::/0', policy.all(policy.NO_ANSWER))\n")
 	fmt.Fprintf(&b, "option('NO_MINIMIZE', %t)\nnet.ipv4 = %t\nnet.ipv6 = %t\n", c.NoMinimisation, !c.NoIPv4, !c.NoIPv6)
 	b.WriteString("hints.root({ ['k.root-servers.net'] = { ")
 	for _, a := range c.RootServers {
@@ -81,6 +81,8 @@ func unboundConfig(dir string, listen netip.AddrPort, c *dnstest.ScenarioConfig,
 	do-daemonize: no
 	access-control: 0.0.0.0/0 deny
 	access-control: 127.0.0.0/8 deny
+	access-control: ::0/0 deny
+	access-control: ::1/128 deny
 	chroot: ""
 	username: ""
 	directory: %q
@@ -96,7 +98,7 @@ func unboundConfig(dir string, listen netip.AddrPort, c *dnstest.ScenarioConfig,
 	module-config: "validator iterator"
 	unblock-lan-zones: %s
 	do-not-query-localhost: yes
-`, listen.Addr(), listen.Port(), yesNo(!c.NoIPv6), dir, yesNo(!c.NoMinimisation), yesNo(!c.NoPrivate))
+`, listen.Addr(), listen.Port(), yesNo(!c.NoIPv6 || listen.Addr().Is6()), dir, yesNo(!c.NoMinimisation), yesNo(!c.NoPrivate))
 	for _, p := range c.Allow {
 		fmt.Fprintf(&b, "\taccess-control: %s allow_snoop\n", p)
 	}
@@ -105,10 +107,15 @@ func unboundConfig(dir string, listen netip.AddrPort, c *dnstest.ScenarioConfig,
 	}
 	b.WriteString(extra)
 	b.WriteString("\troot-hints: \"hints\"\n")
+	avoid := []string{"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3", "::/128", "fe80::/10", "ff00::/8", "::ffff:0.0.0.0/96"}
 	if c.NoPrivate {
-		for _, p := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"} {
-			fmt.Fprintf(&b, "\tdo-not-query-address: %s\n", p)
-		}
+		avoid = append(avoid, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+	}
+	if c.NoIPv6 {
+		avoid = append(avoid, "::/0")
+	}
+	for _, p := range avoid {
+		fmt.Fprintf(&b, "\tdo-not-query-address: %s\n", p)
 	}
 	if c.NoIPv4 {
 		b.WriteString("\tdo-not-query-address: 0.0.0.0/0\n")

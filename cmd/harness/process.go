@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -15,23 +16,32 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
-// subject is where the resolver under test listens.
-var subject = netip.MustParseAddrPort("127.0.0.1:5300")
+// nobody is the user that the clock tool runs the resolver as.
+const nobody = 65534
 
 // process is a running resolver. It implements dnstest.Program.
 type process struct {
 	command []string
-	dir     string
+	listen  netip.AddrPort // Where it listens.
+	client  netip.Addr     // A client that may ask.
+	config  string
+	dir     string // Only for the harness.
 	cmd     *exec.Cmd
 	output  *buffer
 	exited  chan struct{}
-	offset  time.Duration // How far the resolver's calendar is ahead.
+	folders []string // To delete at the end.
+
+	mu     sync.Mutex
+	offset time.Duration // How far the resolver's calendar is ahead.
+	clock  []byte        // The shared memory that tells the clock tool.
 }
 
 // startError means that the resolver did not start.
@@ -64,6 +74,13 @@ func play(t trial, command []string) error {
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	for _, a := range dnstest.ClientAddresses {
+		remove, err := addAddress(a)
+		if err != nil {
+			return err
+		}
+		defer remove()
+	}
 	for _, a := range t.addresses {
 		stop, err := listen(ctx, t.network, a)
 		if err != nil {
@@ -76,16 +93,28 @@ func play(t trial, command []string) error {
 	if start.IsZero() {
 		start = dnstest.DefaultStart
 	}
-	p := &process{command: command, dir: dir, offset: time.Until(start)}
-	if err := p.setClock(); err != nil {
+	at, client := t.config.Listen, dnstest.ClientAddresses[0]
+	if !at.IsValid() {
+		at = netip.MustParseAddr("127.0.0.1")
+		client = at
+	}
+	// The port differs each time. Two more ports are for the reference program.
+	p := &process{command: command, dir: dir, client: client, listen: netip.AddrPortFrom(at, uint16(10000+3*rand.IntN(6000))), output: &buffer{}}
+	if err := p.openClock(); err != nil {
 		return err
 	}
-	if err := p.start(t.config.ProgramConfig(subject)); err != nil {
+	defer syscall.Munmap(p.clock)
+	p.sleep(time.Until(start))
+	p.config = t.config.ProgramConfig(p.listen)
+	if err := p.start(); err != nil {
 		return err
 	}
 	defer func() {
 		p.cmd.Process.Kill()
 		<-p.exited
+		for _, f := range p.folders {
+			os.RemoveAll(f)
+		}
 	}()
 	if err := p.waitReady(5 * time.Second); err != nil {
 		return &startError{err}
@@ -99,41 +128,55 @@ func play(t trial, command []string) error {
 
 func (p *process) clockFile() string { return filepath.Join(p.dir, "clock") }
 
-// setClock replaces the file at once, so that it is never read half-written.
-func (p *process) setClock() error {
-	next := p.clockFile() + ".next"
-	if err := os.WriteFile(next, fmt.Append(nil, int64(p.offset/time.Second)), 0o644); err != nil {
+// openClock creates the file with the offset and maps it into memory.
+func (p *process) openClock() error {
+	f, err := os.Create(p.clockFile())
+	if err != nil {
 		return err
 	}
-	return os.Rename(next, p.clockFile())
+	defer f.Close()
+	if err := f.Truncate(8); err != nil {
+		return err
+	}
+	p.clock, err = syscall.Mmap(int(f.Fd()), 0, 8, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	return err
 }
 
 func (p *process) sleep(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.offset += d
-	if err := p.setClock(); err != nil {
-		panic(err)
-	}
+	atomic.StoreInt64((*int64)(unsafe.Pointer(&p.clock[0])), int64(p.offset))
 }
 
-// launch starts the program with a configuration in its own folder.
+// launch starts the program with a configuration that it can read but not
+// change. Only the reference program gets a folder to write in.
 func (p *process) launch(config string, output *buffer) (*exec.Cmd, error) {
-	dir, err := os.MkdirTemp(p.dir, "run")
+	dir, err := os.MkdirTemp("", "run")
 	if err != nil {
 		return nil, err
 	}
-	file := filepath.Join(dir, "resolver.conf")
-	if err := os.WriteFile(file, []byte(config), 0o644); err != nil {
+	p.folders = append(p.folders, dir)
+	file, work := filepath.Join(dir, "resolver.conf"), "/"
+	if err := errors.Join(os.Chmod(dir, 0o755), os.WriteFile(file, []byte(config), 0o444)); err != nil {
 		return nil, err
 	}
+	if isReference(p.command) {
+		work = filepath.Join(dir, "work")
+		if err := errors.Join(os.Mkdir(work, 0o700), os.Chown(work, nobody, nobody)); err != nil {
+			return nil, err
+		}
+	}
 	cmd := exec.Command("clock", append(append([]string{p.clockFile()}, p.command...), file)...)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, output, output
-	cmd.Env = append(os.Environ(), "TZ=UTC")
+	cmd.Dir, cmd.Stdout, cmd.Stderr = work, output, output
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TZ=UTC"}
 	return cmd, cmd.Start()
 }
 
-func (p *process) start(config string) (err error) {
-	p.output = &buffer{}
-	if p.cmd, err = p.launch(config, p.output); err != nil {
+func isReference(command []string) bool { return command[0] == "reference" }
+
+func (p *process) start() (err error) {
+	if p.cmd, err = p.launch(p.config, p.output); err != nil {
 		return err
 	}
 	p.exited = make(chan struct{})
@@ -143,7 +186,7 @@ func (p *process) start(config string) (err error) {
 
 func (p *process) waitReady(patience time.Duration) error {
 	for deadline := time.Now().Add(patience); ; time.Sleep(20 * time.Millisecond) {
-		c, err := net.Dial("tcp", subject.String())
+		c, err := net.Dial("tcp", p.listen.String())
 		if err == nil {
 			return c.Close()
 		}
@@ -160,7 +203,7 @@ func (p *process) waitReady(patience time.Duration) error {
 
 // ask sends one query over UDP and returns the reply, or nil.
 func (p *process) ask(ctx context.Context, q []byte) []byte {
-	c, err := net.Dial("udp", subject.String())
+	c, err := p.Dial("udp", p.client)
 	if err != nil {
 		return nil
 	}
@@ -168,11 +211,13 @@ func (p *process) ask(ctx context.Context, q []byte) []byte {
 	if d, ok := ctx.Deadline(); ok {
 		c.SetDeadline(d)
 	}
-	// Resolvers drop some garbage without a reply, so do not wait long for it.
-	if _, err := dnstest.Unpack(q); err != nil {
-		c.SetDeadline(time.Now().Add(100 * time.Millisecond))
-	}
 	if _, err := c.Write(q); err != nil {
+		return nil
+	}
+	// Many resolvers drop garbage without a reply, so do not wait for one. The
+	// pause keeps the socket of the resolver from overflowing.
+	if _, err := dnstest.Unpack(q); err != nil {
+		time.Sleep(time.Millisecond)
 		return nil
 	}
 	b := make([]byte, 65535)
@@ -191,7 +236,7 @@ func (p *process) Dial(network string, from netip.Addr) (net.Conn, error) {
 	case "tcp":
 		d.LocalAddr = net.TCPAddrFromAddrPort(local)
 	}
-	return d.Dial(network, subject.String())
+	return d.Dial(network, p.listen.String())
 }
 
 func (p *process) Output() string { return p.output.String() }
@@ -208,6 +253,16 @@ func (p *process) Stop(patience time.Duration) (int, error) {
 	}
 }
 
+func (p *process) Restart() error {
+	if _, err := p.Stop(5 * time.Second); err != nil {
+		return err
+	}
+	if err := p.start(); err != nil {
+		return err
+	}
+	return p.waitReady(5 * time.Second)
+}
+
 func (p *process) StartWith(config string, patience time.Duration) (int, error) {
 	cmd, err := p.launch(config, &buffer{})
 	if err != nil {
@@ -221,25 +276,18 @@ func (p *process) StartWith(config string, patience time.Duration) (int, error) 
 	return cmd.ProcessState.ExitCode(), nil
 }
 
-// tree lists the processes started by the clock tool: the resolver and any
-// helpers of its own.
-func (p *process) tree() []int {
-	parents := map[int]int{}
+// processes lists the resolver and any helpers of its own. Nothing else runs as
+// this user.
+func processes() []int {
+	var out []int
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
-		if pid, err := strconv.Atoi(e.Name()); err == nil {
-			if f, err := stat(pid); err == nil {
-				parents[pid], _ = strconv.Atoi(f[1])
-			}
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
 		}
-	}
-	var out []int
-	for pid := range parents {
-		for at := parents[pid]; at > 1; at = parents[at] {
-			if at == p.cmd.Process.Pid {
-				out = append(out, pid)
-				break
-			}
+		if info, err := e.Info(); err == nil && info.Sys().(*syscall.Stat_t).Uid == nobody {
+			out = append(out, pid)
 		}
 	}
 	return out
@@ -259,30 +307,45 @@ func stat(pid int) ([]string, error) {
 	return f, nil
 }
 
-// sum adds up a field of /proc/PID/stat over all processes of the resolver.
-func (p *process) sum(fields ...int) int64 {
-	var total int64
-	for _, pid := range p.tree() {
+// cpu returns the processor time used so far, in user and system mode, also by
+// helpers that have finished.
+func (p *process) cpu() time.Duration {
+	var ticks int64
+	for _, pid := range processes() {
 		if f, err := stat(pid); err == nil {
-			for _, i := range fields {
-				n, _ := strconv.ParseInt(f[i], 10, 64)
-				total += n
+			for _, field := range f[11:15] {
+				n, _ := strconv.ParseInt(field, 10, 64)
+				ticks += n
 			}
 		}
+	}
+	return time.Duration(ticks) * 10 * time.Millisecond
+}
+
+// Memory adds up the memory of all processes. What they share counts once.
+func (p *process) Memory() int64 {
+	var total int64
+	for _, pid := range processes() {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps_rollup", pid))
+		if err != nil {
+			continue // It has just finished.
+		}
+		for line := range strings.Lines(string(b)) {
+			if f := strings.Fields(line); f[0] == "Pss:" {
+				n, _ := strconv.ParseInt(f[1], 10, 64)
+				total += n << 10
+			}
+		}
+	}
+	if total == 0 {
+		panic("cannot measure memory")
 	}
 	return total
 }
 
-// cpu returns the processor time used so far, in user and system mode.
-func (p *process) cpu() time.Duration {
-	return time.Duration(p.sum(11, 12)) * 10 * time.Millisecond
-}
-
-func (p *process) Memory() int64 { return p.sum(21) * int64(os.Getpagesize()) }
-
 func (p *process) Files() int {
 	total := 0
-	for _, pid := range p.tree() {
+	for _, pid := range processes() {
 		files, _ := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
 		total += len(files)
 	}

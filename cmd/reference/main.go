@@ -57,7 +57,7 @@ func main() {
 	if err != nil && fault != "ignore-bad-settings" {
 		fatal(err)
 	}
-	dir, err := filepath.Abs(filepath.Dir(os.Args[2]))
+	dir, err := os.Getwd()
 	if err != nil {
 		fatal(err)
 	}
@@ -65,10 +65,23 @@ func main() {
 	if faulty {
 		// The proxy takes the resolver's place, in front of it.
 		at = netip.AddrPortFrom(listen.Addr(), listen.Port()+1)
-		inner.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+		inner.Allow = []netip.Prefix{netip.PrefixFrom(listen.Addr(), listen.Addr().BitLen())}
 	}
-	if fault == "unlimited-cache" {
+	switch fault {
+	case "unlimited-cache":
 		inner.CacheBytes = 1 << 30
+	case "full-names":
+		inner.NoMinimisation = true
+	case "always-minimise":
+		inner.NoMinimisation = false
+	case "both-ip-versions":
+		inner.NoIPv4, inner.NoIPv6 = false, false
+	case "first-root-only":
+		inner.RootServers = inner.RootServers[:1]
+	case "last-root-only":
+		inner.RootServers = inner.RootServers[len(inner.RootServers)-1:]
+	case "ignore-insecure-domains":
+		inner.InsecureDomains = nil
 	}
 	if err := r.config(dir, at, &inner); err != nil {
 		fatal(err)
@@ -112,7 +125,9 @@ func main() {
 			fatal(err)
 		}
 	}
-	go watchRootKeys(at, config.TrustAnchors, fault)
+	if fault != "no-warnings" {
+		go watchRootKeys(at, config.TrustAnchors, fault)
+	}
 	if err := cmd.Wait(); err != nil {
 		fatal(err)
 	}
@@ -129,6 +144,7 @@ var faultSettings = map[string]string{
 	"keep-missing-for-days":  "\tcache-max-negative-ttl: 2000000\n\tcache-max-ttl: 2000000\n",
 	"keep-bogus-for-days":    "\tval-bogus-ttl: 2000000\n",
 	"accept-bogus":           "\tval-permissive-mode: yes\n",
+	"thousand-ports":         "\toutgoing-port-avoid: 0-65535\n\toutgoing-port-permit: 30000-30999\n",
 	"few-ports":              "\toutgoing-port-avoid: 0-65535\n\toutgoing-port-permit: 20000-20063\n\toutgoing-range: 32\n\tnum-queries-per-thread: 16\n",
 }
 

@@ -26,12 +26,12 @@ cp -r "$repo/docker/Dockerfile" "$repo/docker/clock.c" "$repo/testdata/scenarios
 docker build -q -t dines-test "$build" >/dev/null
 
 # The tests mostly wait, so more parts than processors is fine.
-parts=${PARTS:-16}
+parts=${PARTS:-$(docker info --format '{{.NCPU}}' | awk '{ n = 4 * $1; print (n > 16 ? 16 : n) }')}
 status=0
 pids=
 i=0
 while [ "$i" -lt "$parts" ]; do
-	docker run --rm --network none --cap-add NET_ADMIN \
+	docker run --rm --network none --ipc none --read-only --tmpfs /tmp:mode=755 --cap-add NET_ADMIN --cap-add SYS_PTRACE \
 		--sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
 		${mount:+-v "$mount:/resolver:ro"} dines-test -shard "$i/$parts" "$@" > "$build/out.$i" 2>&1 &
 	pids="$pids $!"

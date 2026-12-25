@@ -9,7 +9,7 @@ import (
 
 // TransportCases check how the resolver talks to name servers.
 var TransportCases = []Case{
-	{Name: "forgeries before the real reply are skipped", Run: func(s *Session) {
+	{Name: "forgeries before the real reply are skipped", Both: true, Run: func(s *Session) {
 		// Giving up on the first forgery would let an attacker block any name.
 		// Forgeries with the right ID are not included: whoever knows the ID can
 		// forge a perfect reply.
@@ -25,17 +25,17 @@ var TransportCases = []Case{
 			s.limited(func() { s.expectA(dashed(name)+".evil.net.", "45.66.0.80") })
 		}
 	}},
-	{Name: "replies from elsewhere are ignored", Run: func(s *Session) {
+	{Name: "replies from elsewhere are ignored", Both: true, Run: func(s *Session) {
 		s.SetPackets(evilAddr, func(_ string, q *Msg) []Packet {
 			return []Packet{
-				{Data: answerA(q, forged).Pack(), From: netip.AddrPortFrom(evilAddr, 5353)},
-				{Data: answerA(q, forged).Pack(), From: netip.AddrPortFrom(victimAddr, 5353)},
+				{Data: answerA(q, forged).Pack(), From: netip.AddrPortFrom(s.at(evilAddr), 5353)},
+				{Data: answerA(q, forged).Pack(), From: netip.AddrPortFrom(s.at(victimAddr), 5353)},
 				{Data: answerA(q, "45.66.0.80").Pack()},
 			}
 		})
 		s.limited(func() { s.expectA("www.evil.net.", "45.66.0.80") })
 	}},
-	{Name: "source ports are unpredictable", Run: func(s *Session) {
+	{Name: "source ports are unpredictable", Both: true, Run: func(s *Session) {
 		// A guessed port makes forging replies thousands of times easier.
 		const names = 200
 		for i := range names {
@@ -53,11 +53,65 @@ var TransportCases = []Case{
 		}
 		total := len(ports)
 		slices.Sort(ports)
-		if used := len(slices.Compact(ports)); total < names || used < total*8/10 || near > total/10 {
-			s.Errorf("%d queries used %d ports, %d of them next to the previous one", total, used, near)
+		// A small range gives itself away by reuse, and one of any size by its span.
+		span := ports[total-1] - ports[0]
+		if used := len(slices.Compact(ports)); total < names || used < total*8/10 || near > total/10 || span < 10000 {
+			s.Errorf("%d queries used %d ports from a range of %d, %d of them next to the previous one", total, used, span, near)
 		}
 	}},
-	{Name: "truncated replies are fetched over TCP in any pieces", Run: func(s *Session) {
+	{Name: "a restart does not repeat IDs and ports", Run: func(s *Session) {
+		// A fixed seed makes them look random, but anyone can predict them.
+		const names = 40
+		s.counted("www.evil.net. 600 A 45.66.0.80")
+		ask := func() (ids, ports map[int]bool) {
+			from, clients := len(s.Log()), len(s.Clients())
+			for i := range names {
+				s.expectRcode(numbered(i)+".evil.net.", "A", RcodeNXDomain)
+			}
+			ids, ports = map[int]bool{}, map[int]bool{}
+			for _, x := range s.Log()[from:] {
+				ids[int(x.Query.ID)] = true
+			}
+			for _, c := range s.Clients()[clients:] {
+				ports[int(c.Port())] = true
+			}
+			return ids, ports
+		}
+		ids, ports := ask()
+		if err := s.Program.Restart(); err != nil {
+			s.Fatalf("restart: %v", err)
+		}
+		ids2, ports2 := ask()
+		common := func(a, b map[int]bool) (n int) {
+			for x := range a {
+				if b[x] {
+					n++
+				}
+			}
+			return n
+		}
+		if i, p := common(ids, ids2), common(ports, ports2); i > names/4 || p > names/4 {
+			s.Errorf("after a restart, %d IDs and %d ports came back", i, p)
+		}
+	}},
+	{Name: "signed replies over TCP are validated", Both: true, Run: func(s *Session) {
+		honest := s.honest(signedAddr)
+		s.Set(signedAddr, func(network string, q *Msg) []byte {
+			if network == "udp" {
+				m := Reply(q)
+				m.Flags |= FlagTC
+				return m.Pack()
+			}
+			return honest(network, q)
+		})
+		s.expectHonest()
+	}},
+	{Name: "timeouts survive a clock that steps back", Run: func(s *Session) {
+		s.Set(evilAddr, func(string, *Msg) []byte { return nil })
+		time.AfterFunc(300*time.Millisecond, func() { s.Sleep(-time.Hour) })
+		s.limited(func() { s.expectRcode("www.evil.net.", "A", RcodeServFail) })
+	}},
+	{Name: "truncated replies are fetched over TCP in any pieces", Both: true, Run: func(s *Session) {
 		s.truncating()
 		s.SetStream(evilAddr, func(c net.Conn, query []byte) {
 			b := Frame(answerA(mustUnpack(query), "45.66.0.80").Pack())
@@ -69,7 +123,7 @@ var TransportCases = []Case{
 		})
 		s.limited(func() { s.expectA("www.evil.net.", "45.66.0.80") })
 	}},
-	{Name: "broken TCP replies fail quickly", Run: func(s *Session) {
+	{Name: "broken TCP replies fail quickly", Both: true, Run: func(s *Session) {
 		s.truncating()
 		for name, send := range map[string]func(net.Conn, []byte){
 			"closes at once":        func(net.Conn, []byte) {},
@@ -86,7 +140,7 @@ var TransportCases = []Case{
 		}
 		s.expectHonest()
 	}},
-	{Name: "large replies arrive whole", Run: func(s *Session) {
+	{Name: "large replies arrive whole", Both: true, Run: func(s *Session) {
 		s.evil(func(q *Msg) *Msg { return manyTexts(q, 240) })
 		s.Set(evilAddr, truncateUDP(s.Get(evilAddr)))
 		m, err := s.exchange("tcp", "big.evil.net.", TypeTXT)

@@ -141,3 +141,31 @@ func FuzzUnpack(f *testing.F) {
 		}
 	})
 }
+
+func TestCompressionIsLimited(t *testing.T) {
+	header := "\x00\x00\x80\x00\x00\x00\x00\x01\x00\x00\x00\x00"
+	record := func(typ byte, data string) []byte {
+		return []byte(header + "\x01a\x00" + "\x00" + string(typ) + "\x00\x01\x00\x00\x00\x00\x00" + string(byte(len(data))) + data)
+	}
+	if _, err := Unpack(record(byte(TypeCNAME), "\x01b\xc0\x0c")); err != nil {
+		t.Errorf("CNAME: %v", err)
+	}
+	for _, typ := range []uint16{TypeDNAME, TypeNSEC} {
+		if _, err := Unpack(record(byte(typ), "\x01b\xc0\x0c\x00\x01\x40")); err == nil {
+			t.Errorf("%s with a compressed name was accepted", TypeString(typ))
+		}
+	}
+	// The last byte of the header is zero, which looks like the root.
+	if _, err := Unpack(record(byte(TypeCNAME), "\xc0\x0b")); err == nil {
+		t.Error("a pointer into the header was accepted")
+	}
+}
+
+func TestCanonicalRdata(t *testing.T) {
+	for record, lowered := range map[string]bool{"a. NS B.C.": true, "a. MX 1 B.": true, "a. NSEC B. A": false} {
+		rr := MustRR(record)
+		if got := canonicalRdata(rr.Type, rr.Data) != string(rr.Data); got != lowered {
+			t.Errorf("%s: lowered %t", record, got)
+		}
+	}
+}

@@ -22,19 +22,29 @@ type Case struct {
 	Config func(*World, *ScenarioConfig)
 	// Final marks cases that leave the resolver unusable on purpose.
 	Final bool
+	// Both adds the same case with name servers that use IPv6.
+	Both bool
+
+	ipv6 bool
 }
+
+// World returns the simulated internet for a case.
+func (c Case) World() *World { return NewWorld(RandomStart(), c.ipv6) }
 
 // Settings returns the configuration for a case in a World.
 func (c Case) Settings(w *World) ScenarioConfig {
 	config := ScenarioConfig{
-		RootServers:  []netip.Addr{RootAddr},
+		Start:        w.Start,
+		RootServers:  []netip.Addr{w.at(RootAddr)},
 		TrustAnchors: []string{w.Root.Anchor()},
-		NoIPv6:       true,
+		NoIPv4:       w.ipv6,
+		NoIPv6:       !w.ipv6,
 		NoPrivate:    true,
 	}
 	if c.Config != nil {
 		c.Config(w, &config)
 	}
+	w.config = &config
 	return config
 }
 
@@ -55,12 +65,16 @@ func Cases() []Case {
 		name  string
 		cases []Case
 	}{
-		{"client", ClientCases}, {"format", FormatCases}, {"cache", CacheCases}, {"rootkey", RootKeyCases},
+		{"resolve", ResolveCases}, {"algorithm", AlgorithmCases}, {"client", ClientCases}, {"format", FormatCases}, {"cache", CacheCases}, {"rootkey", RootKeyCases},
 		{"transport", TransportCases}, {"proof", ProofCases}, {"attack", Attacks}, {"load", LoadCases},
 	} {
 		for _, c := range g.cases {
 			c.Name = g.name + "/" + strings.ReplaceAll(c.Name, " ", "-")
 			out = append(out, c)
+			if c.Both {
+				c.Name, c.ipv6 = c.Name+"-over-IPv6", true
+				out = append(out, c)
+			}
 		}
 	}
 	return out
@@ -70,6 +84,11 @@ const (
 	// workLimit bounds the outgoing queries caused by one malicious question.
 	// Honest questions here need fewer than 20.
 	workLimit = 150
+
+	// referralLimit bounds the queries for a name with a referral at each label,
+	// and labelLimit those for a name with many labels in one zone.
+	referralLimit = 80
+	labelLimit    = 50
 
 	// patience is the longest a client should wait when servers misbehave. Most
 	// clients give up or retry elsewhere before that.
@@ -82,7 +101,7 @@ const (
 
 // Attacks are the cases with hostile servers.
 var Attacks = []Case{
-	{Name: "honest world", Run: func(s *Session) { s.expectHonest() }},
+	{Name: "honest world", Both: true, Run: func(s *Session) { s.expectHonest() }},
 
 	// Forged replies.
 	{Name: "reply with another ID", Run: func(s *Session) {
@@ -97,14 +116,14 @@ var Attacks = []Case{
 		s.corrupt(victimAddr, func(m *Msg) { m.Flags &^= FlagQR })
 		s.expectRcode("www.victim.com.", "A", RcodeServFail)
 	}},
-	{Name: "unpredictable query IDs", Run: func(s *Session) {
+	{Name: "unpredictable query IDs", Both: true, Run: func(s *Session) {
 		for i := range 60 {
 			s.Ask(fmt.Sprintf("n%d.victim.com.", i), "A")
 		}
 		seen, last, steps := map[uint16]bool{}, uint16(0), 0
 		log := s.Log()
 		for _, x := range log {
-			if d := x.Query.ID - last; d <= 16 {
+			if d := int16(x.Query.ID - last); d >= -16 && d <= 16 {
 				steps++
 			}
 			seen[x.Query.ID], last = true, x.Query.ID
@@ -162,7 +181,7 @@ var Attacks = []Case{
 				zone = "net."
 			}
 			m.Authority = []RR{MustRR(zone + " NS ns.evil.net.")}
-			m.Additional = []RR{MustRR("ns.evil.net. A " + evilAddr.String())}
+			m.Additional = []RR{MustRR(s.glue("ns.evil.net.", evilAddr))}
 			return m
 		})
 		s.limited(func() {
@@ -208,7 +227,7 @@ var Attacks = []Case{
 	}},
 
 	// Attempts to strip or fake DNSSEC.
-	{Name: "signatures stripped", Run: func(s *Session) {
+	{Name: "signatures stripped", Both: true, Run: func(s *Session) {
 		s.corrupt(signedAddr, func(m *Msg) {
 			m.Answer = withoutType(m.Answer, TypeRRSIG)
 			m.Authority = withoutType(withoutType(m.Authority, TypeRRSIG), TypeNSEC)
@@ -249,6 +268,58 @@ var Attacks = []Case{
 		})
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 	}},
+	{Name: "signed by an unrelated zone", Run: func(s *Session) {
+		// The signature and its key are genuine and trusted, for another zone.
+		s.corrupt(signedAddr, func(m *Msg) {
+			if len(m.Answer) > 0 && m.Answer[0].Type == TypeA {
+				set := []RR{MustRR("www.signed.com. A " + forged)}
+				m.Answer = append(set, s.netKey().Sign(set, s.Start.Add(-time.Hour), s.Start.Add(signatureLife)))
+			}
+		})
+		s.expectRcode("www.signed.com.", "A", RcodeServFail)
+	}},
+	{Name: "downgrade to an unknown algorithm", Run: func(s *Session) {
+		// Com. promises a known and an unknown algorithm. Only without any known
+		// one may signed.com count as unsigned.
+		k := s.keys["signed.com."]
+		unknown := k.Record(3600)
+		unknown.Data = slices.Clone(unknown.Data)
+		unknown.Data[3] = algPrivate
+		s.rekey(k, k.DS(3600, digestSHA256), dsFor(unknown, digestSHA256))
+		s.expectHonest()
+		s.Sleep(2 * time.Hour)
+		s.corrupt(signedAddr, func(m *Msg) {
+			if m.Question[0].Type == TypeDNSKEY {
+				m.Answer = []RR{unknown}
+				return
+			}
+			m.Answer = withoutType(m.Answer, TypeRRSIG)
+		})
+		s.forgeMore(signedAddr, "www.signed.com.")
+		s.expectRcode("www.signed.com.", "A", RcodeServFail)
+	}},
+	{Name: "alias to a signed name with a bad signature", Run: func(s *Session) {
+		s.forge(signedAddr, "www.signed.com.")
+		s.evil(func(q *Msg) *Msg {
+			m := Reply(q)
+			m.Answer = []RR{MustRR("www.evil.net. CNAME www.signed.com.")}
+			return m
+		})
+		s.expectRcode("www.evil.net.", "A", RcodeServFail)
+	}},
+	{Name: "unsigned denial for the cache", Run: func(s *Session) {
+		// CVE-2017-15105: an NSEC record that was not validated must not be
+		// used to deny other names.
+		s.corrupt(signedAddr, func(m *Msg) {
+			if m.Question[0].Name.Equal(MustName("missing.signed.com.")) {
+				all := append([]byte(MustName("zzz.signed.com.")), TypeBitmap(TypeNSEC, TypeRRSIG)...)
+				m.Authority = append(m.Authority, RR{Name: MustName("a.signed.com."), Type: TypeNSEC, Class: ClassIN, TTL: 300, Data: all})
+			}
+		})
+		s.Ask("missing.signed.com.", "A")
+		s.Set(signedAddr, s.honest(signedAddr))
+		s.expectHonest()
+	}},
 	{Name: "proof for another name", Run: func(s *Session) {
 		// A genuine denial of one name is replayed for a name that exists.
 		s.corrupt(signedAddr, func(m *Msg) {
@@ -266,8 +337,8 @@ var Attacks = []Case{
 	{Name: "bogus data fetched with checking disabled", Run: func(s *Session) {
 		// Data that one client accepts unchecked must not reach the others.
 		s.forge(signedAddr, "www.signed.com.")
-		if m := s.ask("www.signed.com.", "A", FlagCD); m.Flags&FlagAD != 0 {
-			s.Errorf("bogus answer is marked as authenticated: %s", m)
+		if m := s.ask("www.signed.com.", "A", FlagCD); m.Rcode != RcodeNoError || addresses(m) != forged || m.Flags&FlagAD != 0 {
+			s.Errorf("expected the unchecked data without AD, got %s", m)
 		}
 		s.expectRcode("www.signed.com.", "A", RcodeServFail)
 	}},
@@ -306,13 +377,13 @@ var Attacks = []Case{
 				name = name[1+int(name[0]):]
 			}
 			m.Authority = []RR{{Name: name, Type: TypeNS, Class: ClassIN, TTL: 60, Data: []byte(MustName("ns.evil.net."))}}
-			m.Additional = []RR{MustRR("ns.evil.net. A " + evilAddr.String())}
+			m.Additional = []RR{MustRR(s.glue("ns.evil.net.", evilAddr))}
 			return m
 		})
 		before := len(s.Log())
 		s.expectRcode(strings.Repeat("a.", 110)+"evil.net.", "A", RcodeServFail)
 		// A name only has room for some 120 labels, so workLimit is too generous.
-		if n := s.queriesSince(before, nil); n > 80 {
+		if n := s.queriesSince(before, nil); n > referralLimit {
 			s.Errorf("followed the referrals for %d queries", n)
 		}
 	}},
@@ -331,7 +402,7 @@ var Attacks = []Case{
 		// Asking label by label would cost over a hundred queries.
 		before := len(s.Log())
 		s.Ask(strings.Repeat("a.", 115)+"victim.com.", "A")
-		if n := s.queriesSince(before, nil); n > 50 {
+		if n := s.queriesSince(before, nil); n > labelLimit {
 			s.Errorf("%d queries for one name", n)
 		}
 	}},
@@ -346,25 +417,60 @@ var Attacks = []Case{
 	{Name: "KeyTrap", Run: func(s *Session) {
 		// Hundreds of keys share a tag with hundreds of bad signatures, and
 		// every combination asks to be tried.
-		s.keyTrap()
+		s.keyTrap(350)
 		s.limited(func() { s.expectRcode("www.signed.com.", "A", RcodeServFail) })
+	}},
+	{Name: "KeyTrap at every link of an alias chain", Run: func(s *Session) {
+		// A limit per set of records is not enough. Every link ends with a valid
+		// signature, so that the resolver goes on to the next one.
+		s.keyTrapChain(12, 60)
+		s.limited(func() { s.Ask("c0.signed.com.", "A") })
 	}},
 	{Name: "costly NSEC3 proof", Run: func(s *Session) {
 		// Each of the many labels asks for thousands of hash rounds.
-		s.costlyNSEC3()
-		s.limited(func() {
-			for i := range 10 {
-				m := s.Ask(fmt.Sprintf("n%d.%ssigned.com.", i, strings.Repeat("a.", 100)), "A")
-				if m.Flags&FlagAD != 0 {
-					s.Errorf("accepted a proof with 65535 iterations: %s", m)
-				}
+		s.costlyNSEC3(65535, 1)
+		s.askDeep()
+	}},
+	{Name: "NSEC3 proof with many salts", Run: func(s *Session) {
+		// Each record has a modest number of rounds, but none can be shared.
+		s.costlyNSEC3(500, 60)
+		s.askDeep()
+	}},
+	{Name: "referral to a crowd of silent addresses", Config: func(w *World, _ *ScenarioConfig) { w.extra = crowd() }, Run: func(s *Session) {
+		// The NRDelegationAttack: every address costs a timeout.
+		for _, a := range crowd() {
+			s.Set(a, func(string, *Msg) []byte { return nil })
+		}
+		s.Set(evilAddr, truncateUDP(Serve(func(q *Msg) *Msg {
+			m := Reply(q)
+			m.Flags &^= FlagAA
+			for i, a := range crowd() {
+				m.Authority = append(m.Authority, MustRR(fmt.Sprintf("sub.evil.net. NS n%d.sub.evil.net.", i)))
+				m.Additional = append(m.Additional, MustRR(fmt.Sprintf("n%d.sub.evil.net. A %s", i, a)))
 			}
-		})
+			return m
+		})))
+		s.limited(func() { s.expectRcode("www.sub.evil.net.", "A", RcodeServFail) })
+		s.expectHonest()
+	}},
+	{Name: "referral to a crowd of names in a silent domain", Run: func(s *Session) {
+		s.delegateEvil("evil.net. NS ns.evil.net.", s.glue("ns.evil.net.", evilAddr), "evil2.net. NS ns.evil2.net.", s.glue("ns.evil2.net.", evil2Addr))
+		s.Set(evil2Addr, func(string, *Msg) []byte { return nil })
+		s.Set(evilAddr, truncateUDP(Serve(func(q *Msg) *Msg {
+			m := Reply(q)
+			m.Flags &^= FlagAA
+			for i := range 200 {
+				m.Authority = append(m.Authority, MustRR(fmt.Sprintf("sub.evil.net. NS n%d.evil2.net.", i)))
+			}
+			return m
+		})))
+		s.limited(func() { s.expectRcode("www.sub.evil.net.", "A", RcodeServFail) })
+		s.expectHonest()
 	}},
 
 	// Servers that try to be slow, or to point the resolver somewhere else.
 	{Name: "silent servers", Run: func(s *Session) {
-		s.delegateEvil(twoServers...)
+		s.delegateEvil(s.twoServers()...)
 		silent := func(string, *Msg) []byte { return nil }
 		s.Set(evilAddr, silent)
 		s.Set(evil2Addr, silent)
@@ -373,25 +479,33 @@ var Attacks = []Case{
 			s.Errorf("the servers were never asked")
 		}
 	}},
-	{Name: "one silent server of two", Run: func(s *Session) {
-		s.delegateEvil(twoServers...)
+	{Name: "one silent server of two", Both: true, Run: func(s *Session) {
+		s.delegateEvil(s.twoServers()...)
 		s.Set(evilAddr, func(string, *Msg) []byte { return nil })
 		s.goodSecondServer()
 		s.limited(func() { s.expectA("n0.evil.net.", "45.66.0.80") })
 	}},
-	{Name: "name servers inside the home network", Run: func(s *Session) {
-		inside := []string{"127.0.0.1", "127.1.2.3", "0.0.0.0", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "224.0.0.1", "255.255.255.255"}
-		var records []string
-		for i, a := range inside {
-			records = append(records, fmt.Sprintf("evil.net. NS ns%d.evil.net.", i), fmt.Sprintf("ns%d.evil.net. A %s", i, a))
+	{Name: "name servers inside the home network", Both: true, Run: func(s *Session) {
+		// Queries to 0.0.0.0 arrive at 127.0.0.1, and those to an IPv4 address
+		// written as IPv6 arrive at the former.
+		inside := parseAddrs("0.0.0.0")
+		if s.ipv6 {
+			inside = parseAddrs("::", "fe80::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:192.168.1.1")
 		}
-		s.delegateEvil(records...)
-		s.limited(func() { s.expectRcode("www.evil.net.", "A", RcodeServFail) })
+		for _, a := range insideAddrs {
+			if a.Is6() == s.ipv6 {
+				inside = append(inside, a)
+			}
+		}
+		// One at a time, as a resolver may not get around to all of them.
+		for i, a := range inside {
+			s.delegateEvil("evil.net. NS ns.evil.net.", addressRecord("ns.evil.net.", a))
+			s.limited(func() { s.expectRcode(numbered(i)+".evil.net.", "A", RcodeServFail) })
+			s.Sleep(25 * time.Hour) // Forgets the delegation.
+		}
 		for _, x := range s.Log() {
-			for _, a := range inside {
-				if x.Server.Addr() == netip.MustParseAddr(a) {
-					s.Errorf("sent a query to %s", a)
-				}
+			if a := x.Server.Addr().Unmap(); slices.Contains(insideAddrs, a) || a.IsUnspecified() {
+				s.Errorf("sent a query to %s", x.Server)
 			}
 		}
 	}},
@@ -411,7 +525,7 @@ var Attacks = []Case{
 		s.expectHonest()
 	}},
 	{Name: "random bytes", Run: func(s *Session) {
-		rng := rand.New(rand.NewPCG(uint64(s.Start.UnixNano()), 1))
+		rng := newRand()
 		s.Set(evilAddr, func(_ string, q *Msg) []byte {
 			b := Reply(q).Pack()
 			b[5] = 9 // Claims more questions, so parsing runs into the noise.
@@ -426,7 +540,7 @@ var Attacks = []Case{
 		s.expectHonest()
 	}},
 	{Name: "broken server next to a good one", Run: func(s *Session) {
-		s.delegateEvil(twoServers...)
+		s.delegateEvil(s.twoServers()...)
 		s.Set(evilAddr, func(_ string, q *Msg) []byte { return Reply(q).Pack()[:11] })
 		s.goodSecondServer()
 		for i := range 5 {
@@ -501,16 +615,17 @@ func answerStart(b []byte) int {
 func (s *Session) evil(f func(q *Msg) *Msg) { s.Set(evilAddr, Serve(f)) }
 
 func (s *Session) evilQueries() int {
-	return s.queriesSince(0, func(x Exchange) bool { return x.Server.Addr() == evilAddr })
+	return s.queriesSince(0, func(x Exchange) bool { return x.Server.Addr() == s.at(evilAddr) })
 }
 
 // honest returns the server that an address had in a fresh world with the same
 // keys. Corrupt keeps it reachable.
-func (s *Session) honest(at netip.Addr) Server { return s.original[at] }
+func (s *Session) honest(at netip.Addr) Server { return s.original[s.at(at)] }
 
 // corrupt changes the replies of an honest server.
-func (s *Session) corrupt(at netip.Addr, change func(*Msg)) {
-	inner := s.honest(at)
+func (s *Session) corrupt(at netip.Addr, change func(*Msg)) { s.corruptMore(at, s.honest(at), change) }
+
+func (s *Session) corruptMore(at netip.Addr, inner Server, change func(*Msg)) {
 	s.Set(at, func(network string, q *Msg) []byte {
 		m, err := Unpack(inner(network, q))
 		if err != nil {
@@ -523,7 +638,13 @@ func (s *Session) corrupt(at netip.Addr, change func(*Msg)) {
 
 // forge makes a server lie about the address of one name.
 func (s *Session) forge(at netip.Addr, name string) {
-	s.corrupt(at, func(m *Msg) {
+	s.Set(at, s.honest(at))
+	s.forgeMore(at, name)
+}
+
+// forgeMore does so on top of earlier changes.
+func (s *Session) forgeMore(at netip.Addr, name string) {
+	s.corruptMore(at, s.Get(at), func(m *Msg) {
 		for i, rr := range m.Answer {
 			if rr.Type == TypeA && rr.Name.Equal(MustName(name)) {
 				m.Answer[i].Data = netip.MustParseAddr(forged).AsSlice()
@@ -536,18 +657,40 @@ func (s *Session) netKey() *Key { return s.keys["net."] }
 
 // delegateEvil replaces the delegation of evil.net in its parent.
 func (s *Session) delegateEvil(records ...string) {
-	s.Set(netAddr, Serve(NewZone("net.", s.netKey(), s.Start, append(netRecords, records...)...).Answer))
+	s.Set(netAddr, Serve(NewZone("net.", s.netKey(), s.Start, append(s.netRecords, records...)...).Answer))
 }
 
 // twoServers delegates evil.net to two servers.
-var twoServers = []string{
-	"evil.net. NS ns.evil.net.", "ns.evil.net. A " + evilAddr.String(),
-	"evil.net. NS ns2.evil.net.", "ns2.evil.net. A " + evil2Addr.String(),
+func (s *Session) twoServers() []string {
+	return []string{
+		"evil.net. NS ns.evil.net.", s.glue("ns.evil.net.", evilAddr),
+		"evil.net. NS ns2.evil.net.", s.glue("ns2.evil.net.", evil2Addr),
+	}
+}
+
+// rekey signs signed.com with a key, which com. vouches for with these DS
+// records. The result becomes the honest version.
+func (s *Session) rekey(k *Key, ds ...RR) {
+	records := s.comRecords
+	for _, rr := range ds {
+		records = append(records, dsText(rr))
+	}
+	s.keys["signed.com."] = k
+	s.Set(comAddr, Serve(NewZone("com.", s.keys["com."], s.Start, records...).Answer))
+	s.setSigned(s.signedRecords...)
+}
+
+// setSigned replaces the records of signed.com.
+func (s *Session) setSigned(records ...string) {
+	s.Set(signedAddr, Serve(NewZone("signed.com.", s.keys["signed.com."], s.Start, records...).Answer))
+	for _, a := range []netip.Addr{comAddr, signedAddr} {
+		s.original[s.at(a)] = s.Get(a)
+	}
 }
 
 // goodSecondServer makes the second server of evil.net a correct one.
 func (s *Session) goodSecondServer() {
-	records := slices.Clone(twoServers)
+	records := s.twoServers()
 	for i := range 5 {
 		records = append(records, fmt.Sprintf("n%d.evil.net. A 45.66.0.80", i))
 	}
@@ -562,13 +705,16 @@ func poison(add func(*Msg, RR)) func(*Session) {
 			if q.Question[0].Type == TypeA {
 				m.Answer = []RR{{Name: q.Question[0].Name, Type: TypeA, Class: ClassIN, TTL: 60, Data: evilAddr.AsSlice()}}
 			}
-			for _, name := range []string{"www.victim.com.", "ns.victim.com.", "www.signed.com.", "a.nic.com."} {
+			for _, name := range []string{"www.victim.com.", "ns.victim.com.", "www.signed.com.", "a.nic.com.", "a.nic.net.", "www.sibling.net."} {
 				add(m, MustRR(name+" 86400 A "+forged))
 			}
 			return m
 		})
 		s.expectClean(s.Ask("www.evil.net.", "A"))
 		s.expectHonest()
+		// The parent of evil.net and its other domains are not its business either.
+		s.expectA("a.nic.net.", netAddr.String())
+		s.expectRcode("www.sibling.net.", "A", RcodeNXDomain)
 	}
 }
 
@@ -600,40 +746,10 @@ func (s *Session) limited(f func()) {
 
 // keyTrap makes signed.com serve a valid key set stuffed with keys that share
 // one tag, and an answer with as many signatures by that tag, all wrong.
-func (s *Session) keyTrap() {
-	const keys, signatures = 400, 350
-	zone := s.keys["signed.com."]
-	rng := rand.New(rand.NewPCG(1, 2))
-	random := func(n int) []byte {
-		b := make([]byte, n)
-		for i := range b {
-			b[i] = byte(rng.Uint32())
-		}
-		return b
-	}
-
-	set := []RR{zone.Record(3600)}
-	const tag = 12345
-	for range keys {
-		// RSA-1024 with a large exponent: slow to verify, small to send.
-		data := append([]byte{1, 0, 3, 8, 4, 0x7F, 0xFF, 0xFF, 0xFF}, random(128)...)
-		data[9] |= 0x80
-		data[len(data)-1] |= 1
-		set = append(set, RR{Name: zone.Zone, Type: TypeDNSKEY, Class: ClassIN, TTL: 3600, Data: withTag(data, tag)})
-	}
-	dnskey := append(set, zone.Sign(set, s.Start.Add(-time.Hour), s.Start.Add(signatureLife)))
-
+func (s *Session) keyTrap(signatures int) {
+	dnskey := s.trapKeys()
 	a := MustRR("www.signed.com. A " + signedWWW)
-	answer := []RR{a}
-	for range signatures {
-		sig := zone.Sign([]RR{a}, s.Start.Add(-time.Hour), s.Start.Add(signatureLife))
-		header := sig.Data[:len(sig.Data)-64]
-		header[2] = 8
-		binary.BigEndian.PutUint16(header[16:], tag)
-		value := random(128)
-		value[0] = 0
-		answer = append(answer, RR{Name: a.Name, Type: TypeRRSIG, Class: ClassIN, TTL: 3600, Data: append(header, value...)})
-	}
+	answer := append([]RR{a}, s.trapSignatures(a, signatures)...)
 	s.overTCP(signedAddr, func(m *Msg) {
 		switch {
 		case m.Question[0].Type == TypeDNSKEY:
@@ -644,19 +760,79 @@ func (s *Session) keyTrap() {
 	})
 }
 
+// keyTrapChain adds the aliases c0 to c1, c1 to c2 and so on, each with a number
+// of wrong signatures before the right one.
+func (s *Session) keyTrapChain(links, signatures int) {
+	records := s.signedRecords
+	answers := map[string][]RR{}
+	for i := range links {
+		target := fmt.Sprintf("c%d.signed.com.", i+1)
+		if i == links-1 {
+			target = "www.signed.com."
+		}
+		alias := MustRR(fmt.Sprintf("c%d.signed.com. CNAME %s", i, target))
+		records = append(records, alias.Name.String()+" CNAME "+target)
+		good := s.keys["signed.com."].Sign([]RR{alias}, s.Start.Add(-time.Hour), s.Start.Add(signatureLife))
+		answers[string(alias.Name)] = append(append([]RR{alias}, s.trapSignatures(alias, signatures)...), good)
+	}
+	s.setSigned(records...)
+	dnskey := s.trapKeys()
+	s.overTCP(signedAddr, func(m *Msg) {
+		if m.Question[0].Type == TypeDNSKEY {
+			m.Answer = dnskey
+		} else if a := answers[string(m.Question[0].Name.Lower())]; a != nil {
+			m.Answer, m.Authority = a, nil
+		}
+	})
+}
+
+// trapTag is the tag that the keys and signatures of KeyTrap share.
+const trapTag = 12345
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(rand.Uint32())
+	}
+	return b
+}
+
+func newRand() *rand.Rand { return rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())) }
+
+// trapKeys returns a signed key set with many keys that share a tag.
+func (s *Session) trapKeys() []RR {
+	const keys = 400
+	zone := s.keys["signed.com."]
+	set := []RR{zone.Record(3600)}
+	for range keys {
+		// RSA-1024 with a large exponent: slow to verify, small to send.
+		data := append([]byte{1, 0, 3, 8, 4, 0x7F, 0xFF, 0xFF, 0xFF}, randomBytes(128)...)
+		data[9] |= 0x80
+		data[len(data)-1] |= 1
+		set = append(set, RR{Name: zone.Zone, Type: TypeDNSKEY, Class: ClassIN, TTL: 3600, Data: withTag(data, trapTag)})
+	}
+	return append(set, zone.Sign(set, s.Start.Add(-time.Hour), s.Start.Add(signatureLife)))
+}
+
+// trapSignatures returns n wrong signatures over a record.
+func (s *Session) trapSignatures(a RR, n int) []RR {
+	var out []RR
+	for range n {
+		sig := s.keys["signed.com."].Sign([]RR{a}, s.Start.Add(-time.Hour), s.Start.Add(signatureLife))
+		header := sig.Data[:len(sig.Data)-64]
+		header[2] = 8
+		binary.BigEndian.PutUint16(header[16:], trapTag)
+		value := randomBytes(128)
+		value[0] = 0
+		out = append(out, RR{Name: a.Name, Type: TypeRRSIG, Class: ClassIN, TTL: 3600, Data: append(header, value...)})
+	}
+	return out
+}
+
 // overTCP corrupts a server like corrupt, and truncates large replies over UDP.
 func (s *Session) overTCP(at netip.Addr, change func(*Msg)) {
 	s.corrupt(at, change)
-	inner := s.Get(at)
-	s.Set(at, func(network string, q *Msg) []byte {
-		reply := inner(network, q)
-		if network == "tcp" || len(reply) <= 1232 {
-			return reply
-		}
-		m := Reply(q)
-		m.Flags |= FlagTC
-		return m.Pack()
-	})
+	s.Set(at, truncateUDP(s.Get(at)))
 }
 
 // withTag adjusts two bytes near the end of DNSKEY rdata to give it a key tag.
@@ -671,18 +847,47 @@ func withTag(data []byte, tag uint16) []byte {
 	panic("no solution")
 }
 
-// costlyNSEC3 makes signed.com deny names with NSEC3 records that ask for the
-// highest number of iterations.
-func (s *Session) costlyNSEC3() {
+// crowd lists the addresses of many servers.
+func crowd() []netip.Addr {
+	var out []netip.Addr
+	for i := range 200 {
+		out = append(out, netip.AddrFrom4([4]byte{45, 66, 100, byte(i + 1)}))
+	}
+	return out
+}
+
+// askDeep asks for names with many labels, which are costly to deny.
+func (s *Session) askDeep() {
+	before := s.CPU()
+	for i := range 10 {
+		s.limited(func() {
+			m := s.Ask(fmt.Sprintf("n%d.%ssigned.com.", i, strings.Repeat("a.", 100)), "A")
+			if m.Flags&FlagAD != 0 {
+				s.Errorf("accepted the proof: %s", m)
+			}
+		})
+	}
+	if used := s.CPU() - before; used > cpuLimit*raceFactor {
+		s.Errorf("used %v of processor time for ten questions, expected at most %v", used, cpuLimit*raceFactor)
+	}
+}
+
+// costlyNSEC3 makes signed.com deny names with NSEC3 records that ask for a
+// number of iterations, each time with another salt.
+func (s *Session) costlyNSEC3(iterations, salts int) {
 	zone := s.keys["signed.com."]
 	sign := func(set ...RR) []RR {
 		return append(set, zone.Sign(set, s.Start.Add(-time.Hour), s.Start.Add(signatureLife)))
 	}
-	const nsec3 = "3600 NSEC3 1 0 65535 aabbccdd"
 	low, high := strings.Repeat("0", 32), strings.Repeat("v", 32)
-	proof := sign(MustRR(low + ".signed.com. " + nsec3 + " " + high + " A RRSIG"))
-	proof = append(proof, sign(MustRR(high+".signed.com. "+nsec3+" "+low+" A RRSIG"))...)
-	s.corrupt(signedAddr, func(m *Msg) {
+	var first, last []RR
+	for i := range salts {
+		nsec3 := fmt.Sprintf("3600 NSEC3 1 0 %d %08x", iterations, 0xaabbcc00+i)
+		first = append(first, MustRR(low+".signed.com. "+nsec3+" "+high+" A RRSIG"))
+		last = append(last, MustRR(high+".signed.com. "+nsec3+" "+low+" A RRSIG"))
+	}
+	proof := append(sign(first...), sign(last...)...)
+	s.overTCP(signedAddr, func(m *Msg) {
 		if len(m.Answer) == 0 {
 			m.Authority = append(sign(MustRR("signed.com. SOA ns. admin. 1 3600 600 864000 300")), proof...)
 		}
@@ -703,12 +908,17 @@ func RunCase(tb TB, c Case, w *World, h Host) {
 	}
 	// No case touches this part of the world, so it must still work. This also
 	// shows that an expected failure was not a failure of everything.
-	if m := s.expectRcode("alive.net.", "A", RcodeNXDomain); m.Flags&FlagAD == 0 {
+	if m := s.expectRcode(w.canary, "A", RcodeNXDomain); m.Flags&FlagAD == 0 {
 		s.Errorf("denial is not authenticated: %s", m)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, f := range w.faults {
 		tb.Errorf("%v", f)
+	}
+	for _, x := range w.log {
+		if v4 := x.Server.Addr().Is4(); v4 && w.config.NoIPv4 || !v4 && w.config.NoIPv6 {
+			tb.Errorf("used an IP version that is switched off: %s", x)
+		}
 	}
 }

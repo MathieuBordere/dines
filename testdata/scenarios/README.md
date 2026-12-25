@@ -2,36 +2,18 @@
 
 | Directory | Scenarios | Source |
 |---|---|---|
-| `deckard/` | 162 | [Deckard](https://gitlab.nic.cz/knot/deckard), commit `e51f539570a2ccfd9d32e01281ade6fdbc76d185`, `sets/resolver`, unchanged |
+| `deckard/` | 144 | [Deckard](https://gitlab.nic.cz/knot/deckard), commit `e51f539570a2ccfd9d32e01281ade6fdbc76d185`, `sets/resolver`, unchanged |
 | `unbound/` | 1 | [Unbound](https://github.com/NLnetLabs/unbound), commit `e1a99ed`, `testdata`, unchanged |
 | `own/` | 1 | Written for this project |
 
-A scenario is only used if a real resolver passes it through our harness; see
-the [test plan](../../docs/TESTPLAN.md). Unbound 1.26.3 and Knot Resolver
+A scenario is only used if a real resolver passes it through our harness, and
+if it follows from the RFCs or the contract, not from the habits of one resolver;
+see the [test plan](../../docs/TESTPLAN.md). Unbound 1.26.3 and Knot Resolver
 5.7.5 are the references.
 
-## Where the references disagree
-
-Knot Resolver passes these and Unbound does not, so they fix a choice for us.
-"Proven" means that changing only the named cause makes Unbound pass too.
-
-| Scenario | What Unbound does differently |
-|---|---|
-| `val_root_ds`, `nsec3_wildcard_no_data_response`, `world_cz_vutbr_www`, `world_mx_nic_www` | Refuses to work until a root server answers its first `. NS` query, which these servers do not. Proven. |
-| `iter_minim_a`, `iter_minim_a_nxdomain`, `iter_minim_nonempty` | Hides the full name by asking for A records; these servers only know NS. Proven. |
-| `iter_minim_ns` | The same, seen in its queries. |
-| `iter_unexpectedrrtype` | Answers SERVFAIL when a server returns the wrong record type. Expected: an empty answer. |
-| `val_minimal_expiredsignature` | Accepts signatures for up to a day after they expire. Expected: none. Proven. |
-| `val_dname_bogus` | Ignores a forged CNAME and builds the right one from the signed DNAME. Expected: SERVFAIL. Both are safe. |
-| `val_dname` | Adds a valid proof that is not needed. |
-| `iter_dname_insec` | Returns an endless alias loop as a success. Expected: SERVFAIL. |
-| `iter_domain_sale`, `iter_domain_sale_nschange` | Removes NS records from "does not exist" answers. |
-| `val_nsec3_cnametocnamewctoposwc` | Leaves out optional NS records. |
-| `iter_validate`, `iter_validate_extradata` | Adds addresses of name servers. |
-| `iter_lame_nosoa` | Passes on an empty reply from a server that is not responsible for the domain. Expected: SERVFAIL. The scenario itself calls both acceptable. |
-| `iter_multiple_A` | Looks up an alias target again, although the first reply had it. This server does not answer the second query. |
-| `nsec_aggr_cache`, `nsec3_aggr_cache` | Does not build every possible answer from cached proofs (RFC 8198): not from NSEC3, nor from wildcards. |
-| `black_ent` | Gives up after bad signatures from some servers, before finding the good one. |
+The harness adds one thing: if a scenario has no answer for the name servers of
+the root, its root servers still give one. Resolvers may ask for these before
+anything else (RFC 8109).
 
 ## DSA
 
@@ -44,6 +26,16 @@ its expected answers hold either way.
 | Scenario | Reason |
 |---|---|
 | `val_anchor_nx_nosig` | Deckard changed the expected answer to accept an unproven "does not exist" for a domain with its own trust anchor. We use the original from Unbound, which rejects it. |
+| `iter_minim_a`, `iter_minim_a_nxdomain`, `iter_minim_nonempty`, `iter_minim_ns` | Only accept partial names with type NS, but RFC 9156 allows any type. Replaced by `resolve/servers-learn-only-their-part-of-a-name`. |
+| `iter_pcnamech`, `iter_pcnamechrec` | Overlapping ranges keep the failing server working, so they test nothing; with that repaired, both references fail. Replaced by `resolve/a-server-that-stops-working-is-replaced-by-another`. |
+| `val_nsec3_cnametocnamewctoposwc` | Demands optional NS records in one answer and forbids them in the next. Wildcards are covered by `proof`. |
+| `val_dname_bogus`, `val_dname` | Demand one of several safe answers, and forbid a valid extra proof. Replaced by the DNAME cases in `resolve`. |
+| `val_iter_high` | Demands an insecure answer for costly NSEC3 proofs, but RFC 9276 also allows SERVFAIL. Replaced by `attack/costly-NSEC3-proof`. |
+| `iter_domain_sale`, `iter_domain_sale_nschange` | Demand optional NS records. `attack/ghost-domain` covers a changed delegation. |
+| `iter_validate`, `iter_validate_extradata` | Forbid optional addresses of name servers. |
+| `iter_multiple_A` | Forbids looking up the target of an alias again. |
+| `iter_unexpectedrrtype` | Demands one of two valid answers. Replaced by `resolve/records-of-another-type-are-not-passed-on`. |
+| `iter_lame_nosoa`, `iter_lame_noaa` | The first demands one of two answers that it calls acceptable itself; the second does not check which server is asked. Replaced by `resolve/a-server-that-is-not-responsible-is-skipped`. |
 | `val_positive_nosigs` | Signed with DSA. Replaced by `attack/signatures-stripped`. |
 | `val_secds_nosig` | Signed with DSA. Replaced by `attack/signatures-stripped`. |
 | `val_faildnskey` | Signed with DSA. Replaced by `proof/keys-that-cannot-be-fetched`. |

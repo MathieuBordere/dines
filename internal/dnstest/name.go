@@ -176,8 +176,8 @@ func unpackName(b []byte, off int) (Name, int, error) {
 				return "", 0, errShort
 			}
 			target := c&0x3F<<8 | int(b[off+1])
-			if target >= limit {
-				return "", 0, errors.New("compression pointer does not point backwards")
+			if target >= limit || target < headerSize {
+				return "", 0, errors.New("compression pointer does not point back to a name")
 			}
 			if next < 0 {
 				next = off + 2

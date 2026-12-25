@@ -3,7 +3,6 @@ package dnstest
 import (
 	"cmp"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -128,8 +127,16 @@ func (z *Zone) Answer(q *Msg) *Msg {
 		}
 		for _, ns := range z.find(cut, TypeNS) {
 			m.Additional = append(m.Additional, z.find(Name(ns.Data), TypeA)...)
+			m.Additional = append(m.Additional, z.find(Name(ns.Data), TypeAAAA)...)
 		}
 		return m
+	}
+	for _, rr := range z.Records {
+		if rr.Type == TypeDNAME && rr.Name.Contains(name) && !rr.Name.Equal(name) {
+			alias := name[:len(name)-len(rr.Name)] + Name(rr.Data)
+			m.Answer = append(z.signed([]RR{rr}), RR{Name: name, Type: TypeCNAME, Class: ClassIN, TTL: rr.TTL, Data: []byte(alias)})
+			return m
+		}
 	}
 	set := z.find(name, typ)
 	if len(set) == 0 {
@@ -170,6 +177,3 @@ func Reply(q *Msg) *Msg {
 	}
 	return m
 }
-
-// ds returns the DS record of a key in presentation format.
-func (k *Key) ds() string { return strings.Replace(k.Anchor(), " IN DS ", " 3600 IN DS ", 1) }

@@ -172,6 +172,16 @@ func (p *proxy) answer(network string, from netip.Addr, query []byte) []byte {
 			return m.Pack()
 		}
 	}
+	if p.is("first-server-only") && len(q.Question) == 1 && dnstest.MustName("evil.net.").Contains(q.Question[0].Name) {
+		// Passes on whatever the first server says.
+		m, err := dnstest.Unpack(ask("udp", evilServer, q.Pack(), 2*time.Second))
+		if err != nil {
+			m = dnstest.Reply(q)
+			m.Rcode = dnstest.RcodeServFail
+		}
+		m.Flags |= dnstest.FlagRA
+		return m.Pack()
+	}
 	reply := p.forward(network, q.Pack())
 	m, err := dnstest.Unpack(reply)
 	if err != nil {
@@ -190,6 +200,41 @@ func (p *proxy) answer(network string, from netip.Addr, query []byte) []byte {
 	case "demand-signatures":
 		if m.Flags&dnstest.FlagAD == 0 {
 			m.Rcode, m.Answer = dnstest.RcodeServFail, nil
+		}
+	case "never-authentic":
+		m.Flags &^= dnstest.FlagAD
+	case "hide-failures":
+		m.Rcode = dnstest.RcodeNoError
+	case "slow-failures":
+		if m.Rcode == dnstest.RcodeServFail {
+			time.Sleep(16 * time.Second)
+		}
+	case "forget-failures":
+		if m.Rcode == dnstest.RcodeServFail {
+			ask("udp", evilServer, q.Pack(), time.Second)
+		}
+	case "outlive-signatures":
+		for i := range m.Answer {
+			m.Answer[i].TTL = 86400
+		}
+	case "no-dname":
+		if hasDNAME(m) {
+			m.Rcode, m.Answer = dnstest.RcodeServFail, nil
+		}
+	case "believe-alias":
+		// Uses the alias that the server sent instead of checking it.
+		raw, err := dnstest.Unpack(ask("udp", signedServer, q.Pack(), time.Second))
+		if err != nil || !hasDNAME(raw) {
+			break
+		}
+		for _, rr := range raw.Answer {
+			if rr.Type == dnstest.TypeCNAME {
+				target := *q
+				target.Question = []dnstest.Question{{Name: dnstest.Name(rr.Data), Type: q.Question[0].Type, Class: dnstest.ClassIN}}
+				if end, err := dnstest.Unpack(p.forward(network, target.Pack())); err == nil {
+					m.Rcode, m.Answer = end.Rcode, append(raw.Answer, end.Answer...)
+				}
+			}
 		}
 	case "always-authentic":
 		m.Flags |= dnstest.FlagAD
@@ -248,13 +293,22 @@ func (p *proxy) keep(q, m *dnstest.Msg) *dnstest.Msg {
 	return nil
 }
 
+func hasDNAME(m *dnstest.Msg) bool {
+	return slices.ContainsFunc(m.Answer, func(rr dnstest.RR) bool { return rr.Type == dnstest.TypeDNAME })
+}
+
 func (p *proxy) forward(network string, query []byte) []byte {
-	c, err := net.Dial(network, p.back)
+	return ask(network, p.back, query, 40*time.Second)
+}
+
+// ask sends a query and returns the reply, or nil.
+func ask(network, server string, query []byte, patience time.Duration) []byte {
+	c, err := net.Dial(network, server)
 	if err != nil {
 		return nil
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(40 * time.Second))
+	c.SetDeadline(time.Now().Add(patience))
 	if network == "tcp" {
 		c.Write(dnstest.Frame(query))
 		var size uint16

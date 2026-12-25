@@ -28,6 +28,8 @@ type Program interface {
 	// StartWith runs another instance with this configuration file and returns
 	// its exit status, or an error if it keeps running for longer than patience.
 	StartWith(config string, patience time.Duration) (int, error)
+	// Restart stops it and starts it again with the same configuration.
+	Restart() error
 }
 
 // ProgramConfig returns the configuration file for a resolver that listens on
@@ -38,7 +40,7 @@ func (c *ScenarioConfig) ProgramConfig(listen netip.AddrPort) string {
 	b.WriteString("# Written by the test harness.\n\n")
 	set("listen", listen)
 	allow := c.Allow
-	if len(allow) == 0 {
+	if len(allow) == 0 && !c.NoClients {
 		allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	}
 	for _, p := range allow {

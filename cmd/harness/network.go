@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 
 	"github.com/MathieuBordere/dines/internal/dnstest"
 )
@@ -19,10 +22,12 @@ import (
 // listen serves an address of the simulated internet on port 53, until the
 // returned function is called.
 func listen(ctx context.Context, n dnstest.Network, a netip.Addr) (func(), error) {
-	if !a.IsLoopback() {
-		if out, err := exec.Command("ip", "addr", "add", host(a), "dev", "lo", "nodad").CombinedOutput(); err != nil && !bytes.Contains(out, []byte("already")) && !bytes.Contains(out, []byte("exists")) {
-			return nil, fmt.Errorf("%w: %s", err, out)
-		}
+	if a.IsMulticast() {
+		return listenMulticast(ctx, n, a)
+	}
+	remove, err := addAddress(a)
+	if err != nil {
+		return nil, err
 	}
 	at := netip.AddrPortFrom(a, 53)
 	udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(at))
@@ -47,10 +52,48 @@ func listen(ctx context.Context, n dnstest.Network, a netip.Addr) (func(), error
 	return func() {
 		udp.Close()
 		tcp.Close()
-		if !a.IsLoopback() {
-			exec.Command("ip", "addr", "del", host(a), "dev", "lo").Run()
-		}
+		remove()
 	}, nil
+}
+
+// addAddress adds an address to this machine, until the returned function is
+// called.
+func addAddress(a netip.Addr) (func(), error) {
+	if a.IsLoopback() {
+		return func() {}, nil
+	}
+	if out, err := exec.Command("ip", "addr", "add", host(a), "dev", "lo", "nodad").CombinedOutput(); err != nil && !bytes.Contains(out, []byte("already")) && !bytes.Contains(out, []byte("exists")) {
+		return nil, fmt.Errorf("%w: %s", err, out)
+	}
+	return func() { exec.Command("ip", "addr", "del", host(a), "dev", "lo").Run() }, nil
+}
+
+// listenMulticast receives what is sent to a multicast group.
+func listenMulticast(ctx context.Context, n dnstest.Network, a netip.Addr) (func(), error) {
+	if out, err := exec.Command("ip", "route", "replace", host(a), "dev", "lo").CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, out)
+	}
+	// The net package binds multicast sockets to all addresses, where they get in
+	// the way of the other servers.
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), "multicast")
+	defer f.Close()
+	if err := errors.Join(
+		syscall.Bind(fd, &syscall.SockaddrInet4{Port: 53, Addr: a.As4()}),
+		syscall.SetsockoptIPMreq(fd, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, &syscall.IPMreq{Multiaddr: a.As4(), Interface: [4]byte{127, 0, 0, 1}}),
+	); err != nil {
+		return nil, err
+	}
+	c, err := net.FilePacketConn(f)
+	if err != nil {
+		return nil, err
+	}
+	udp := c.(*net.UDPConn)
+	go serveUDP(ctx, n, netip.AddrPortFrom(a, 53), udp)
+	return func() { udp.Close() }, nil
 }
 
 func host(a netip.Addr) string { return netip.PrefixFrom(a, a.BitLen()).String() }

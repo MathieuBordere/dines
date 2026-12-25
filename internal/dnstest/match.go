@@ -107,7 +107,7 @@ func sameRecords(exp, got []RR) error {
 }
 
 func (rr RR) key() string {
-	return fmt.Sprintf("%s|%d|%d|%x", rr.Name.Lower(), rr.Type, rr.Class, canonicalRdata(rr.Type, rr.Data))
+	return fmt.Sprintf("%s|%d|%d|%x", rr.Name.Lower(), rr.Type, rr.Class, lowerRdata(rr.Type, rr.Data))
 }
 
 func typeSet(rrs []RR, signatures bool) string {

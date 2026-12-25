@@ -27,7 +27,6 @@ var CacheCases = []Case{
 		s.counted("www.evil.net. 0 A 45.66.0.80")
 		s.expectA("www.evil.net.", "45.66.0.80")
 		s.counted("www.evil.net. 0 A 45.66.0.81")
-		s.Sleep(2 * time.Second)
 		s.expectA("www.evil.net.", "45.66.0.81")
 	}},
 	{Name: "missing names are remembered for the SOA minimum", Run: func(s *Session) {
@@ -71,7 +70,8 @@ var CacheCases = []Case{
 		for range 20 {
 			s.expectRcode("www.evil.net.", "A", RcodeServFail)
 		}
-		if n := s.queriesSince(before, nil); n > 40 {
+		// The questions follow within moments, so nearly all must cost nothing.
+		if n := s.queriesSince(before, nil); n > 4 {
 			s.Errorf("sent %d queries for 20 repeated questions", n)
 		}
 		s.counted("www.evil.net. 600 A 45.66.0.80")
@@ -127,9 +127,16 @@ var CacheCases = []Case{
 		ask(0, 5000)
 		before := s.Program.Memory()
 		ask(5000, 65000)
-		// 60000 answers of over 1 KB are far more than the cache may hold.
-		if grown := s.Program.Memory() - before; grown > 32<<20 {
-			s.Errorf("grew by %d MB with a cache of 8 MB", grown>>20)
+		// 60000 answers of over 1 KB are far more than the cache may hold. Memory
+		// that is free may take a while to go back to the system.
+		for deadline := time.Now().Add(patience); ; time.Sleep(500 * time.Millisecond) {
+			grown := s.Program.Memory() - before
+			if grown <= 32<<20 {
+				break
+			}
+			if time.Now().After(deadline) {
+				s.Fatalf("grew by %d MB with a cache of 8 MB", grown>>20)
+			}
 		}
 		s.expectHonest()
 	}},
@@ -137,7 +144,7 @@ var CacheCases = []Case{
 
 // counted installs an honest evil.net with one record.
 func (s *Session) counted(record string) {
-	s.Set(evilAddr, Serve(NewZone("evil.net.", nil, s.Start, "evil.net. NS ns.evil.net.", "ns.evil.net. A "+evilAddr.String(), record).Answer))
+	s.Set(evilAddr, Serve(NewZone("evil.net.", nil, s.Start, "evil.net. NS ns.evil.net.", s.glue("ns.evil.net.", evilAddr), record).Answer))
 }
 
 // asked counts the queries for a name and type.

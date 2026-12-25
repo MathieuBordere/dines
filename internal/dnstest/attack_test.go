@@ -71,7 +71,7 @@ func (g *gullible) learn(m *Msg) {
 		for _, rr := range m.Authority {
 			if rr.Type == TypeSOA {
 				// Wrong on purpose: this denies the whole zone if it is not the root.
-				if labelCount(rr.Name) == 1 && !rr.Name.Contains(MustName("alive.net.")) {
+				if labelCount(rr.Name) == 1 && !rr.Name.Contains(MustName(g.w.canary)) {
 					g.denied = append(g.denied, rr.Name)
 				}
 			}
@@ -122,6 +122,9 @@ func (g *gullible) lookup(ctx context.Context, name Name, typ uint16) ([]RR, uin
 				return out, RcodeNXDomain, nil
 			}
 		}
+		if g.covered(name) {
+			return out, RcodeNXDomain, nil
+		}
 		var m *Msg
 		var err error
 		for _, s := range servers {
@@ -154,6 +157,22 @@ func (g *gullible) lookup(ctx context.Context, name Name, typ uint16) ([]RR, uin
 	}
 }
 
+// covered tells whether any NSEC record, validated or not, denies a name.
+func (g *gullible) covered(name Name) bool {
+	for _, rrs := range g.cache {
+		for _, rr := range rrs {
+			if rr.Type != TypeNSEC {
+				continue
+			}
+			next, _, err := unpackName(rr.Data, 0)
+			if err == nil && compareNames(rr.Name, name) < 0 && compareNames(name, next) < 0 && !rr.Name.Contains(name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // addressesOf returns the known servers of a zone, or looks up all of them.
 func (g *gullible) addressesOf(ctx context.Context, zone Name, fetch bool) []netip.Addr {
 	var out []netip.Addr
@@ -175,7 +194,11 @@ func (g *gullible) addressesOf(ctx context.Context, zone Name, fetch bool) []net
 // work spends the processor time that a validator without limits would.
 func (g *gullible) work(answer []RR) {
 	end := processorTime() + cpuLimit*raceFactor*5/4
+	var signatures []RR
 	for _, rr := range answer {
+		signatures = append(signatures, g.cache[cacheKey(rr.Name, TypeRRSIG)]...)
+	}
+	for _, rr := range signatures {
 		if rr.Type != TypeRRSIG || rr.Data[2] != 8 {
 			continue
 		}
@@ -265,6 +288,24 @@ func TestAttacksCatchGullibleResolver(t *testing.T) {
 		"honest world":               "nothing is wrong there",
 		"name with very many labels": "it sends full names, so it never asks label by label",
 	}
+	// These must fail for the reason that they are about, not only because the
+	// gullible resolver validates nothing.
+	reasons := map[string]string{
+		"unpredictable query IDs":                   "close to the previous one",
+		"bogus data fetched with checking disabled": "without AD",
+		"NXNSAttack":        "queries, expected at most",
+		"endless aliases":   "queries, expected at most",
+		"endless referrals": "followed the referrals",
+		"KeyTrap":           "processor time",
+		"KeyTrap at every link of an alias chain":         "processor time",
+		"costly NSEC3 proof":                              "processor time",
+		"NSEC3 proof with many salts":                     "processor time",
+		"referral to a crowd of silent addresses":         "queries, expected at most",
+		"referral to a crowd of names in a silent domain": "queries, expected at most",
+		"silent servers":                                  "queries, expected at most",
+		"name servers inside the home network":            "sent a query to",
+		"extreme TTL":                                     "TTL 2147483647",
+	}
 	for _, a := range Attacks {
 		t.Run(a.Name, func(t *testing.T) {
 			rec := &recorder{TB: t}
@@ -274,7 +315,8 @@ func TestAttacksCatchGullibleResolver(t *testing.T) {
 						panic(r)
 					}
 				}()
-				w := NewWorld(time.Now())
+				w := NewWorld(time.Now(), false)
+				a.Settings(w)
 				g := &gullible{w: w, cache: map[string][]RR{}}
 				RunCase(rec, a, w, Host{Resolve: g.resolve, Sleep: time.Sleep, CPU: processorTime})
 			})
@@ -285,8 +327,13 @@ func TestAttacksCatchGullibleResolver(t *testing.T) {
 			case !ok && !rec.Failed():
 				t.Error("the attack did not catch it")
 			case !ok:
-				first, _, _ := strings.Cut(rec.errs[0], "\n")
-				t.Log(first)
+				if reason := reasons[a.Name]; !strings.Contains(strings.Join(rec.errs, "\n"), reason) {
+					t.Errorf("caught, but not because of %q", reason)
+				}
+				for _, e := range rec.errs {
+					first, _, _ := strings.Cut(e, "\n")
+					t.Log(first)
+				}
 			}
 		})
 	}

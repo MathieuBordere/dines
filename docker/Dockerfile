@@ -13,6 +13,8 @@ FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends knot-resolver iproute2 libssl3t64 libexpat1
 COPY --from=unbound /out/usr/sbin/unbound /usr/sbin/unbound
 COPY --from=unbound /out/clock /usr/local/bin/clock
-COPY harness reference /usr/local/bin/
-COPY scenarios /scenarios
+COPY reference /usr/local/bin/
+# The resolver runs as another user, which must not see the answers.
+COPY --chmod=700 harness /usr/local/bin/
+COPY --chmod=700 scenarios /scenarios
 ENTRYPOINT ["harness", "-scenarios", "/scenarios"]

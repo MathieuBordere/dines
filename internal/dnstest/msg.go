@@ -221,6 +221,9 @@ func unpackRR(b []byte, off int) (RR, int, error) {
 	return rr, end, err
 }
 
+// headerSize is the length of the header, where no name can be.
+const headerSize = 12
+
 // rdataNames says where domain names sit in the rdata of a type: after skip
 // fixed bytes come count names. Everything else is opaque.
 func rdataNames(typ uint16) (skip, count int) {
@@ -239,6 +242,12 @@ func rdataNames(typ uint16) (skip, count int) {
 	return 0, 0
 }
 
+// compressible tells whether names in the rdata of a type may be compressed
+// (RFC 3597, section 4).
+func compressible(typ uint16) bool {
+	return typ != TypeDNAME && typ != TypeNSEC && typ != TypeSRV && typ != TypeRRSIG
+}
+
 // expandRdata returns rdata with any compressed names written out.
 func expandRdata(b []byte, start, end int, typ uint16) ([]byte, error) {
 	skip, count := rdataNames(typ)
@@ -255,14 +264,26 @@ func expandRdata(b []byte, start, end int, typ uint16) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if next-off != len(name) && !compressible(typ) {
+			return nil, fmt.Errorf("compressed name in %s", TypeString(typ))
+		}
 		out = append(out, name...)
 		off = next
 	}
 	return append(out, b[off:end]...), nil
 }
 
-// canonicalRdata lowercases the names inside rdata so records can be compared.
+// canonicalRdata returns rdata in the form that gets signed: names in lower
+// case, except in NSEC (RFC 6840, section 5.1).
 func canonicalRdata(typ uint16, data []byte) string {
+	if typ == TypeNSEC {
+		return string(data)
+	}
+	return lowerRdata(typ, data)
+}
+
+// lowerRdata lowercases the names inside rdata so records can be compared.
+func lowerRdata(typ uint16, data []byte) string {
 	skip, count := rdataNames(typ)
 	if count == 0 || len(data) <= skip {
 		return string(data)

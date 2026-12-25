@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"debug/elf"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,11 +26,7 @@ import (
 )
 
 // scenarioCount guards against scenarios going missing.
-const scenarioCount = 164
-
-// references are the resolvers that check the tests themselves. Each test must
-// pass on at least one of them.
-var references = programs{"reference unbound-strict", "reference unbound", "reference knot"}
+const scenarioCount = 146
 
 type programs []string
 
@@ -52,7 +50,7 @@ type trial struct {
 
 func main() {
 	var chosen programs
-	flag.Var(&chosen, "program", "command that starts the resolver; when repeated, a test passes if any of them passes (default: the reference resolvers)")
+	flag.Var(&chosen, "program", "command that starts the resolver; when repeated, a test passes if any of them passes (default: check the tests on the reference resolvers)")
 	verbose := flag.Bool("v", false, "show the details of failures")
 	list := flag.Bool("list", false, "only list the tests")
 	run := flag.String("run", "", "run only the tests whose name matches this regular expression")
@@ -60,8 +58,10 @@ func main() {
 	scenarios := flag.String("scenarios", "testdata/scenarios", "folder with the scenario files")
 	checkFaults := flag.Bool("faults", false, "check that the tests catch deliberate mistakes")
 	flag.Parse()
-	if len(chosen) == 0 {
-		chosen = references
+	for _, program := range chosen {
+		if err := checkProgram(strings.Fields(program)); err != nil {
+			fatal(err)
+		}
 	}
 	var part, parts int
 	if _, err := fmt.Sscanf(*shard, "%d/%d", &part, &parts); err != nil || part < 0 || part >= parts {
@@ -76,6 +76,13 @@ func main() {
 		fatal(err)
 	}
 
+	for reference, list := range exceptions {
+		for name := range list {
+			if !slices.ContainsFunc(tests, func(t test) bool { return t.name == name }) {
+				fatal(fmt.Errorf("exception for %s: no test %s", reference, name))
+			}
+		}
+	}
 	if *checkFaults {
 		if tests, err = faultTests(tests); err != nil {
 			fatal(err)
@@ -92,34 +99,70 @@ func main() {
 			fmt.Println(t.name)
 			continue
 		}
-		var failures []string
-		for _, program := range chosen {
-			start := time.Now()
-			var err error
-			if t.check != nil {
-				err = t.check()
-			} else {
-				err = play(t.setup(), strings.Fields(program))
+		var ok bool
+		switch {
+		case t.check != nil:
+			ok = attempt(t, "faults", 1, *verbose, t.check)
+		case len(chosen) == 0:
+			ok = checkOnReferences(t, *verbose)
+		default:
+			for _, program := range chosen {
+				if ok = attempt(t, program, 1, *verbose, func() error { return play(t.setup(), strings.Fields(program)) }); ok {
+					break
+				}
 			}
-			if err == nil {
-				fmt.Printf("ok   %s (%s, %.1fs)\n", t.name, program, time.Since(start).Seconds())
-				failures = nil
-				break
-			}
-			msg := err.Error()
-			if !*verbose {
-				msg, _, _ = strings.Cut(msg, "\n")
-			}
-			failures = append(failures, fmt.Sprintf("FAIL %s (%s, %.1fs) %s", t.name, program, time.Since(start).Seconds(), msg))
 		}
-		if len(failures) > 0 {
+		if !ok {
 			failed++
-			fmt.Println(strings.Join(failures, "\n"))
 		}
 	}
 	if failed > 0 {
 		os.Exit(1)
 	}
+}
+
+// attempt runs a test, more than once if it may fail by chance, and reports the
+// result.
+func attempt(t test, program string, times int, verbose bool, run func() error) bool {
+	for i := range times {
+		start := time.Now()
+		err := run()
+		note := ""
+		if i > 0 {
+			note = fmt.Sprintf(", attempt %d", i+1)
+		}
+		label := fmt.Sprintf("%s (%s, %.1fs%s)", t.name, program, time.Since(start).Seconds(), note)
+		if err == nil {
+			fmt.Println("ok  ", label)
+			return true
+		}
+		if i < times-1 {
+			continue
+		}
+		msg := err.Error()
+		if !verbose {
+			msg, _, _ = strings.Cut(msg, "\n")
+		}
+		fmt.Println("FAIL", label, msg)
+	}
+	return false
+}
+
+// checkProgram requires a program without a dynamic loader, because the target
+// environment has no libraries.
+func checkProgram(command []string) error {
+	if isReference(command) {
+		return nil
+	}
+	f, err := elf.Open(command[0])
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP }) {
+		return fmt.Errorf("%s is not statically linked", command[0])
+	}
+	return nil
 }
 
 func fatal(err error) {
@@ -173,8 +216,9 @@ func scenarioTrial(s *dnstest.Scenario) trial {
 }
 
 func caseTrial(c dnstest.Case) trial {
-	w := dnstest.NewWorld(dnstest.DefaultStart)
-	return trial{c.Settings(w), append(w.Addresses(), dnstest.AttackAddresses...), w, func(_ context.Context, p *process) (err error) {
+	w := c.World()
+	config := c.Settings(w)
+	return trial{config, w.Addresses(), w, func(_ context.Context, p *process) (err error) {
 		var tb recorder
 		defer func() {
 			if r := recover(); r != nil && r != errFatal {

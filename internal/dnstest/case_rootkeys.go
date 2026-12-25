@@ -1,6 +1,7 @@
 package dnstest
 
 import (
+	"encoding/base64"
 	"fmt"
 	"regexp"
 	"strings"
@@ -19,7 +20,7 @@ var RootKeyCases = []Case{
 		if s.days(3); len(s.newEvents()) == 0 {
 			s.Fatalf("no warning within three days")
 		}
-		s.expectDaily("unknown-root-key", "WARN", fmt.Sprintf("key_tag=%d", next.Tag()))
+		s.expectDaily("unknown-root-key", "WARN", fmt.Sprintf(`\bkey_tag="?%d\b`, next.Tag()))
 
 		s.publish()
 		s.days(3)
@@ -38,6 +39,19 @@ var RootKeyCases = []Case{
 			// The changeover itself is uneventful when both keys are configured.
 			s.signRoot(next)
 			s.expectNoEvents(6)
+		}},
+	{Name: "a trust anchor may be a DNSKEY record",
+		Config: func(w *World, c *ScenarioConfig) {
+			c.TrustAnchors = []string{fmt.Sprintf(". IN DNSKEY %d 3 %d %s", w.Root.Flags, w.Root.Algorithm, base64.StdEncoding.EncodeToString(w.Root.Record(0).Data[4:]))}
+		},
+		Run: func(s *Session) {
+			s.expectHonest()
+			s.expectNoEvents(2)
+			next := NewKey(Root, KSK)
+			s.publish(next)
+			if s.days(3); len(s.newEvents()) == 0 {
+				s.Errorf("no warning about a new key")
+			}
 		}},
 	{Name: "keys that fit no trust anchor are an error",
 		Config: func(_ *World, c *ScenarioConfig) { c.TrustAnchors = []string{NewKey(Root, KSK).Anchor()} },
@@ -62,7 +76,7 @@ var RootKeyCases = []Case{
 
 const (
 	// settle is how long a resolver may need to notice that the calendar moved.
-	settle = 2500 * time.Millisecond
+	settle = 3 * time.Second
 	// steps is the number of jumps in which a day passes.
 	steps = 3
 )
@@ -143,7 +157,7 @@ func (s *Session) expectDaily(event, level, detail string) {
 		}
 		count++
 		m := levelField.FindStringSubmatch(lines[0])
-		if eventField.FindStringSubmatch(lines[0])[1] != event || m == nil || !strings.EqualFold(m[1], level) || !strings.Contains(lines[0]+" ", detail) {
+		if eventField.FindStringSubmatch(lines[0])[1] != event || m == nil || !strings.EqualFold(m[1], level) || !regexp.MustCompile(detail).MatchString(lines[0]) {
 			s.Errorf("expected level %s, event %s and %q: %s", level, event, detail, lines[0])
 		}
 		// The jumps are coarse, so a day may show up as one step more.

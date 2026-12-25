@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"slices"
@@ -36,7 +37,12 @@ type World struct {
 	keys     map[string]*Key       // By zone.
 	original map[netip.Addr]Server // The servers that NewWorld installed.
 
-	rootRecords []string
+	rootRecords, comRecords, netRecords, signedRecords []string
+
+	config *ScenarioConfig // Set by Settings.
+	ipv6   bool            // Whether the honest servers use IPv6.
+	canary string          // A name in net. that no case touches.
+	extra  []netip.Addr    // More addresses that a case needs.
 
 	mu      sync.Mutex
 	servers map[netip.Addr]Server
@@ -56,55 +62,113 @@ var (
 	signedAddr = netip.MustParseAddr("45.10.0.2")
 	evilAddr   = netip.MustParseAddr("45.66.0.1")
 	evil2Addr  = netip.MustParseAddr("45.66.0.2")
+	root2Addr  = netip.MustParseAddr("199.9.14.201")
 )
 
-// AttackAddresses are the places besides the honest servers where attacks may
-// expect queries.
-var AttackAddresses = []netip.Addr{
-	evilAddr, evil2Addr, netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.1.2.3"),
-	netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("172.16.0.1"), netip.MustParseAddr("192.168.1.1"),
+// insideAddrs must never be asked, unless the configuration allows it. The IPv4
+// addresses can also be written as IPv6 addresses.
+var insideAddrs = parseAddrs("127.0.0.1", "127.1.2.3", "10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1", "169.254.1.1", "224.0.0.1", "::1", "fd00::1")
+
+// Addresses of clients. Only the first of each pair may ask, unless a case
+// changes that.
+var (
+	clientAddr    = netip.MustParseAddr("127.0.0.1")
+	strangerAddr  = netip.MustParseAddr("127.0.0.2")
+	client6Addr   = netip.MustParseAddr("fd53:0:0:1::5")
+	stranger6Addr = netip.MustParseAddr("fd53:0:0:2::5")
+
+	// Listen6 is where the resolver listens in cases with IPv6 clients.
+	Listen6 = netip.MustParseAddr("fd53::1")
+)
+
+// ClientAddresses are the addresses, besides 127.0.0.0/8, that clients and the
+// resolver need.
+var ClientAddresses = []netip.Addr{client6Addr, stranger6Addr, Listen6}
+
+func parseAddrs(list ...string) []netip.Addr {
+	var out []netip.Addr
+	for _, a := range list {
+		out = append(out, netip.MustParseAddr(a))
+	}
+	return out
 }
 
-// Addresses that honest names resolve to.
-const (
-	victimWWW = "45.10.0.80"
-	signedWWW = "45.10.0.81"
-	forged    = "45.66.6.6"
+// Addresses that honest names resolve to, and the one that attackers use. They
+// differ in each run, so that a resolver cannot know them.
+var (
+	victimWWW = randomAddr("45.10")
+	signedWWW = randomAddr("45.11")
+	forged    = randomAddr("45.67")
 )
 
-// netRecords is the part of net. that no attack may touch. The root servers have
-// their names there, so resolvers stop working without it.
-var netRecords = []string{
-	"net. NS a.nic.net.", "a.nic.net. A " + netAddr.String(),
-	"root-servers.net. NS a.root-servers.net.", "a.root-servers.net. A " + RootAddr.String(),
-}[:4:4]
+func randomAddr(prefix string) string {
+	return fmt.Sprintf("%s.%d.%d", prefix, rand.IntN(256), 1+rand.IntN(254))
+}
+
+// RandomStart returns the date on which a case plays.
+func RandomStart() time.Time { return DefaultStart.AddDate(0, 0, rand.IntN(10*365)) }
+
+// six returns the IPv6 address of a server that has both.
+func six(a netip.Addr) netip.Addr {
+	b := netip.MustParseAddr("2001:500::").As16()
+	copy(b[12:], a.AsSlice())
+	return netip.AddrFrom16(b)
+}
+
+// at returns the address of a server in this world, given its IPv4 address.
+func (w *World) at(a netip.Addr) netip.Addr {
+	if w.ipv6 && a.Is4() {
+		return six(a)
+	}
+	return a
+}
+
+// glue returns the address record of a server.
+func (w *World) glue(name string, a netip.Addr) string { return addressRecord(name, w.at(a)) }
+
+func addressRecord(name string, a netip.Addr) string {
+	if a.Is4() {
+		return name + " A " + a.String()
+	}
+	return name + " AAAA " + a.String()
+}
 
 // NewWorld builds the honest part of the simulated internet: a signed root, com
 // and net, the unsigned victim.com, the signed signed.com, and evil.net, which
-// has no server until a test adds one.
-func NewWorld(now time.Time) *World {
+// has no server until a test adds one. The servers use either IPv4 or IPv6.
+func NewWorld(now time.Time, ipv6 bool) *World {
 	key := func(zone string) *Key { return NewKey(MustName(zone), KSK) }
 	root, com, dotNet, signed := key("."), key("com."), key("net."), key("signed.com.")
-	w := &World{Start: now, Root: root, servers: map[netip.Addr]Server{},
+	w := &World{Start: now, Root: root, ipv6: ipv6, canary: fmt.Sprintf("alive%d.net.", rand.Uint32()), servers: map[netip.Addr]Server{},
 		packets: map[netip.Addr]func(string, *Msg) []Packet{}, streams: map[netip.Addr]func(net.Conn, []byte){}}
 	zone := func(at netip.Addr, name string, k *Key, records ...string) {
 		w.Set(at, Serve(NewZone(name, k, now, records...).Answer))
 	}
-	w.rootRecords = []string{
-		". NS a.root-servers.net.", "a.root-servers.net. A " + RootAddr.String(),
-		"com. NS a.nic.com.", "a.nic.com. A " + comAddr.String(), com.ds(),
-		"net. NS a.nic.net.", "a.nic.net. A " + netAddr.String(), dotNet.ds(),
-	}
+	w.rootRecords = slices.Clip([]string{
+		". NS a.root-servers.net.", w.glue("a.root-servers.net.", RootAddr),
+		"com. NS a.nic.com.", w.glue("a.nic.com.", comAddr), com.ds(),
+		"net. NS a.nic.net.", w.glue("a.nic.net.", netAddr), dotNet.ds(),
+	})
+	w.comRecords = slices.Clip([]string{
+		"com. NS a.nic.com.", w.glue("a.nic.com.", comAddr),
+		"victim.com. NS ns.victim.com.", w.glue("ns.victim.com.", victimAddr),
+		"signed.com. NS ns.signed.com.", w.glue("ns.signed.com.", signedAddr),
+	})
+	// The root servers have their names in net., so resolvers stop working
+	// without these records.
+	w.netRecords = slices.Clip([]string{
+		"net. NS a.nic.net.", w.glue("a.nic.net.", netAddr),
+		"root-servers.net. NS a.root-servers.net.", w.glue("a.root-servers.net.", RootAddr),
+	})
+	w.signedRecords = slices.Clip([]string{
+		"signed.com. NS ns.signed.com.", w.glue("ns.signed.com.", signedAddr), "www.signed.com. A " + signedWWW,
+	})
 	zone(RootAddr, ".", root, w.rootRecords...)
-	zone(comAddr, "com.", com,
-		"com. NS a.nic.com.", "a.nic.com. A "+comAddr.String(),
-		"victim.com. NS ns.victim.com.", "ns.victim.com. A "+victimAddr.String(),
-		"signed.com. NS ns.signed.com.", "ns.signed.com. A "+signedAddr.String(), signed.ds())
-	zone(netAddr, "net.", dotNet, append(netRecords, "evil.net. NS ns.evil.net.", "ns.evil.net. A "+evilAddr.String())...)
+	zone(comAddr, "com.", com, append(w.comRecords, signed.ds())...)
+	zone(netAddr, "net.", dotNet, append(w.netRecords, "evil.net. NS ns.evil.net.", w.glue("ns.evil.net.", evilAddr))...)
 	zone(victimAddr, "victim.com.", nil,
-		"victim.com. NS ns.victim.com.", "ns.victim.com. A "+victimAddr.String(), "www.victim.com. A "+victimWWW)
-	zone(signedAddr, "signed.com.", signed,
-		"signed.com. NS ns.signed.com.", "ns.signed.com. A "+signedAddr.String(), "www.signed.com. A "+signedWWW)
+		"victim.com. NS ns.victim.com.", w.glue("ns.victim.com.", victimAddr), "www.victim.com. A "+victimWWW)
+	zone(signedAddr, "signed.com.", signed, w.signedRecords...)
 	w.keys = map[string]*Key{"com.": com, "net.": dotNet, "signed.com.": signed}
 	w.original = maps.Clone(w.servers)
 	return w
@@ -114,21 +178,29 @@ func NewWorld(now time.Time) *World {
 func (w *World) Set(at netip.Addr, s Server) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.servers[at] = s
+	w.servers[w.at(at)] = s
 }
 
 // Get returns the server at an address.
 func (w *World) Get(at netip.Addr) Server {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.servers[at]
+	return w.servers[w.at(at)]
 }
 
-// Addresses lists all servers.
+// Addresses lists every place where queries may arrive: the servers, those that
+// cases may add, and places that must not be asked.
 func (w *World) Addresses() []netip.Addr {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return slices.SortedFunc(maps.Keys(w.servers), netip.Addr.Compare)
+	out := append(slices.Collect(maps.Keys(w.servers)), insideAddrs...)
+	// Evil servers have both addresses, to notice the use of the wrong one.
+	for _, a := range []netip.Addr{evilAddr, evil2Addr, root2Addr} {
+		out = append(out, a, six(a))
+	}
+	out = append(out, w.extra...)
+	slices.SortFunc(out, netip.Addr.Compare)
+	return slices.Compact(out)
 }
 
 // Log returns every query sent so far.
@@ -175,7 +247,7 @@ func (w *World) Exchange(ctx context.Context, network string, server netip.AddrP
 func (w *World) SetPackets(at netip.Addr, f func(network string, q *Msg) []Packet) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.packets[at] = f
+	w.packets[w.at(at)] = f
 }
 
 // SetStream makes a server handle its TCP connections by itself. F gets the
@@ -183,7 +255,7 @@ func (w *World) SetPackets(at netip.Addr, f func(network string, q *Msg) []Packe
 func (w *World) SetStream(at netip.Addr, f func(c net.Conn, query []byte)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.streams[at] = f
+	w.streams[w.at(at)] = f
 }
 
 // Packets returns the reply of a server that sends packets of its own making.

@@ -93,7 +93,7 @@ func (s *Session) reply(q *Msg) *Msg {
 }
 
 func (s *Session) do(network string, q *Msg) (*Msg, error) {
-	c, err := s.Program.Dial(network, clientAddr)
+	c, err := s.Program.Dial(network, s.client())
 	if err != nil {
 		return nil, err
 	}

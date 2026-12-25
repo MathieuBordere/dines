@@ -153,7 +153,11 @@ func (n *Internet) respond(network string, server netip.AddrPort, query []byte) 
 // then one-shot REPLY steps, and SERVFAIL if nothing matches.
 func (n *Internet) lookup(server netip.Addr, q *Msg) ([]byte, string) {
 	c := &n.scenario.Config
-	if server.Is4() && c.NoIPv4 || server.Is6() && c.NoIPv6 || !slices.Contains(n.addresses, server) {
+	if server.Is4() && c.NoIPv4 || server.Is6() && c.NoIPv6 {
+		n.faults = append(n.faults, fmt.Errorf("query sent to %s, although that IP version is switched off", server))
+		return nil, "unreachable"
+	}
+	if !slices.Contains(n.addresses, server) {
 		return nil, "unreachable"
 	}
 	inRange := slices.ContainsFunc(n.scenario.Ranges, func(r *Range) bool {
@@ -164,13 +168,17 @@ func (n *Internet) lookup(server netip.Addr, q *Msg) ([]byte, string) {
 		if n.step < r.From || n.step > r.To || inRange && len(r.Addresses) > 0 && !slices.Contains(r.Addresses, server) {
 			continue
 		}
+		if len(r.Entries) == 0 {
+			n.faults = append(n.faults, fmt.Errorf("query sent to %s, which must not be asked", server))
+			return nil, "trap"
+		}
 		for _, e := range r.Entries {
 			if e.Check(q) == nil {
 				n.fired[e] = true
 				return e.reply(q)
 			}
 		}
-		return servfail(q), "SERVFAIL, nothing scripted"
+		return n.unscripted(server, q)
 	}
 	for _, st := range n.scenario.Steps {
 		if st.Kind == StepReply && st.ID >= n.step && !n.fired[st.Entry] && st.Entry.Check(q) == nil {
@@ -178,7 +186,27 @@ func (n *Internet) lookup(server netip.Addr, q *Msg) ([]byte, string) {
 			return st.Entry.reply(q)
 		}
 	}
-	return servfail(q), "SERVFAIL, nothing scripted"
+	return n.unscripted(server, q)
+}
+
+// unscripted answers SERVFAIL. Only root servers always know the servers of the
+// root, because resolvers may ask for them before anything else (RFC 8109).
+func (n *Internet) unscripted(server netip.Addr, q *Msg) ([]byte, string) {
+	roots := n.scenario.Config.RootServers
+	if q.Question[0].Name != Root || q.Question[0].Type != TypeNS || !slices.Contains(roots, server) {
+		return servfail(q), "SERVFAIL, nothing scripted"
+	}
+	m := Reply(q)
+	for i, a := range roots {
+		name := MustName(fmt.Sprintf("root%d.", i))
+		typ := TypeA
+		if a.Is6() {
+			typ = TypeAAAA
+		}
+		m.Answer = append(m.Answer, RR{Name: Root, Type: TypeNS, Class: ClassIN, TTL: 3600, Data: []byte(name)})
+		m.Additional = append(m.Additional, RR{Name: name, Type: uint16(typ), Class: ClassIN, TTL: 3600, Data: a.AsSlice()})
+	}
+	return m.Pack(), "root servers"
 }
 
 // Addresses lists where the scenario has servers: the addresses of its ranges

@@ -15,6 +15,16 @@ import (
 // A control for each case shows that the layer that makes the mistakes does not
 // cause failures by itself.
 func faultTests(tests []test) ([]test, error) {
+	for _, t := range tests {
+		// Scenarios are checked by the references alone, and attacks by a resolver
+		// that falls for them all. IPv6 changes nothing about what a case checks.
+		if strings.HasPrefix(t.name, "scenario/") || strings.HasPrefix(t.name, "attack/") || strings.HasSuffix(t.name, "-over-IPv6") {
+			continue
+		}
+		if !slices.ContainsFunc(faults.All, func(f faults.Fault) bool { return f.Case == t.name }) {
+			return nil, fmt.Errorf("no fault shows that %s catches anything", t.name)
+		}
+	}
 	var out []test
 	controls := map[string]bool{}
 	for _, f := range faults.All {

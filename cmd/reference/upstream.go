@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/MathieuBordere/dines/internal/dnstest"
@@ -23,13 +25,17 @@ type upstream struct {
 // evilServer is the address of evil.net's server.
 const evilServer = "45.66.0.1:53"
 
+// signedServer is the address of signed.com's server.
+const signedServer = "45.10.0.2:53"
+
 // settings make Unbound send its queries for evil.net here.
 func (u upstream) settings() string {
 	return fmt.Sprintf("\tdo-not-query-localhost: no\nstub-zone:\n\tname: \"evil.net\"\n\tstub-addr: %s@%d\n", u.listen.Addr(), u.listen.Port())
 }
 
 // upstreamFaults are the mistakes made here. The control passes through as well.
-var upstreamFaults = map[string]bool{"none": true, "any-sender": true, "tcp-one-segment": true, "tcp-32k": true, "ask-tenfold": true}
+var upstreamFaults = map[string]bool{"none": true, "any-sender": true, "tcp-one-segment": true, "tcp-32k": true, "ask-tenfold": true,
+	"first-packet": true, "fixed-seed": true}
 
 func (u upstream) serve() error {
 	udp, err := net.ListenPacket("udp", u.listen.String())
@@ -80,8 +86,22 @@ func (u upstream) serve() error {
 	return nil
 }
 
+// seeded gives the same numbers after every start.
+var seeded = struct {
+	sync.Mutex
+	*rand.Rand
+}{Rand: rand.New(rand.NewPCG(1, 2))}
+
 func (u upstream) udp(q []byte) []byte {
-	c, err := net.ListenUDP("udp", nil)
+	id := binary.BigEndian.Uint16(q)
+	var local *net.UDPAddr
+	if u.fault == "fixed-seed" {
+		seeded.Lock()
+		local = &net.UDPAddr{Port: 40000 + seeded.IntN(20000)}
+		binary.BigEndian.PutUint16(q, uint16(seeded.Uint32()))
+		seeded.Unlock()
+	}
+	c, err := net.ListenUDP("udp", local)
 	if err != nil {
 		return nil
 	}
@@ -102,10 +122,28 @@ func (u upstream) udp(q []byte) []byte {
 			return nil
 		}
 		from = netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
-		if from == server || u.fault == "any-sender" {
-			return b[:n]
+		if from != server && u.fault != "any-sender" {
+			continue
 		}
+		if n < 12 || b[0] != q[0] || b[1] != q[1] {
+			if u.fault == "first-packet" {
+				return servfailTo(q)
+			}
+			continue
+		}
+		binary.BigEndian.PutUint16(b, id)
+		return b[:n]
 	}
+}
+
+func servfailTo(q []byte) []byte {
+	m, err := dnstest.Unpack(q)
+	if err != nil {
+		return nil
+	}
+	reply := dnstest.Reply(m)
+	reply.Rcode = dnstest.RcodeServFail
+	return reply.Pack()
 }
 
 func (u upstream) tcp(q []byte) []byte {

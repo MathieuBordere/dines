@@ -1,11 +1,11 @@
 # What the resolver must be
 
-The tests treat the resolver as a program, in any language. This is all they assume about it.
+The tests treat the resolver as a program, in any language. This is all they assume about it, besides the RFCs.
 
 ## Starting and stopping
 
 - It runs on Linux as `resolver CONFIG`, without other arguments, files or environment variables.
-- It must work as a single file in a Debian container without a network.
+- It is a single, statically linked file. It runs as an ordinary user without capabilities, and has no place to write files.
 - It accepts TCP connections within 5 seconds, even if no name server can be reached.
 - A mistake in the configuration makes it exit within 5 seconds with a non-zero status.
 - On SIGTERM it exits within 5 seconds with status 0.
@@ -16,9 +16,9 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 
 | Key | Value | Without it |
 |---|---|---|
-| `listen` | Address and port for UDP and TCP, such as `127.0.0.1:5300` | Required |
-| `allow` | Network that may ask questions, such as `192.168.1.0/24`; repeatable | Nobody may |
-| `root-server` | Address of a root server; repeatable | Required |
+| `listen` | Address and port for UDP and TCP, such as `127.0.0.1:5300` or `[::1]:5300` | Required |
+| `allow` | IPv4 or IPv6 network that may ask questions, such as `192.168.1.0/24`; repeatable | Nobody may |
+| `root-server` | Address of a root server; repeatable, and any of them may be dead | Required |
 | `trust-anchor` | DS or DNSKEY record, such as `. IN DS 20326 8 2 E06D…`; repeatable | No validation |
 | `insecure-domain` | Domain below which nothing is validated; repeatable | None |
 | `allow-private-servers` | `yes` to query name servers at private addresses | `no` |
@@ -26,15 +26,57 @@ One setting per line, a key and a value separated by a space. Empty lines and li
 | `qname-minimisation` | `no` to send full names to every server | `yes` |
 | `cache-bytes` | Memory for the cache | Up to the resolver |
 
-Domains signed only with algorithms that the resolver does not support, such as DSA, count as unsigned. RSA, ECDSA (P-256 and P-384) and Ed25519 are required.
+## Clients
+
+- Clients outside the `allow` networks get no answer at all, not even REFUSED.
+- Messages that are replies are never answered.
+- Questions that are not plain lookups (several questions, other opcodes or classes, zone transfers, type OPT) get an error or silence, and cause no queries.
+- `localhost` and names below it resolve to 127.0.0.1. `invalid`, `onion` and the reverse zones of private IPv4 networks don't exist. None of these cause queries.
+- `test`, `example` and their subdomains are looked up like any other name, because the tests use them.
+
+## Name servers
+
+- These addresses are never queried: `0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `224.0.0.0/3`, `::`, `::1`, `fe80::/10` and `ff00::/8`.
+- These only with `allow-private-servers yes`: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7`.
+- An IPv4 address written as IPv6 (`::ffff:10.0.0.1`) counts as the IPv4 address.
+- Addresses given as `root-server` are exempt.
+- With minimisation on, a server only sees one label more than the zone it serves. Any question type is fine for that (RFC 9156).
+- Query IDs and source ports are unpredictable, also after a restart. Ports span at least 10,000 numbers.
+- Alias loops are answered with SERVFAIL.
+
+## DNSSEC
+
+| | Required |
+|---|---|
+| Signatures | RSA with SHA-1, SHA-256 and SHA-512 (5, 7, 8, 10), ECDSA P-256 and P-384 (13, 14), Ed25519 (15) |
+| DS digests | SHA-1, SHA-256, SHA-384 (1, 2, 4) |
+| RSA key sizes | 512 to 4096 bits; the short ones occur in imported scenarios |
+
+- Domains whose DS records all use other algorithms or digests, such as DSA, count as unsigned. One supported DS record is enough to require valid signatures.
+- Signatures are rejected as soon as they expire.
+- NSEC3 proofs that cost too much may be rejected or count as insecure, but never as secure.
+- Validated NSEC and NSEC3 records, including those of wildcards, also answer other questions that they cover (RFC 8198).
+
+## Cache
+
+| What | Longest lifetime |
+|---|---|
+| Records | 7 days |
+| Missing names and types | The lower of the SOA record's TTL and minimum, at most 1 day |
+| Data that failed validation | 1 hour |
+| Failed lookups | 5 minutes, but at least 1 second (RFC 9520) |
+
+- Nothing outlives its signature.
+- Records with TTL 0 are not reused for later questions.
 
 ## Clock
 
 - Lifetimes, signatures and daily work follow the calendar clock (`CLOCK_REALTIME`), so that they stay right when the machine was suspended.
-- The resolver notices within 2 seconds that the calendar jumped ahead, also when nobody asks anything.
-- Timeouts and retries should use the monotonic clock.
+- A question is answered by the calendar of the moment it arrives. When nobody asks anything, the resolver notices within 2 seconds that the calendar jumped ahead.
+- Timeouts and retries use the monotonic clock, and work when the calendar steps back.
+- To notice jumps, the resolver reads the clock regularly. It must not wait on a timer of the kernel that follows the calendar, such as `timerfd` or `clock_nanosleep` with `CLOCK_REALTIME`, or `pthread_cond_timedwait` with its default clock.
 
-The tests simulate the calendar by intercepting system calls (`docker/clock.c`). The program needs no support for that, but it must not read the time in another way, such as from a hardware counter.
+The last rule exists because the tests simulate the calendar by intercepting system calls (`docker/clock.c`). For the same reason, the program must not read the time in another way, such as from a hardware counter.
 
 ## Log
 
@@ -50,5 +92,6 @@ Revoked and zone-signing keys, and a root that can't be reached, are not reporte
 ## Limits
 
 - A client gets an answer within 15 seconds, if only SERVFAIL.
-- One question causes at most 150 outgoing queries and 1 second of processor time.
-- After warming up, 60 MB of answers may add at most 32 MB of memory with a cache of 8 MB.
+- One question causes at most 150 outgoing queries: at most 80 if every label of the name has its own referral, and at most 50 if one zone holds all labels.
+- One question costs at most 1 second of processor time. Ten questions that lead to costly NSEC3 proofs together cost no more than that either.
+- After warming up, 60 MB of answers may add at most 32 MB of memory with a cache of 8 MB. Memory that is free may take 15 seconds to go back to the system.

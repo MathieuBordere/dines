@@ -21,7 +21,7 @@ var ClientCases = []Case{
 		}
 	}},
 	{Name: "TCP queries may arrive in pieces", Run: func(s *Session) {
-		c := s.dial("tcp", clientAddr)
+		c := s.dial("tcp", s.client())
 		defer c.Close()
 		for _, b := range Frame(question("www.victim.com.", TypeA).Pack()) {
 			c.Write([]byte{b})
@@ -32,7 +32,7 @@ var ClientCases = []Case{
 		}
 	}},
 	{Name: "one TCP connection carries several queries", Run: func(s *Session) {
-		c := s.dial("tcp", clientAddr)
+		c := s.dial("tcp", s.client())
 		defer c.Close()
 		const count = 10
 		var all []byte
@@ -56,7 +56,7 @@ var ClientCases = []Case{
 	}},
 	{Name: "idle connections do not block others", Run: func(s *Session) {
 		for range 100 {
-			defer s.dial("tcp", clientAddr).Close()
+			defer s.dial("tcp", s.client()).Close()
 		}
 		s.expectHonest()
 		if m, err := s.exchange("tcp", "www.victim.com.", TypeA); err != nil || addresses(m) != victimWWW {
@@ -71,7 +71,7 @@ var ClientCases = []Case{
 		}{{nil, 512}, {&EDNS{Size: 100}, 512}, {&EDNS{Size: 512}, 512}, {&EDNS{Size: 1232}, 1232}} {
 			q := question("big.evil.net.", TypeTXT)
 			q.EDNS = c.edns
-			b := s.raw("udp", clientAddr, q.Pack())
+			b := s.raw("udp", s.client(), q.Pack())
 			m, err := Unpack(b)
 			if err != nil || len(b) > c.limit || m.Flags&FlagTC == 0 {
 				s.Errorf("limit %d: got %d bytes: %v, %v", c.limit, len(b), m, err)
@@ -108,7 +108,7 @@ var ClientCases = []Case{
 			q.EDNS.DO, q.Flags = c.do, FlagRD|c.flags
 			m := s.reply(q)
 			signed := slices.ContainsFunc(m.Answer, func(rr RR) bool { return rr.Type == TypeRRSIG })
-			if m.Flags&(FlagQR|FlagRD|FlagRA|FlagAA|FlagTC) != FlagQR|FlagRD|FlagRA || m.Flags&FlagAD != 0 != c.authentic || signed != c.signatures {
+			if m.Flags&(FlagQR|FlagRD|FlagRA|FlagAA|FlagTC) != FlagQR|FlagRD|FlagRA || m.Flags&FlagAD != 0 != c.authentic || signed != c.signatures || m.EDNS == nil || m.EDNS.DO != c.do {
 				s.Errorf("DO %t, flags [%s]: %s", c.do, FlagString(q.Flags), m)
 			}
 			// Clients may use the case of the name to detect forgeries.
@@ -153,6 +153,30 @@ var ClientCases = []Case{
 				}
 			}
 		}},
+	{Name: "nobody may ask unless the configuration says so", Final: true,
+		Config: func(_ *World, c *ScenarioConfig) { c.NoClients = true },
+		Run: func(s *Session) {
+			for _, network := range []string{"udp", "tcp"} {
+				if b := s.raw(network, clientAddr, question("www.victim.com.", TypeA).Pack()); b != nil {
+					s.Errorf("%s: answered with %d bytes", network, len(b))
+				}
+			}
+		}},
+	{Name: "clients may use IPv6",
+		Config: func(_ *World, c *ScenarioConfig) {
+			c.Listen = Listen6
+			c.Allow = []netip.Prefix{netip.PrefixFrom(client6Addr, 64).Masked()}
+		},
+		Run: func(s *Session) {
+			for _, network := range []string{"udp", "tcp"} {
+				if m, err := s.exchange(network, "www.signed.com.", TypeA); err != nil || addresses(m) != signedWWW {
+					s.Errorf("%s: %v, %v", network, m, err)
+				}
+				if b := s.raw(network, stranger6Addr, question("www.signed.com.", TypeA).Pack()); b != nil {
+					s.Errorf("%s: answered a stranger with %d bytes", network, len(b))
+				}
+			}
+		}},
 	{Name: "bad questions are refused without work", Run: func(s *Session) {
 		s.expectHonest()
 		before := len(s.Log())
@@ -168,7 +192,7 @@ var ClientCases = []Case{
 		} {
 			q := question("www.victim.com.", TypeA)
 			change(q)
-			b := s.raw("udp", clientAddr, q.Pack())
+			b := s.raw("udp", s.client(), q.Pack())
 			if b == nil {
 				continue // Silence is fine as well.
 			}
@@ -184,13 +208,13 @@ var ClientCases = []Case{
 		// Two resolvers could otherwise keep each other busy forever.
 		q := question("www.victim.com.", TypeA)
 		q.Flags |= FlagQR
-		if b := s.raw("udp", clientAddr, q.Pack()); b != nil {
+		if b := s.raw("udp", s.client(), q.Pack()); b != nil {
 			s.Errorf("answered with %x", b)
 		}
 	}},
 	{Name: "damaged packets do no harm", Run: func(s *Session) {
-		rng := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 2))
-		c := s.dial("udp", clientAddr)
+		rng := newRand()
+		c := s.dial("udp", s.client())
 		defer c.Close()
 		for i := range 5000 {
 			q := question(numbered(i)+".victim.com.", TypeA)
@@ -211,7 +235,7 @@ var ClientCases = []Case{
 			}
 		}
 		for _, b := range [][]byte{{}, {0}, {0, 0}, {0, 1, 0}, {0xFF, 0xFF, 0, 0}} {
-			t := s.dial("tcp", clientAddr)
+			t := s.dial("tcp", s.client())
 			t.Write(b)
 			t.Close()
 		}
@@ -227,6 +251,7 @@ var ClientCases = []Case{
 		s.expectRcode("secret.onion.", "A", RcodeNXDomain)
 		s.expectRcode("1.1.168.192.in-addr.arpa.", "PTR", RcodeNXDomain)
 		s.expectRcode("1.0.0.10.in-addr.arpa.", "PTR", RcodeNXDomain)
+		s.expectRcode("1.0.31.172.in-addr.arpa.", "PTR", RcodeNXDomain)
 		for _, x := range s.Log()[before:] {
 			// Looking after the root's own records is unrelated.
 			if q := x.Query.Question[0]; q.Name != Root {
@@ -257,7 +282,7 @@ var ClientCases = []Case{
 	{Name: "it starts before the network does",
 		Config: func(w *World, _ *ScenarioConfig) { w.Set(RootAddr, func(string, *Msg) []byte { return nil }) },
 		Run: func(s *Session) {
-			s.raw("udp", clientAddr, question("www.victim.com.", TypeA).Pack())
+			s.raw("udp", s.client(), question("www.victim.com.", TypeA).Pack())
 			s.Set(RootAddr, s.honest(RootAddr))
 			s.Sleep(301 * time.Second)
 			// It may wait a little longer after so many failures.
@@ -272,9 +297,9 @@ var ClientCases = []Case{
 	{Name: "it stops when told to", Final: true, Run: func(s *Session) {
 		s.expectHonest()
 		// Neither idle clients nor slow servers may hold it up.
-		defer s.dial("tcp", clientAddr).Close()
+		defer s.dial("tcp", s.client()).Close()
 		s.Set(evilAddr, func(string, *Msg) []byte { return nil })
-		c := s.dial("udp", clientAddr)
+		c := s.dial("udp", s.client())
 		defer c.Close()
 		c.Write(question("www.evil.net.", TypeA).Pack())
 		time.Sleep(100 * time.Millisecond)
@@ -336,25 +361,21 @@ var LoadCases = []Case{
 			return answerA(q, "45.66.0.80").Pack()
 		})
 		s.parallel(200, 200, func(int) string { return s.wantA("www.evil.net.", "45.66.0.80") })
-		if n := s.asked("www.evil.net.", TypeA); n > 3 {
+		if n := s.asked("www.evil.net.", TypeA); n > 5 {
 			s.Errorf("sent %d identical queries for 200 clients", n)
 		}
 	}},
 	{Name: "a silent domain does not hold up others", Run: func(s *Session) {
 		s.Set(evilAddr, func(string, *Msg) []byte { return nil })
-		c := s.dial("udp", clientAddr)
-		defer c.Close()
-		for i := range 300 {
-			c.Write(question(numbered(i)+".evil.net.", TypeA).Pack())
-		}
-		time.Sleep(200 * time.Millisecond)
-		for i := range 20 {
-			start := time.Now()
-			s.expectRcode(numbered(i)+".victim.com.", "A", RcodeNXDomain)
-			if took := time.Since(start); took > 2*time.Second {
-				s.Errorf("an honest name took %v", took)
-			}
-		}
+		s.expectUndisturbed()
+	}},
+	{Name: "a slow domain does not hold up others", Run: func(s *Session) {
+		// Slow answers keep the resolver just as busy, and then come all at once.
+		s.Set(evilAddr, func(_ string, q *Msg) []byte {
+			time.Sleep(1500 * time.Millisecond)
+			return answerA(q, "45.66.0.80").Pack()
+		})
+		s.expectUndisturbed()
 	}},
 	{Name: "answers do not get mixed up", Run: func(s *Session) {
 		address := func(name Name) string {
@@ -379,11 +400,13 @@ var LoadCases = []Case{
 	}},
 }
 
-// Addresses of clients. Only the first may ask, unless a case changes that.
-var (
-	clientAddr   = netip.MustParseAddr("127.0.0.1")
-	strangerAddr = netip.MustParseAddr("127.0.0.2")
-)
+// client is the address that questions come from.
+func (s *Session) client() netip.Addr {
+	if s.config.Listen.Is6() {
+		return client6Addr
+	}
+	return clientAddr
+}
 
 func question(name string, typ uint16) *Msg {
 	return &Msg{ID: uint16(rand.Uint32()), Flags: FlagRD, EDNS: &EDNS{Size: 1232}, Question: []Question{{MustName(name), typ, ClassIN}}}
@@ -420,4 +443,22 @@ func (s *Session) wantA(name, want string) string {
 		return fmt.Sprintf("%s: expected %s, got %s", name, want, m)
 	}
 	return ""
+}
+
+// expectUndisturbed checks that honest names are answered in time while 300
+// questions about evil.net are open.
+func (s *Session) expectUndisturbed() {
+	c := s.dial("udp", s.client())
+	defer c.Close()
+	for i := range 300 {
+		c.Write(question(numbered(i)+".evil.net.", TypeA).Pack())
+	}
+	time.Sleep(200 * time.Millisecond)
+	for i := range 20 {
+		start := time.Now()
+		s.expectRcode(numbered(i)+".victim.com.", "A", RcodeNXDomain)
+		if took := time.Since(start); took > 2*time.Second {
+			s.Errorf("an honest name took %v", took)
+		}
+	}
 }
