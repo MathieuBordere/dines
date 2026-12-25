@@ -1,0 +1,182 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Item {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.cache.crate.needs {𝓁} as needs
+from Rattle.cache.specs.Items use is_valid, item, item_of, label_of, nature_of, rank
+from Rattle.cache.crate.proofs.Slots use at_dropped
+from Rattle.cache.specs.Items use Item, Label, Nature, byte_at
+from Rattle.cache.specs.Life use four_at
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.packet.specs.Messages use Message, contents, message
+from native.List use drop, get_elem?, length, take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.packet.specs.Reader use and_then, if◌then◌else◌, ◌<?◌
+
+pub item-impl-Item-is_valid-returns : needs.item-impl-Item-is_valid-returns-goal
+unfolding is_valid
+item-impl-Item-is_valid-returns known = grind_qf
+
+pub item-impl-Item-rank-returns-in-Failure : needs.item-impl-Item-rank-returns-in-Failure-goal
+unfolding rank
+item-impl-Item-rank-returns-in-Failure known = grind_qf
+
+pub item-impl-Item-rank-returns : needs.item-impl-Item-rank-returns-goal
+unfolding rank
+item-impl-Item-rank-returns known = grind_qf
+
+pub item-label_code-returns : needs.item-label_code-returns-goal
+unfolding label_of if◌then◌else◌
+item-label_code-returns known = grind_qf
+
+pub item-label_of-returns : needs.item-label_of-returns-goal
+unfolding label_of if◌then◌else◌
+item-label_of-returns known = grind_qf
+
+pub item-nature_code-returns : needs.item-nature_code-returns-goal
+unfolding nature_of if◌then◌else◌
+item-nature_code-returns known = grind_qf
+
+pub item-nature_of-returns : needs.item-nature_of-returns-goal
+unfolding nature_of if◌then◌else◌
+item-nature_of-returns known = grind_qf
+
+-- ---- What a store keeps
+
+one_first : (bytes : List ℕ) {x : ℕ} → get_elem? bytes 0 ≡ some x → of_big_endian (take 1 bytes) ≡ x
+one_first [] is = absurd (cc only is)
+one_first (y ∷ _) {x} is = let same : y ≡ x = cc only is in omega same
+
+byte_is : (at : ℕ) (bytes : List ℕ) {x : ℕ} → get_elem? bytes (at + 0) ≡ some x → byte_at at bytes ≡ x
+unfolding byte_at
+byte_is at bytes is = one_first (drop at bytes) (at_dropped bytes at 0 ∙ is)
+
+mod _ (bytes : List ℕ) where
+  unfolding item if◌then◌else◌
+
+  too_short : length bytes < 14 → none ≡ item bytes
+  too_short short = let is : length bytes <? 14 ≡ true = grind only short in rw is refl
+
+  mod _ (enough : 14 ≤ length bytes) where
+    is_enough : length bytes <? 14 ≡ false
+    is_enough = grind only enough
+
+    no_label : label_of (byte_at 12 bytes) ≡ none → none ≡ item bytes
+    no_label is = rw (is_enough, is) refl
+
+    mod _ {label : Label} (label_is : label_of (byte_at 12 bytes) ≡ some label) where
+      no_nature : nature_of (byte_at 13 bytes) ≡ none → none ≡ item bytes
+      no_nature is = rw (is_enough, label_is, is) refl
+
+      mod _ {nature : Nature} (nature_is : nature_of (byte_at 13 bytes) ≡ some nature) where
+        no_message : message (drop 14 bytes) ≡ none → none ≡ item bytes
+        no_message is = rw (is_enough, label_is, nature_is, is) refl
+
+        whole : {found : Message} → message (drop 14 bytes) ≡ some found → some (item_of bytes label nature found) ≡ item bytes
+        whole is = rw (is_enough, label_is, nature_is, is) refl
+
+pub item-unpack-returns-then-len-lt14 : needs.item-unpack-returns-then-len-lt14-goal
+item-unpack-returns-then-len-lt14 known =
+    too_short known.args.bytes.now (omega (known.if-len-lt14.is, known.len.ensures.value))
+
+pub item-unpack-returns-in_err-label : needs.item-unpack-returns-in_err-label-goal
+item-unpack-returns-in_err-label known =
+    let bytes = known.args.bytes.now in
+    no_label bytes (omega (known.if-len-lt14.is, known.len.ensures.value))
+      (ap label_of (byte_is 12 bytes known.element-bytes.is) ∙ sym known.label_of-label.ensures.value ∙ known.in_err-label.is)
+
+pub item-unpack-returns-in_err-nature : needs.item-unpack-returns-in_err-nature-goal
+item-unpack-returns-in_err-nature known =
+    let bytes = known.args.bytes.now in
+    no_nature bytes (omega (known.if-len-lt14.is, known.len.ensures.value))
+      (ap label_of (byte_is 12 bytes known.element-bytes.is) ∙ sym known.label_of-label.ensures.value ∙ known.in_ok-label.is)
+      (ap nature_of (byte_is 13 bytes known.element-bytes-2.is) ∙ sym known.nature_of-nature.ensures.value
+        ∙ known.in_err-nature.is)
+
+pub item-unpack-returns-in_err-found : needs.item-unpack-returns-in_err-found-goal
+item-unpack-returns-in_err-found known =
+    let bytes = known.args.bytes.now in
+    no_message bytes (omega (known.if-len-lt14.is, known.len.ensures.value))
+      (ap label_of (byte_is 12 bytes known.element-bytes.is) ∙ sym known.label_of-label.ensures.value ∙ known.in_ok-label.is)
+      (ap nature_of (byte_is 13 bytes known.element-bytes-2.is) ∙ sym known.nature_of-nature.ensures.value
+        ∙ known.in_ok-nature.is)
+      (ap message (sym known.index.ensures.value) ∙ sym known.message-found.ensures.value ∙ known.in_err-found.is)
+
+pub item-unpack-returns : needs.item-unpack-returns-goal
+unfolding item_of
+item-unpack-returns known =
+    let bytes = known.args.bytes.now in
+    let arrived : known.four_at.result * 4294967296 + known.four_at-2.result
+        ≡ four_at 0 bytes * 4294967296 + four_at 4 bytes =
+      ap (λ n. n * 4294967296 + known.four_at-2.result) known.four_at.ensures.value
+      ∙ ap (λ n. four_at 0 bytes * 4294967296 + n) known.four_at-2.ensures.value in
+    let made = whole bytes (omega (known.if-len-lt14.is, known.len.ensures.value))
+      (ap label_of (byte_is 12 bytes known.element-bytes.is) ∙ sym known.label_of-label.ensures.value ∙ known.in_ok-label.is)
+      (ap nature_of (byte_is 13 bytes known.element-bytes-2.is) ∙ sym known.nature_of-nature.ensures.value
+        ∙ known.in_ok-nature.is)
+      (ap message (sym known.index.ensures.value) ∙ sym known.message-found.ensures.value ∙ known.in_ok-found.is) in
+    (λ i. some (record {
+      arrived = arrived i;
+      lifetime = known.four_at-3.ensures.value i;
+      label = known.in_ok-label.field-0;
+      nature = known.in_ok-nature.field-0;
+      answers = known.in_ok-found.field-0.answers;
+      authority = known.in_ok-found.field-0.authority;
+    })) ∙ made
+
+-- What `pack` writes in front of a packet.
+packed : (arrived lifetime label nature : ℕ) → List ℕ → List ℕ
+packed arrived lifetime label nature packet =
+    big_endian 8 arrived ++ (big_endian 4 lifetime ++ (label ∷ nature ∷ packet))
+
+packed_back : (it : Item) (label nature : ℕ) {packet : List ℕ} {found : Message}
+    → it.arrived < 2 ^ 64 → it.lifetime < 2 ^ 32 → label_of label ≡ some it.label → nature_of nature ≡ some it.nature
+    → message packet ≡ some found → found.answers ≡ it.answers → found.authority ≡ it.authority
+    → item (packed it.arrived it.lifetime label nature packet) ≡ some it
+unfolding packed four_at byte_at item_of
+packed_back it label nature {packet} {found} arrived lifetime label_is nature_is found_is answers authority =
+    let bytes = packed it.arrived it.lifetime label nature packet in
+    let one : byte_at 12 bytes ≡ label = omega in
+    let two : byte_at 13 bytes ≡ nature = omega in
+    let when : four_at 0 bytes * 4294967296 + four_at 4 bytes ≡ it.arrived = omega arrived in
+    let long : four_at 8 bytes ≡ it.lifetime = omega lifetime in
+    sym (whole bytes omega (ap label_of one ∙ label_is) (ap nature_of two ∙ nature_is) found_is)
+    ∙ λ i. some (record {
+      arrived = when i;
+      lifetime = long i;
+      label = it.label;
+      nature = it.nature;
+      answers = answers i;
+      authority = authority i;
+    })
+
+message_is : {packet : List ℕ} {found : Message} {next : ℕ} → contents packet 0 ≡ some (found, next) → message packet ≡ some found
+unfolding message and_then
+message_is is = rw is refl
+
+pub item-pack-returns : needs.item-pack-returns-goal
+unfolding packed
+item-pack-returns known =
+    let it = known.args.item in
+    let one = equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. l ++ known.to_be_bytes.result) known.new-out.ensures.value ∙ known.to_be_bytes.ensures.value in
+    let two = equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ l. l ++ known.to_be_bytes-2.result) one
+      ∙ ap (λ l. big_endian 8 it.arrived ++ l) known.to_be_bytes-2.ensures.value in
+    let head = known.push-2.ensures.value
+      ∙ ap (λ l. l ++ [ known.nature_code.result ])
+          (known.push.ensures.value ∙ ap (λ l. l ++ [ known.label_code.result ]) two) in
+    let all : known.borrow-extend_from_slice-3.new
+        ≡ packed it.arrived it.lifetime known.label_code.result known.nature_code.result known.in_ok-packet.field-0 =
+      equal_appends known.extend_from_slice-3.ensures.value
+      ∙ ap (λ l. l ++ known.deref.result.now) head
+      ∙ ap (λ l. (((big_endian 8 it.arrived ++ big_endian 4 it.lifetime) ++ [ known.label_code.result ])
+          ++ [ known.nature_code.result ]) ++ l) known.deref.ensures.value in
+    ap item all
+    ∙ packed_back it known.label_code.result known.nature_code.result known.ranges.item-arrived known.ranges.item-lifetime
+        known.label_code.ensures.value known.nature_code.ensures.value
+        (message_is (rw known.in_ok-packet.is at known.write-packet.ensures.value)) refl refl

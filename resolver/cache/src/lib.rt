@@ -3,7 +3,13 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod cache;
+mod item;
+mod key;
+mod life;
 mod ring;
 mod store;
 
+pub use cache::Cache;
+pub use item::{Item, Label, Nature};
 pub use store::Store;

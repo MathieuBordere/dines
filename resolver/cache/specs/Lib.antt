@@ -1,4 +1,14 @@
 pub mod Ring
 pub mod Store
+pub mod Life
+pub mod Items
+pub mod Keys
+pub mod Cache
+pub from Rattle.packet.specs.Canonical use lower
+pub from Rattle.packet.specs.Messages use writable
 pub from Ring use *
 pub from Store use *
+pub from Life use *
+pub from Items use *
+pub from Keys use *
+pub from Cache use *

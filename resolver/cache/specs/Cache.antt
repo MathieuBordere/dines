@@ -1,0 +1,111 @@
+-- What the cache remembers and gives back.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Items use Item, Label, Nature, holding, is_valid, item, rank
+from Rattle.cache.specs.Keys use plain
+from Rattle.cache.specs.Life use briefly, lifetime
+from Rattle.cache.specs.Store use Adds, HasAt, IsLastBefore, IsNewest, IsTooLarge, Memory, entries
+from Rattle.cache.types use Bogus, Failure, Insecure, Secure, Unchecked
+from Rattle.packet.specs.Messages use Record, writable
+from std.Bool use Bool, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The newest entry for this key has this item.
+abbrev pub Holds : Memory → (key : List ℕ) → Item → Type 0
+Holds memory key it =
+    (n : ℕ) × (value : List ℕ) × IsNewest (entries memory) n (record { key = key; value = value; }) × (item value ≡ some it)
+
+abbrev pub Finds : Memory → (now : ℕ) → (key : List ℕ) → Item → Type 0
+Finds memory now key it = Holds memory key it × (is_valid now it ≡ true)
+
+abbrev pub FindsNone : Memory → (now : ℕ) → (key : List ℕ) → Type 0
+FindsNone memory now key = (it : Item) → Holds memory key it → is_valid now it ≡ false
+
+-- What the first of these keys with valid data has.
+abbrev pub FindsFirst : Memory → (now : ℕ) → (keys : List (List ℕ)) → (n : ℕ) → Item → Type 0
+FindsFirst memory now keys n it =
+    (key : List ℕ) × HasAt keys n key × Finds memory now key it
+    × ((m : ℕ) (other : List ℕ) → m < n → HasAt keys m other → FindsNone memory now other)
+
+abbrev pub FindsNoneOf : Memory → (now : ℕ) → (keys : List (List ℕ)) → Type 0
+FindsNoneOf memory now keys = (n : ℕ) (key : List ℕ) → HasAt keys n key → FindsNone memory now key
+
+-- ---- Adding
+
+abbrev pub SameSize : (before after : Memory) → Type 0
+SameSize before after = (after.ring.room ≡ before.ring.room) × (after.most ≡ before.most)
+
+-- C8: there is higher data that is still valid.
+abbrev pub IsOutranked : Memory → (key : List ℕ) → Item → Type 0
+IsOutranked memory key it = (held : Item) × Finds memory it.arrived key held × (rank it < rank held)
+
+abbrev pub IsRefused : Memory → (key : List ℕ) → Item → Type 0
+IsRefused memory key it =
+    (it.lifetime ≡ 0) ⊎ IsOutranked memory key it ⊎ (writable (holding it.answers it.authority) ≡ false)
+    ⊎ ((value : List ℕ) × (item value ≡ some it) × IsTooLarge memory key value)
+
+-- The item is the newest entry now, and only the oldest entries are gone: as few as it takes.
+abbrev pub IsKept : (before after : Memory) (key : List ℕ) → Item → Type 0
+IsKept before after key it =
+    (1 ≤ it.lifetime) × ¬ (IsOutranked before key it)
+    × ((value : List ℕ) × (item value ≡ some it) × Adds before after key value)
+
+abbrev pub Puts : (before after : Memory) (key : List ℕ) → Item → (result : Bool) → Type 0
+Puts before after key it true = IsKept before after key it
+Puts before after key it false = (after ≡ before) × IsRefused before key it
+
+abbrev pub arriving : (now : ℕ) → Label → Nature → (answers authority : List Record) → Item
+arriving now label nature answers authority = record {
+  arrived = now;
+  lifetime = lifetime now label nature answers authority;
+  label = label;
+  nature = nature;
+  answers = answers;
+  authority = authority;
+}
+
+abbrev pub failing : (now seconds : ℕ) → Item
+failing now seconds = record {
+  arrived = now; lifetime = briefly seconds; label = Insecure; nature = Failure; answers = []; authority = [];
+}
+
+-- ---- Giving back
+
+abbrev pub with_ttl : (ttl : ℕ) → List Record → List Record
+with_ttl ttl = map (λ it. record it { ttl = ttl; })
+
+-- C5: every TTL is the lifetime that is left.
+abbrev pub aged : (now : ℕ) → Item → Item
+aged now it = record it {
+  answers = with_ttl (it.arrived + it.lifetime - now) it.answers;
+  authority = with_ttl (it.arrived + it.lifetime - now) it.authority;
+}
+
+abbrev pub is_open : Label → Bool
+is_open Secure = true
+is_open Insecure = true
+is_open Unchecked = false
+is_open Bogus = false
+
+-- C11: `checking_disabled` is the CD flag of the client. Without it, data that may not be used is a failure.
+abbrev pub shown : (checking_disabled : Bool) → (now : ℕ) → Item → Item
+shown true now it = aged now it
+shown false now it =
+    elim (is_open it.label) [ true ↦ aged now it | false ↦ record it { nature = Failure; answers = []; authority = []; } ]
+
+-- Where an answer can be, in this order.
+abbrev pub answer_keys : (checking_disabled : Bool) (kind : ℕ) (name : List ℕ) → List (List ℕ)
+answer_keys true kind name = [ plain 0 kind name, plain 1 0 name, plain 2 kind name, plain 3 kind name ]
+answer_keys false kind name = [ plain 0 kind name, plain 1 0 name, plain 3 kind name ]
+
+-- The last proof of this sort and zone that isn't after the name.
+abbrev pub FindsProof : Memory → (now : ℕ) → (prefix key : List ℕ) → Item → Type 0
+FindsProof memory now prefix key it =
+    (found value : List ℕ)
+    × ((rest : List ℕ) × (found ≡ prefix ++ rest))
+    × IsLastBefore (entries memory) key (record { key = found; value = value; })
+    × ((n : ℕ) × IsNewest (entries memory) n (record { key = found; value = value; }))
+    × (item value ≡ some it) × (is_valid now it ≡ true)

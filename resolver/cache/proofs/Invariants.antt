@@ -1,12 +1,85 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.cache.crate.given use store-impl-Store-add-given, store-impl-Store-search-given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.given use
+    cache-impl-Cache-answer-given, cache-impl-Cache-referral-given, cache-with_ttl-given, key-escaped-given,
+    key-ordered-given, life-has_soa-given, life-lowest-given, life-lowest_minimum-given, life-lowest_ttl-given, store-impl-Store-add-given,
+    store-impl-Store-search-given
+from Rattle.cache.specs.Cache use FindsNone, answer_keys, with_ttl
+from Rattle.cache.specs.Keys use escaped, labels_in, ordered_labels, referral_key, upwards, zones_above
+from Rattle.cache.specs.Life use has_soa, lowest, lowest_minimum, lowest_ttl
+from Rattle.packet.specs.Canonical use lower
 from Rattle.cache.specs.Store use HasAt, HasDropped, Indexes, Less, Slot, by_key, entries, size_of
-from native.List use length
-from std.List use List
+from native.List use drop, length
+from std.List use List, ◌++◌
 from std.Path use ◌≡◌
+
+-- What the rest gives goes after what is there.
+abbrev pub key-escaped {𝓁} : key-escaped-given {𝓁, _}
+key-escaped = record {
+  loop-byte = λ now. escaped (lower now.args.label.now) ≡ now.out ++ escaped now.byte-iterator;
+}
+
+-- The labels that are left go before those that are there.
+abbrev pub key-ordered {𝓁} : key-ordered-given {𝓁, _}
+key-ordered = record {
+  labels = λ now.
+      (fuel : ℕ) × (length now.rest.now ≤ fuel)
+      × (ordered_labels (labels_in (length now.args.name.now) now.args.name.now)
+        ≡ ordered_labels (labels_in fuel now.rest.now) ++ now.out);
+  labels-measure = λ now. length now.rest;
+}
+
+abbrev pub cache-with_ttl {𝓁} : cache-with_ttl-given {𝓁, _}
+cache-with_ttl = record {
+  loop-record = λ now.
+      with_ttl now.args.ttl now.args.records ≡ now.out ++ with_ttl now.args.ttl now.record-iterator;
+}
+
+-- The keys so far have nothing valid.
+abbrev pub cache-impl-Cache-answer {𝓁} : cache-impl-Cache-answer-given {𝓁, _}
+cache-impl-Cache-answer = record {
+  loop-i = λ now.
+      (n : ℕ) (key : List ℕ) → n < now.i
+      → HasAt (answer_keys now.args.checking_disabled now.args.kind now.args.name.now) n key
+      → FindsNone now.args.self.now now.args.now key;
+}
+
+-- The zones so far have nothing valid, and this one is the next.
+abbrev pub cache-impl-Cache-referral {𝓁} : cache-impl-Cache-referral-given {𝓁, _}
+cache-impl-Cache-referral = record {
+  zones = λ now.
+      (fuel : ℕ) × (length now.zone.now < fuel)
+      × (drop now.above (zones_above now.args.name.now) ≡ upwards fuel now.zone.now)
+      × (now.above + length now.zone.now ≤ length now.args.name.now)
+      × ((n : ℕ) (zone : List ℕ) → n < now.above → HasAt (zones_above now.args.name.now) n zone
+        → FindsNone now.args.self.now now.args.now (referral_key zone));
+  zones-measure = λ now. length now.zone;
+}
+
+-- What the rest gives with the lowest so far is what all give.
+abbrev pub life-lowest {𝓁} : life-lowest-given {𝓁, _}
+life-lowest = record {
+  loop-record = λ now.
+      lowest now.args.now now.args.most now.args.records.now ≡ lowest now.args.now now.low now.record-iterator;
+}
+
+abbrev pub life-lowest_ttl {𝓁} : life-lowest_ttl-given {𝓁, _}
+life-lowest_ttl = record {
+  loop-record = λ now. lowest_ttl now.args.most now.args.records.now ≡ lowest_ttl now.low now.record-iterator;
+}
+
+abbrev pub life-lowest_minimum {𝓁} : life-lowest_minimum-given {𝓁, _}
+life-lowest_minimum = record {
+  loop-record = λ now.
+      lowest_minimum now.args.most now.args.records.now ≡ lowest_minimum now.low now.record-iterator;
+}
+
+abbrev pub life-has_soa {𝓁} : life-has_soa-given {𝓁, _}
+life-has_soa = record {
+  loop-record = λ now. has_soa now.args.records.now ≡ has_soa now.record-iterator;
+}
 
 abbrev pub store-impl-Store-search {𝓁} : store-impl-Store-search-given {𝓁, _}
 store-impl-Store-search = record {

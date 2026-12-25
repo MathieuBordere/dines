@@ -1,0 +1,172 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Life {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.cache.crate.needs {𝓁} as needs
+from Prim.Native.Nat use min, ◌+◌
+from Rattle.cache.specs.Life use
+    briefly, four_at, has_soa, lifetime, lowest, lowest_minimum, lowest_ttl, minimum_in, missing_life, record_life,
+    ttl_of, until
+from Rattle.cache.crate.proofs.Lifetimes use by_kind, four_first, not_bogus
+from Rattle.cache.crate.proofs.Slots use at_dropped
+from Rattle.cache.types use Bogus, Failure, MissingName, MissingType, Records, item-Label as Label
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from native.List use drop, get_elem?
+from std.Bool use false
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers
+
+pub life-four_at-returns : needs.life-four_at-returns-goal
+unfolding four_at
+life-four_at-returns known =
+    let bytes = known.args.bytes.now in
+    let at = known.args.at in
+    known.from_be_bytes.ensures.value.0
+    ∙ ap of_big_endian (sym (four_first (drop at bytes)
+        (at_dropped bytes at 0 ∙ (let same : at + 0 ≡ at = omega in ap (get_elem? bytes) same) ∙ known.element-bytes.is)
+        (at_dropped bytes at 1 ∙ known.element-bytes-2.is) (at_dropped bytes at 2 ∙ known.element-bytes-3.is)
+        (at_dropped bytes at 3 ∙ known.element-bytes-4.is)))
+
+pub life-ttl_of-returns : needs.life-ttl_of-returns-goal
+unfolding ttl_of if◌then◌else◌
+life-ttl_of-returns known = grind_qf
+
+pub life-until-returns : needs.life-until-returns-goal
+unfolding until
+life-until-returns known = known.ttl_of.ensures.value
+
+pub life-briefly-returns : needs.life-briefly-returns-goal
+unfolding briefly
+life-briefly-returns known = omega (known.max.ensures.value, known.min.ensures.value)
+
+pub life-minimum-returns-then-len-lt4 : needs.life-minimum-returns-then-len-lt4-goal
+unfolding minimum_in if◌then◌else◌
+life-minimum-returns-then-len-lt4 known = grind_qf
+
+pub life-minimum-returns : needs.life-minimum-returns-goal
+unfolding minimum_in if◌then◌else◌
+life-minimum-returns known = grind_qf
+
+pub life-record_life-returns-then-len-lt12 : needs.life-record_life-returns-then-len-lt12-goal
+unfolding record_life if◌then◌else◌
+life-record_life-returns-then-len-lt12 known = grind_qf
+
+pub life-record_life-returns-then-kind-eq46 : needs.life-record_life-returns-then-kind-eq46-goal
+unfolding record_life if◌then◌else◌
+life-record_life-returns-then-kind-eq46 known = grind_qf
+
+pub life-record_life-returns-then-kind-eq50 : needs.life-record_life-returns-then-kind-eq50-goal
+unfolding record_life if◌then◌else◌
+life-record_life-returns-then-kind-eq50 known = grind_qf
+
+pub life-record_life-returns : needs.life-record_life-returns-goal
+unfolding record_life if◌then◌else◌
+life-record_life-returns known = grind_qf
+
+-- ---- Lists of records
+
+pub life-lowest-loop-record-preserved : needs.life-lowest-loop-record-preserved-goal
+unfolding lowest
+life-lowest-loop-record-preserved known =
+    rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant
+    ∙ ap (λ low. lowest known.args.now low known.borrow-next.new)
+        (sym (known.min-low.ensures.value ∙ ap (min known.loop-record.low) known.record_life.ensures.value))
+
+pub life-lowest-returns : needs.life-lowest-returns-goal
+unfolding lowest
+life-lowest-returns known =
+    sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-record.invariant)
+
+pub life-lowest_ttl-loop-record-preserved : needs.life-lowest_ttl-loop-record-preserved-goal
+unfolding lowest_ttl
+life-lowest_ttl-loop-record-preserved known =
+    rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant
+    ∙ ap (λ low. lowest_ttl low known.borrow-next.new)
+        (sym (known.min-low.ensures.value ∙ ap (min known.loop-record.low) known.ttl_of.ensures.value))
+
+pub life-lowest_ttl-returns : needs.life-lowest_ttl-returns-goal
+unfolding lowest_ttl
+life-lowest_ttl-returns known =
+    sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-record.invariant)
+
+pub life-lowest_minimum-loop-record-preserved : needs.life-lowest_minimum-loop-record-preserved-goal
+unfolding lowest_minimum if◌then◌else◌
+life-lowest_minimum-loop-record-preserved known =
+    let so_far = rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant in
+    elim known.if-kind-eq6.branch [
+      | inl way ↦
+          let low = way.low-is ∙ way.min-low.ensures.value ∙ ap (min known.loop-record.low)
+            (way.minimum.ensures.value ∙ ap minimum_in way.deref.ensures.value) in
+          so_far ∙ rw (way.if-kind-eq6.is, low) refl
+      | inr way ↦
+          let other : known.in-Some.field-0.now.kind == 6 ≡ false = grind only (way.if-kind-eq6.is) in
+          so_far ∙ rw (other, way.low-is) refl
+    ]
+
+pub life-lowest_minimum-returns : needs.life-lowest_minimum-returns-goal
+unfolding lowest_minimum
+life-lowest_minimum-returns known =
+    sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-record.invariant)
+
+pub life-has_soa-loop-record-preserved : needs.life-has_soa-loop-record-preserved-goal
+unfolding has_soa
+life-has_soa-loop-record-preserved known =
+    let so_far = rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant in
+    grind only (so_far, known.if-kind-eq6.is)
+
+pub life-has_soa-returns-then-kind-eq6 : needs.life-has_soa-returns-then-kind-eq6-goal
+unfolding has_soa
+life-has_soa-returns-then-kind-eq6 known =
+    let so_far = rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant in
+    grind only (so_far, known.if-kind-eq6.is)
+
+pub life-has_soa-returns : needs.life-has_soa-returns-goal
+unfolding has_soa
+life-has_soa-returns known =
+    sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-record.invariant)
+
+-- ---- The whole
+
+pub life-missing_life-returns-then-not-has_soa : needs.life-missing_life-returns-then-not-has_soa-goal
+unfolding missing_life if◌then◌else◌
+life-missing_life-returns-then-not-has_soa known =
+    rw (sym known.has_soa.ensures.value ∙ known.if-not-has_soa.is) refl
+
+pub life-missing_life-returns : needs.life-missing_life-returns-goal
+unfolding missing_life if◌then◌else◌
+life-missing_life-returns known =
+    rw (sym known.has_soa.ensures.value ∙ known.if-not-has_soa.is)
+      (known.lowest_minimum.ensures.value ∙ ap (λ n. lowest_minimum n known.args.authority.now)
+        (known.lowest-2.ensures.value ∙ ap (λ n. lowest known.args.now n known.args.authority.now) known.lowest.ensures.value))
+
+pub life-lifetime-returns-in-Bogus : needs.life-lifetime-returns-in-Bogus-goal
+unfolding lifetime
+life-lifetime-returns-in-Bogus known =
+    rw known.in-Bogus.is
+      (known.briefly.ensures.value ∙ ap briefly (known.lowest_ttl-in-Bogus.ensures.value
+        ∙ ap (λ n. lowest_ttl n known.args.authority.now) known.lowest_ttl.ensures.value))
+
+pub life-lifetime-returns : needs.life-lifetime-returns-goal
+unfolding by_kind
+life-lifetime-returns known =
+    let now = known.args.now in
+    let answers = known.args.answers.now in
+    let authority = known.args.authority.now in
+    let by_nature : (label : Label) → ¬ (label ≡ Bogus)
+        → known.match-nature.value ≡ lifetime now label known.args.nature answers authority = λ label fine.
+      elim known.match-nature.branch [
+        | inl way ↦ rw way.in-Records.is (way.value-is ∙ way.lowest-in-Records.ensures.value
+            ∙ ap (λ n. lowest now n authority) way.lowest.ensures.value ∙ not_bogus label Records fine)
+        | inr (inl way) ↦ elim way.in-MissingType.is [
+          | inl is ↦ rw is.is (way.value-is ∙ way.missing_life.ensures.value ∙ not_bogus label MissingType fine)
+          | inr is ↦ rw is.is (way.value-is ∙ way.missing_life.ensures.value ∙ not_bogus label MissingName fine)
+        ]
+        | inr (inr way) ↦ rw way.in-Failure.is (way.value-is ∙ not_bogus label Failure fine)
+      ] in
+    by_nature known.args.label (elim known.in_default.is [
+      | inl is ↦ rw is.is λ same. cc only same
+      | inr (inl is) ↦ rw is.is λ same. cc only same
+      | inr (inr is) ↦ rw is.is λ same. cc only same
+    ])

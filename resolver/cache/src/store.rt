@@ -89,12 +89,7 @@ impl Store {
         ensures adds {
             elim result [
                 | false ↦ (self.new ≡ self.old) × specs.IsTooLarge self.old key.now value.now
-                | true ↦ (n : ℕ)
-                    × (specs.entries self.new
-                        ≡ drop n (specs.entries self.old) ++ [ record { key = key.now; value = value.now; } ])
-                    × ((m : ℕ) → m < n
-                        → ¬ (specs.HasRoom self.old (drop m (specs.entries self.old)) key.now
-                            (specs.size_of key.now value.now)))
+                | true ↦ specs.Adds self.old self.new key.now value.now
             ]
         }
         ensures memory { (self.new.ring.room ≡ self.old.ring.room) × (self.new.most ≡ self.old.most) }

@@ -1,6 +1,6 @@
 -- Entries as bytes, and back. Nothing here mentions the program.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.cache.specs.Store use
     Entry, HasAt, IsSized, decode, encode, encode_all, first_entry, key_size, start, value_size
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian

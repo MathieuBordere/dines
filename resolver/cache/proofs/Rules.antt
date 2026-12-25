@@ -1,0 +1,399 @@
+-- C1 to C11 of `docs/RULES.md`, as they follow from the contracts of `Cache`. C6 is up to the resolver: here each entry
+-- is only found while it is valid itself.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.proofs.Lifetimes use by_kind, by_label, lowest_each, lowest_low, minimum_each, minimum_low, not_bogus
+from Rattle.cache.crate.proofs.Slots use at_dropped
+from Rattle.cache.specs.Cache use Finds, Holds, IsOutranked, Puts, aged, answer_keys, failing, shown, with_ttl
+from Rattle.cache.specs.Items use Item, Label, Nature, is_valid, item
+from Rattle.cache.specs.Keys use entry_key, plain, proof_key, referral_key, space_of
+from Rattle.cache.specs.Life use
+    briefly, four_at, has_soa, lifetime, lowest, lowest_ttl, minimum_in, missing_life, record_life, ttl_of, until
+from Rattle.cache.specs.Store use Entry, HasAt, IsSound, Memory, entries
+from Rattle.cache.types use Bogus, Failure, Insecure, MissingName, MissingType, Records, Secure, Unchecked
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.packet.specs.Canonical use SameName
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from native.List use drop, get_elem?, length, length-append, length-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- C1
+
+pub only_in_time : {memory : Memory} {now : ℕ} {key : List ℕ} {it : Item} → Finds memory now key it
+    → (it.arrived ≤ now) × (now < it.arrived + it.lifetime)
+unfolding is_valid
+only_in_time (_, valid) = grind only valid
+
+-- ---- C2
+
+pub high_bit : (ttl : ℕ) → 2147483648 ≤ ttl → ttl_of ttl ≡ 0
+unfolding ttl_of if◌then◌else◌
+high_bit ttl is = grind only is
+
+ttl_small : (ttl : ℕ) → ttl_of ttl ≤ ttl
+unfolding ttl_of if◌then◌else◌
+ttl_small ttl = grind
+
+abbrev pub AmongOf : (answers authority : List Record) → Record → Type 0
+AmongOf answers authority it = ((n : ℕ) × HasAt answers n it) ⊎ ((n : ℕ) × HasAt authority n it)
+
+both : (now most : ℕ) (answers authority : List Record) (it : Record) → AmongOf answers authority it
+    → lowest now (lowest now most answers) authority ≤ record_life now it
+both now most answers authority it (inl (n, is)) =
+    omega (lowest_low now (lowest now most answers) authority, lowest_each now most answers n it is)
+both now most answers authority it (inr (n, is)) = lowest_each now (lowest now most answers) authority n it is
+
+missing : (now : ℕ) (answers authority : List Record)
+    → missing_life now answers authority ≤ lowest now (lowest now 10800 answers) authority
+unfolding missing_life if◌then◌else◌
+missing now answers authority = by_bool (has_soa authority)
+    (λ yes. rw yes (minimum_low (lowest now (lowest now 10800 answers) authority) authority))
+    (λ no. rw no omega)
+
+by_soa : (now : ℕ) (answers authority : List Record) (n : ℕ) (soa : Record) → HasAt authority n soa → soa.kind ≡ 6
+    → missing_life now answers authority ≤ minimum_in soa.rdata
+unfolding missing_life if◌then◌else◌
+by_soa now answers authority n soa there soa_is = by_bool (has_soa authority)
+    (λ yes. rw yes (minimum_each (lowest now (lowest now 10800 answers) authority) authority n soa there soa_is))
+    (λ no. rw no omega)
+
+briefly_is : (seconds : ℕ) → (1 ≤ briefly seconds) × (briefly seconds ≤ 300)
+unfolding briefly
+briefly_is seconds = (omega, omega)
+
+bogus_brief : (now : ℕ) (nature : Nature) (answers authority : List Record)
+    → (1 ≤ lifetime now Bogus nature answers authority) × (lifetime now Bogus nature answers authority ≤ 300)
+unfolding lifetime
+bogus_brief _ _ answers authority = briefly_is (lowest_ttl (lowest_ttl 300 answers) authority)
+
+week : (now : ℕ) (label : Label) (nature : Nature) (answers authority : List Record) → ¬ (label ≡ Bogus)
+    → lifetime now label nature answers authority ≤ 604800
+unfolding by_kind
+week now label Records answers authority fine =
+    omega (lowest_low now (lowest now 604800 answers) authority, lowest_low now 604800 answers,
+      not_bogus label Records fine {now = now} {answers = answers} {authority = authority})
+week now label MissingType answers authority fine =
+    omega (missing now answers authority, lowest_low now (lowest now 10800 answers) authority, lowest_low now 10800 answers,
+      not_bogus label MissingType fine {now = now} {answers = answers} {authority = authority})
+week now label MissingName answers authority fine =
+    omega (missing now answers authority, lowest_low now (lowest now 10800 answers) authority, lowest_low now 10800 answers,
+      not_bogus label MissingName fine {now = now} {answers = answers} {authority = authority})
+week now label Failure answers authority fine =
+    omega (not_bogus label Failure fine {now = now} {answers = answers} {authority = authority})
+
+-- No data outlives any of its records, unless it failed validation.
+pub no_record_longer : (now : ℕ) (label : Label) (nature : Nature) (answers authority : List Record) (it : Record)
+    → ¬ (label ≡ Bogus) → AmongOf answers authority it → lifetime now label nature answers authority ≤ record_life now it
+unfolding by_kind
+no_record_longer now label Records answers authority it fine among =
+    omega (both now 604800 answers authority it among,
+      not_bogus label Records fine {now = now} {answers = answers} {authority = authority})
+no_record_longer now label MissingType answers authority it fine among =
+    omega (both now 10800 answers authority it among, missing now answers authority,
+      not_bogus label MissingType fine {now = now} {answers = answers} {authority = authority})
+no_record_longer now label MissingName answers authority it fine among =
+    omega (both now 10800 answers authority it among, missing now answers authority,
+      not_bogus label MissingName fine {now = now} {answers = answers} {authority = authority})
+no_record_longer now label Failure answers authority it fine among =
+    omega (not_bogus label Failure fine {now = now} {answers = answers} {authority = authority})
+
+pub record_by_ttl : (now : ℕ) (it : Record) → record_life now it ≤ it.ttl
+unfolding record_life ttl_of if◌then◌else◌
+record_by_ttl now it = grind
+
+-- A signature also ends by its original TTL, and by its date.
+pub signature_ends : (now : ℕ) (it : Record) → it.kind ≡ 46
+    → (record_life now it ≤ ttl_of (four_at 4 it.rdata)) × (record_life now it ≤ until now (four_at 8 it.rdata))
+unfolding record_life if◌then◌else◌
+signature_ends now it is = grind
+
+-- At the end of that time, the clock shows the date in the signature, in 32 bits.
+pub until_the_date : (now end : ℕ) → end < 4294967296 → 1 ≤ until now end
+    → (now + until now end) % 4294967296 ≡ end
+unfolding until ttl_of if◌then◌else◌
+until_the_date now end small some_time = grind
+
+pub at_most_a_week : (now : ℕ) (label : Label) (nature : Nature) (answers authority : List Record)
+    → lifetime now label nature answers authority ≤ 604800
+at_most_a_week now label nature answers authority = by_label label
+    (λ bogus. rw bogus (omega (bogus_brief now nature answers authority)))
+    (λ fine. week now label nature answers authority fine)
+
+-- ---- C3
+
+abbrev IsMissing : Nature → Type 0
+IsMissing nature = (nature ≡ MissingType) ⊎ (nature ≡ MissingName)
+
+missing_is : (now : ℕ) (label : Label) (nature : Nature) (answers authority : List Record) → ¬ (label ≡ Bogus)
+    → IsMissing nature → lifetime now label nature answers authority ≡ missing_life now answers authority
+unfolding by_kind
+missing_is now label nature answers authority fine is = elim is [
+      | inl kind ↦ rw kind (sym (not_bogus label MissingType fine))
+      | inr kind ↦ rw kind (sym (not_bogus label MissingName fine))
+    ]
+
+pub missing_is_short : (now : ℕ) (label : Label) (nature : Nature) (answers authority : List Record)
+    → IsMissing nature → lifetime now label nature answers authority ≤ 10800
+missing_is_short now label nature answers authority is = by_label label
+    (λ bogus. rw bogus (omega (bogus_brief now nature answers authority)))
+    (λ fine. omega (missing_is now label nature answers authority fine is, missing now answers authority,
+      lowest_low now (lowest now 10800 answers) authority, lowest_low now 10800 answers))
+
+-- By `no_record_longer`, the TTL of the SOA record is a limit too.
+pub missing_by_soa : (now : ℕ) (label : Label) (nature : Nature) (answers authority : List Record) (n : ℕ) (soa : Record)
+    → ¬ (label ≡ Bogus) → IsMissing nature → HasAt authority n soa → soa.kind ≡ 6
+    → lifetime now label nature answers authority ≤ minimum_in soa.rdata
+missing_by_soa now label nature answers authority n soa fine is there soa_is =
+    omega (missing_is now label nature answers authority fine is, by_soa now answers authority n soa there soa_is)
+
+-- Without an SOA record the lifetime is 0, so nothing is remembered.
+pub missing_needs_soa : (now : ℕ) (label : Label) (nature : Nature) (answers authority : List Record)
+    → ¬ (label ≡ Bogus) → IsMissing nature → has_soa authority ≡ false
+    → lifetime now label nature answers authority ≡ 0
+unfolding missing_life if◌then◌else◌
+missing_needs_soa now label nature answers authority fine is none_there =
+    missing_is now label nature answers authority fine is ∙ rw none_there refl
+
+pub proof_is_short : (now : ℕ) (it : Record) → (it.kind ≡ 47) ⊎ (it.kind ≡ 50) → record_life now it ≤ 10800
+unfolding record_life if◌then◌else◌
+proof_is_short now it is = grind
+
+-- ---- C4
+
+pub failure_is_brief : (now seconds : ℕ) → (1 ≤ (failing now seconds).lifetime) × ((failing now seconds).lifetime ≤ 300)
+failure_is_brief _ seconds = briefly_is seconds
+
+pub bogus_is_brief : (now : ℕ) (nature : Nature) (answers authority : List Record)
+    → (1 ≤ lifetime now Bogus nature answers authority) × (lifetime now Bogus nature answers authority ≤ 300)
+bogus_is_brief = bogus_brief
+
+-- ---- C5
+
+every_ttl : (ttl : ℕ) (list : List Record) (n : ℕ) (it : Record) → HasAt (with_ttl ttl list) n it → it.ttl ≡ ttl
+every_ttl _ [] _ _ is = absurd (cc only is)
+every_ttl ttl (first ∷ _) zero it is =
+    let same : record first { ttl = ttl; } ≡ it = cc only is in sym (ap (λ r. r.ttl) same)
+every_ttl ttl (_ ∷ others) (suc n) it is = every_ttl ttl others n it is
+
+-- The time of an answer and its TTL always give the same end, however often it is given.
+pub ttl_is_left : {now : ℕ} (it : Item) (one : Record) → is_valid now it ≡ true
+    → AmongOf (aged now it).answers (aged now it).authority one → now + one.ttl ≡ it.arrived + it.lifetime
+unfolding is_valid
+ttl_is_left {now} it one valid (inl (n, is)) =
+    let left = every_ttl (it.arrived + it.lifetime - now) it.answers n one is in grind only (valid, left)
+ttl_is_left {now} it one valid (inr (n, is)) =
+    let left = every_ttl (it.arrived + it.lifetime - now) it.authority n one is in grind only (valid, left)
+
+-- ---- C7
+
+-- With what `new` ensures, this is at most `size`. No function changes `room` and `most`, by `SameSize`.
+pub memory_is_bounded : (memory : Memory) → IsSound memory
+    → length memory.ring.bytes + 4 * length memory.index ≤ memory.ring.room + 4 * memory.most
+memory_is_bounded _ sound = omega (sound.fits, sound.few)
+
+-- ---- C8
+
+pub higher_stays : {before after : Memory} {key : List ℕ} {it : Item} {result : Bool}
+    → Puts before after key it result → IsOutranked before key it → (result ≡ false) × (after ≡ before)
+higher_stays {result = true} (_, not_outranked, _) outranked = absurd (not_outranked outranked)
+higher_stays {result = false} (same, _) _ = (refl, same)
+
+-- ---- What is found was added
+
+dropped_or_new : (list : List Entry) (n i : ℕ) (new it : Entry) → HasAt (drop n list ++ [ new ]) i it
+    → HasAt list (n + i) it ⊎ ((i ≡ length (drop n list)) × (it ≡ new))
+dropped_or_new list n i new it is =
+    let which : (i < length (drop n list)) ⊎ (i ≡ length (drop n list)) ⊎ (length (drop n list) < i) = omega in
+    elim which [
+      | inl before ↦ inl (sym (at_dropped list n i) ∙ sym (at_front (drop n list) [ new ] i before) ∙ is)
+      | inr (inl last) ↦ inr (last,
+          let there = sym (at_back (drop n list) [ new ] i 0 (omega last)) ∙ is in sym (cc only there))
+      | inr (inr after) ↦ absurd (omega (at_bound _ i is, length-append (drop n list) [ new ], after))
+    ]
+
+at_new_end : (list : List Entry) (n : ℕ) (new : Entry) → HasAt (drop n list ++ [ new ]) (length (drop n list)) new
+at_new_end list n new = at_back (drop n list) [ new ] (length (drop n list)) 0 omega ∙ refl
+
+stays : (list : List Entry) (n i : ℕ) (new it : Entry) → HasAt list (n + i) it → HasAt (drop n list ++ [ new ]) i it
+stays list n i new it is =
+    at_front (drop n list) [ new ] i (omega (at_bound list (n + i) is, length-drop n list)) ∙ at_dropped list n i ∙ is
+
+pub only_what_was_added : {before after : Memory} {key : List ℕ} {it : Item} {result : Bool}
+    → Puts before after key it result → (other : List ℕ) (found : Item) → Holds after other found
+    → Holds before other found ⊎ ((other ≡ key) × (found ≡ it) × (result ≡ true))
+only_what_was_added {result = false} (same, _) other found holds = inl (rw same at holds)
+only_what_was_added {before} {after} {key} {it} {result = true} (_, _, (value, means, (n, now_has, _))) other found holds =
+    let (i, bytes, newest, holds_it) = rw now_has at holds in
+    let new : Entry = record { key = key; value = value; } in
+    elim (dropped_or_new (entries before) n i new _ newest.0) [
+      | inl was_there ↦ inl (n + i, bytes,
+          (was_there, λ m later comes there. newest.1 (m - n) later (omega comes)
+            (stays (entries before) n (m - n) new later
+              ((let back : n + (m - n) ≡ m = omega comes in ap (get_elem? (entries before)) back) ∙ there))),
+          holds_it)
+      | inr (_, same) ↦
+          let both_mean = sym holds_it ∙ ap (λ e. item e.value) same ∙ means in
+          inr (ap (λ e. e.key) same, cc only both_mean, refl)
+    ]
+
+pub others_untouched : {before after : Memory} {key : List ℕ} {it : Item} {result : Bool}
+    → Puts before after key it result → {other : List ℕ} {found : Item} → ¬ (other ≡ key) → Holds after other found
+    → Holds before other found
+others_untouched puts {other} {found} differs holds = elim (only_what_was_added puts other found holds) [
+      | inl was_there ↦ was_there
+      | inr new ↦ absurd (differs new.0)
+    ]
+
+pub added_is_found : {before after : Memory} {key : List ℕ} {it : Item} → Puts before after key it true → Holds after key it
+added_is_found {before} {key} (_, _, (value, means, (n, now_has, _))) =
+    let new : Entry = record { key = key; value = value; } in
+    rw now_has (length (drop n (entries before)), value,
+      (at_new_end (entries before) n new,
+        λ m _ later there. absurd (omega (at_bound _ m there, length-append (drop n (entries before)) [ new ], later))),
+      means)
+
+pub nothing_at_first : {memory : Memory} {key : List ℕ} {it : Item} → entries memory ≡ [] → ¬ (Holds memory key it)
+nothing_at_first none_there (n, _, newest, _) = let there = rw none_there at newest.0 in cc only there
+
+-- What happened to a cache since `new`.
+pub data History : Memory → Type 0 where
+  begins : (memory : Memory) → entries memory ≡ [] → History memory
+  goes_on : {before : Memory} (after : Memory) (key : List ℕ) (it : Item) (result : Bool)
+      → History before → Puts before after key it result → History after
+
+pub WasAdded : {memory : Memory} → History memory → (key : List ℕ) → Item → Type 0
+WasAdded (begins _ _) _ _ = ⊥
+WasAdded (goes_on _ added it result earlier _) key found =
+    ((key ≡ added) × (found ≡ it) × (result ≡ true)) ⊎ WasAdded earlier key found
+
+-- However long a cache has been used, it only finds what was added under the same key.
+pub found_was_added : {memory : Memory} (past : History memory) {key : List ℕ} {found : Item} → Holds memory key found
+    → WasAdded past key found
+unfolding WasAdded
+found_was_added (begins _ none_there) holds = nothing_at_first none_there holds
+found_was_added (goes_on _ _ _ _ earlier puts) {key} {found} holds = elim (only_what_was_added puts key found holds) [
+      | inl was_there ↦ inr (found_was_added earlier was_there)
+      | inr new ↦ inl new
+    ]
+
+-- ---- Keys
+
+pub same_key : (space other_space kind other_kind : ℕ) (name other : List ℕ) → kind < 65536 → other_kind < 65536
+    → plain space kind name ≡ plain other_space other_kind other
+    → (space ≡ other_space) × (kind ≡ other_kind) × SameName name other
+unfolding plain
+same_key _ _ kind other_kind _ _ small other_small same =
+    let high : kind / 256 % 256 ≡ other_kind / 256 % 256 = cc only same in
+    let low : kind / 1 % 256 ≡ other_kind / 1 % 256 = cc only same in
+    (cc only same, omega (high, low, small, other_small), cc only same)
+
+other_space : {space other kind other_kind : ℕ} {name other_name : List ℕ} → ¬ (space ≡ other)
+    → ¬ (plain space kind name ≡ plain other other_kind other_name)
+unfolding plain
+other_space differs same = differs (cc only same)
+
+no_proof : {space kind : ℕ} {name : List ℕ} (zone owner : List ℕ) (sort : ℕ) → ¬ (space ≡ 5)
+    → ¬ (plain space kind name ≡ proof_key zone sort owner)
+unfolding plain proof_key
+no_proof _ _ _ differs same = differs (cc only same)
+
+-- ---- C9 to C11
+
+-- An answer is in a space below 4, and unchecked data is in 2.
+answer_space : (checking_disabled : Bool) (kind : ℕ) (name : List ℕ) (n : ℕ) (key : List ℕ)
+    → HasAt (answer_keys checking_disabled kind name) n key
+    → (space other : ℕ) × (space < 4) × (key ≡ plain space other name) × (checking_disabled ≡ false → ¬ (space ≡ 2))
+answer_space true kind _ zero _ is = (0, kind, omega, cc only is, λ no. cc only no)
+answer_space true kind _ (suc zero) _ is = (1, 0, omega, cc only is, λ no. cc only no)
+answer_space true kind _ (suc (suc zero)) _ is = (2, kind, omega, cc only is, λ no. cc only no)
+answer_space true kind _ (suc (suc (suc zero))) _ is = (3, kind, omega, cc only is, λ no. cc only no)
+answer_space true _ _ (suc (suc (suc (suc _)))) _ is = absurd (cc only is)
+answer_space false kind _ zero _ is = (0, kind, omega, cc only is, λ _. omega)
+answer_space false kind _ (suc zero) _ is = (1, 0, omega, cc only is, λ _. omega)
+answer_space false kind _ (suc (suc zero)) _ is = (3, kind, omega, cc only is, λ _. omega)
+answer_space false _ _ (suc (suc (suc _))) _ is = absurd (cc only is)
+
+-- Adding a referral changes no answer: C9.
+pub referral_is_no_answer : {before after : Memory} {zone name : List ℕ} {it found : Item} {result checking_disabled : Bool}
+    {kind n : ℕ} {key : List ℕ} → Puts before after (referral_key zone) it result
+    → HasAt (answer_keys checking_disabled kind name) n key → Holds after key found → Holds before key found
+unfolding referral_key
+referral_is_no_answer {zone} {name} {checking_disabled} {kind} {n} {key} puts there holds =
+    let (space, _, below, is, _) = answer_space checking_disabled kind name n key there in
+    others_untouched puts (λ same. other_space {space = space} {other = 4} (omega below) (sym is ∙ same)) holds
+
+entry_space : (label : Label) (nature : Nature) → space_of label nature < 4
+entry_space Secure Records = omega
+entry_space Secure MissingType = omega
+entry_space Secure MissingName = omega
+entry_space Secure Failure = omega
+entry_space Insecure Records = omega
+entry_space Insecure MissingType = omega
+entry_space Insecure MissingName = omega
+entry_space Insecure Failure = omega
+entry_space Unchecked Records = omega
+entry_space Unchecked MissingType = omega
+entry_space Unchecked MissingName = omega
+entry_space Unchecked Failure = omega
+entry_space Bogus Records = omega
+entry_space Bogus MissingType = omega
+entry_space Bogus MissingName = omega
+entry_space Bogus Failure = omega
+
+-- Only a referral changes a referral, whatever the zone says of itself: C10.
+pub answer_is_no_referral : {before after : Memory} {name zone : List ℕ} {it found : Item} {result : Bool} {kind : ℕ}
+    (label : Label) (nature : Nature) → Puts before after (entry_key label nature kind name) it result
+    → Holds after (referral_key zone) found → Holds before (referral_key zone) found
+unfolding referral_key entry_key
+answer_is_no_referral {name} label nature puts holds =
+    others_untouched puts (λ same. other_space {space = 4} {other = space_of label nature} (omega (entry_space label nature)) same) holds
+
+pub proof_is_no_referral : {before after : Memory} {owner zone from : List ℕ} {it found : Item} {result : Bool} {kind : ℕ}
+    → Puts before after (proof_key from kind owner) it result
+    → Holds after (referral_key zone) found → Holds before (referral_key zone) found
+unfolding referral_key
+proof_is_no_referral {owner} {from} {kind} puts holds = others_untouched puts (no_proof from owner kind omega) holds
+
+pub proof_is_no_answer : {before after : Memory} {from owner name : List ℕ} {it found : Item} {result checking_disabled : Bool}
+    {sort kind n : ℕ} {key : List ℕ} → Puts before after (proof_key from sort owner) it result
+    → HasAt (answer_keys checking_disabled kind name) n key → Holds after key found → Holds before key found
+proof_is_no_answer {from} {owner} {name} {checking_disabled} {sort} {kind} {n} {key} puts there holds =
+    let (space, _, below, is, _) = answer_space checking_disabled kind name n key there in
+    others_untouched puts (λ same. no_proof {space = space} from owner sort (omega below) (sym is ∙ same)) holds
+
+unchecked_space : (nature : Nature) → ¬ (nature ≡ Failure) → space_of Unchecked nature ≡ 2
+unchecked_space Records _ = refl
+unchecked_space MissingType _ = refl
+unchecked_space MissingName _ = refl
+unchecked_space Failure is = absurd (is refl)
+
+-- Unchecked data changes nothing for clients that don't set CD: C11.
+pub unchecked_is_apart : {before after : Memory} {name other : List ℕ} {it found : Item} {result : Bool}
+    {kind other_kind n : ℕ} {key : List ℕ} (nature : Nature) → ¬ (nature ≡ Failure)
+    → Puts before after (entry_key Unchecked nature kind name) it result
+    → HasAt (answer_keys false other_kind other) n key → Holds after key found → Holds before key found
+unfolding entry_key
+unchecked_is_apart {other} {other_kind} {n} {key} nature no_failure puts there holds =
+    let (space, _, _, is, never) = answer_space false other_kind other n key there in
+    others_untouched puts (λ same. other_space {space = space} {other = space_of Unchecked nature}
+      (λ here. never refl (here ∙ unchecked_space nature no_failure)) (sym is ∙ same)) holds
+
+none_shown : {A : Type 0} {one : A} → ((n : ℕ) × HasAt [] n one) ⊎ ((n : ℕ) × HasAt [] n one) → ⊥
+none_shown (inl (_, is)) = cc only is
+none_shown (inr (_, is)) = cc only is
+
+-- Without CD, a client only gets records that are secure or insecure.
+pub only_open_records : (now : ℕ) (it : Item) (one : Record)
+    → AmongOf (shown false now it).answers (shown false now it).authority one
+    → (it.label ≡ Secure) ⊎ (it.label ≡ Insecure)
+only_open_records now it one among = go it.label refl
+  where
+    go : (label : Label) → it.label ≡ label → (it.label ≡ Secure) ⊎ (it.label ≡ Insecure)
+    go Secure is = inl is
+    go Insecure is = inr is
+    go Unchecked is = absurd (none_shown (rw is at among))
+    go Bogus is = absurd (none_shown (rw is at among))

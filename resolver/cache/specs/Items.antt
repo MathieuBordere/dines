@@ -1,0 +1,84 @@
+-- What the cache remembers under a key, and how a store keeps it.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Rattle.cache.specs.Life use four_at
+from Rattle.cache.types use
+    Bogus, Failure, Insecure, MissingName, MissingType, Records, Secure, Unchecked, item-Item, item-Label, item-Nature
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Messages use Message, Record, message
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from native.List use drop, length, take
+from std.Bool use Bool, ◌&&◌
+from std.List use List, []
+from std.Option use Option, none, some
+
+abbrev pub Label : Type 0
+Label = item-Label
+
+abbrev pub Nature : Type 0
+Nature = item-Nature
+
+-- Names are seen as bytes.
+abbrev pub Item : Type 0
+Item = item-Item
+
+unfoldable pub label_of : ℕ → Option Label
+label_of code =
+    if code == 0 then some Secure
+    else if code == 1 then some Insecure
+    else if code == 2 then some Unchecked
+    else if code == 3 then some Bogus
+    else none
+
+unfoldable pub nature_of : ℕ → Option Nature
+nature_of code =
+    if code == 0 then some Records
+    else if code == 1 then some MissingType
+    else if code == 2 then some MissingName
+    else if code == 3 then some Failure
+    else none
+
+unfoldable pub byte_at : (at : ℕ) → List ℕ → ℕ
+byte_at at bytes = of_big_endian (take 1 (drop at bytes))
+
+unfoldable pub item_of : List ℕ → Label → Nature → Message → Item
+item_of bytes label nature found = record {
+  arrived = four_at 0 bytes * 4294967296 + four_at 4 bytes;
+  lifetime = four_at 8 bytes;
+  label = label;
+  nature = nature;
+  answers = found.answers;
+  authority = found.authority;
+}
+
+-- The arrival in 8 bytes, the lifetime in 4, the label and the nature in 1 each, and a packet with the records.
+unfoldable pub item : List ℕ → Option Item
+item bytes =
+    if length bytes <? 14 then none else
+    elim (label_of (byte_at 12 bytes)) [
+      | none ↦ none
+      | some label ↦ elim (nature_of (byte_at 13 bytes)) [
+        | none ↦ none
+        | some nature ↦ elim (message (drop 14 bytes)) [
+          | none ↦ none
+          | some found ↦ some (item_of bytes label nature found)
+        ]
+      ]
+    ]
+
+-- The packet of an item only has records.
+abbrev pub holding : (answers authority : List Record) → Message
+holding answers authority = record {
+  id = 0; flags = 0; questions = []; answers = answers; authority = authority; additional = [];
+}
+
+-- C1: a clock that steps back doesn't extend anything.
+unfoldable pub is_valid : (now : ℕ) → Item → Bool
+is_valid now it = it.arrived ≤? now && now <? it.arrived + it.lifetime
+
+-- C8, with what the rules leave open: data that failed validation, and failures, come last.
+unfoldable pub rank : Item → ℕ
+rank it = elim it.nature [
+  | Failure ↦ 0
+  | _ ↦ elim it.label [ Bogus ↦ 1 | Unchecked ↦ 2 | Insecure ↦ 2 | Secure ↦ 3 ]
+]

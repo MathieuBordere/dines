@@ -1,0 +1,271 @@
+//! Answers, failures, referrals and proofs, for as long as the rules allow.
+
+use crate::item::{pack, unpack, Item, Label, Nature};
+use crate::key::{after_first, answer_keys, entry_key, proof_key, proof_prefix, referral_key};
+use crate::life::{briefly, lifetime};
+use crate::store::Store;
+use packet::{Name, Record};
+use std::marker::Model;
+
+/// `now` is always the time by the calendar in seconds, at the moment the question arrived.
+#[derive(Drop)]
+pub struct Cache {
+    store: Store,
+}
+
+impl Model for Cache {
+    ghost Value = { specs.Memory };
+    ghost Cache = { λ store. store };
+}
+
+impl Cache {
+    /// Uses `size` bytes, but at most 4 GB.
+    pub fn new(size: usize) -> Cache
+        ensures empty { specs.entries result ≡ [] }
+        ensures index { result.most ≡ min size 4294967295 / 64 }
+        ensures memory { result.ring.room + 4 * result.most ≡ min size 4294967295 }
+    {
+        Cache { store: Store::new(size) }
+    }
+
+    /// Remembers what arrived for a name and a type. `authority` has the SOA record if something is missing, and the
+    /// proofs. Gives `false` if it may not be remembered, or doesn't fit.
+    pub fn add(
+        &mut self,
+        now: u64,
+        label: Label,
+        nature: Nature,
+        kind: u16,
+        name: &Name,
+        answers: Vec<Record>,
+        authority: Vec<Record>,
+    ) -> bool
+        ensures puts {
+            specs.Puts self.old self.new (specs.entry_key label nature kind name.now)
+                (specs.arriving now label nature answers authority) result
+        }
+        ensures memory { specs.SameSize self.old self.new }
+    {
+        let lifetime = lifetime(now, label, nature, &answers, &authority);
+        let key = entry_key(label, nature, kind, name.bytes());
+        self.put(&key, Item { arrived: now, lifetime, label, nature, answers, authority })
+    }
+
+    /// Remembers that no answer could be found.
+    pub fn add_failure(&mut self, now: u64, kind: u16, name: &Name, seconds: u32) -> bool
+        ensures puts {
+            specs.Puts self.old self.new (specs.entry_key types.Insecure types.Failure kind name.now)
+                (specs.failing now seconds) result
+        }
+        ensures memory { specs.SameSize self.old self.new }
+    {
+        let key = entry_key(Label::Insecure, Nature::Failure, kind, name.bytes());
+        self.put(&key, Item {
+            arrived: now,
+            lifetime: briefly(seconds),
+            label: Label::Insecure,
+            nature: Nature::Failure,
+            answers: Vec::new(),
+            authority: Vec::new(),
+        })
+    }
+
+    /// Remembers where the servers of a zone are, as the zone above it said.
+    pub fn add_referral(&mut self, now: u64, zone: &Name, servers: Vec<Record>, addresses: Vec<Record>) -> bool
+        ensures puts {
+            specs.Puts self.old self.new (specs.referral_key zone.now)
+                (specs.arriving now types.Insecure types.Records servers addresses) result
+        }
+        ensures memory { specs.SameSize self.old self.new }
+    {
+        let lifetime = lifetime(now, Label::Insecure, Nature::Records, &servers, &addresses);
+        let key = referral_key(zone.bytes());
+        self.put(&key, Item {
+            arrived: now,
+            lifetime,
+            label: Label::Insecure,
+            nature: Nature::Records,
+            answers: servers,
+            authority: addresses,
+        })
+    }
+
+    /// Remembers a validated NSEC or NSEC3 record with its signatures.
+    pub fn add_proof(&mut self, now: u64, zone: &Name, kind: u16, owner: &Name, records: Vec<Record>) -> bool
+        ensures puts {
+            specs.Puts self.old self.new (specs.proof_key zone.now kind owner.now)
+                (specs.arriving now types.Secure types.Records records []) result
+        }
+        ensures memory { specs.SameSize self.old self.new }
+    {
+        let authority = Vec::new();
+        let lifetime = lifetime(now, Label::Secure, Nature::Records, &records, &authority);
+        let key = proof_key(zone.bytes(), kind, owner.bytes());
+        self.put(&key, Item {
+            arrived: now,
+            lifetime,
+            label: Label::Secure,
+            nature: Nature::Records,
+            answers: records,
+            authority,
+        })
+    }
+
+    /// What is known of a name and a type. `checking_disabled` is the CD flag of the client: without it, data that
+    /// failed validation counts as a failure.
+    pub fn answer(&self, now: u64, kind: u16, name: &Name, checking_disabled: bool) -> Option<Item>
+        ensures {
+            elim result [
+                | None ↦ specs.FindsNoneOf self.now now (specs.answer_keys checking_disabled kind name.now)
+                | Some given ↦ (n : ℕ) × (it : specs.Item)
+                    × specs.FindsFirst self.now now (specs.answer_keys checking_disabled kind name.now) n it
+                    × (given ≡ specs.shown checking_disabled now it)
+            ]
+        }
+    {
+        let keys = answer_keys(checking_disabled, kind, name.bytes());
+        for i in 0..keys.len() {
+            if let Some(item) = self.look(now, &keys[i]) {
+                return Some(shown(checking_disabled, now, item));
+            }
+        }
+        None
+    }
+
+    /// The servers of the closest zone at or above a name, and how many labels that zone is above it.
+    pub fn referral(&self, now: u64, name: &Name) -> Option<(usize, Item)>
+        ensures {
+            elim result [
+                | None ↦ specs.FindsNoneOf self.now now (specs.referral_keys name.now)
+                | Some given ↦ (it : specs.Item)
+                    × specs.FindsFirst self.now now (specs.referral_keys name.now) given.0 it
+                    × (given.1 ≡ specs.aged now it)
+            ]
+        }
+    {
+        let mut zone = name.bytes();
+        let mut above = 0;
+        'zones: loop {
+            if let Some(item) = self.look(now, &referral_key(zone)) {
+                return Some((above, aged(now, item)));
+            }
+            zone = after_first(zone)?;
+            above += 1;
+        }
+    }
+
+    /// The last proof of this type in this zone whose owner isn't after the name.
+    pub fn proof(&self, now: u64, zone: &Name, kind: u16, name: &Name) -> Option<Item>
+        ensures {
+            elim result [
+                | None ↦ (it : specs.Item)
+                    → ¬ (specs.FindsProof self.now now (specs.plain 5 kind zone.now)
+                        (specs.proof_key zone.now kind name.now) it)
+                | Some given ↦ (it : specs.Item)
+                    × specs.FindsProof self.now now (specs.plain 5 kind zone.now)
+                        (specs.proof_key zone.now kind name.now) it
+                    × (given ≡ specs.aged now it)
+            ]
+        }
+    {
+        let (key, value) = self.store.find_before(&proof_key(zone.bytes(), kind, name.bytes()))?;
+        if !key.starts_with(&proof_prefix(zone.bytes(), kind)) {
+            return None;
+        }
+        let item = unpack(&value)?;
+        if !item.is_valid(now) {
+            return None;
+        }
+        Some(aged(now, item))
+    }
+
+    /// What this key has, if it is still valid.
+    fn look(&self, now: u64, key: &[u8]) -> Option<Item>
+        ensures {
+            elim result [
+                | None ↦ specs.FindsNone self.now now key.now
+                | Some it ↦ specs.Finds self.now now key.now it
+            ]
+        }
+    {
+        let value = self.store.find(key)?;
+        let item = unpack(&value)?;
+        if !item.is_valid(now) {
+            return None;
+        }
+        Some(item)
+    }
+
+    /// Lower data never replaces higher data that is still valid.
+    fn put(&mut self, key: &[u8], item: Item) -> bool
+        ensures puts { specs.Puts self.old self.new key.now item result }
+        ensures memory { specs.SameSize self.old self.new }
+    {
+        if item.lifetime == 0 {
+            return false;
+        }
+        if let Some(held) = self.look(item.arrived, key) {
+            if held.rank() > item.rank() {
+                return false;
+            }
+        }
+        let Some(value) = pack(item) else {
+            return false;
+        };
+        self.store.add(key, &value)
+    }
+}
+
+/// Only shows data to a client that may use it.
+fn shown(checking_disabled: bool, now: u64, item: Item) -> Item
+    requires { specs.is_valid now item ≡ true }
+    ensures { result ≡ specs.shown checking_disabled now item }
+{
+    if checking_disabled || is_open(item.label) {
+        return aged(now, item);
+    }
+    Item {
+        arrived: item.arrived,
+        lifetime: item.lifetime,
+        label: item.label,
+        nature: Nature::Failure,
+        answers: Vec::new(),
+        authority: Vec::new(),
+    }
+}
+
+fn is_open(label: Label) -> bool
+    ensures { result ≡ specs.is_open label }
+{
+    match label {
+        Label::Secure | Label::Insecure => true,
+        Label::Unchecked | Label::Bogus => false,
+    }
+}
+
+/// Every TTL becomes the lifetime that is left.
+fn aged(now: u64, item: Item) -> Item
+    requires { specs.is_valid now item ≡ true }
+    ensures { result ≡ specs.aged now item }
+{
+    let left = item.lifetime - (now - item.arrived) as u32;
+    Item {
+        arrived: item.arrived,
+        lifetime: item.lifetime,
+        label: item.label,
+        nature: item.nature,
+        answers: with_ttl(left, item.answers),
+        authority: with_ttl(left, item.authority),
+    }
+}
+
+fn with_ttl(ttl: u32, records: Vec<Record>) -> Vec<Record>
+    ensures { result ≡ specs.with_ttl ttl records }
+{
+    let mut out = Vec::new();
+    for mut record in records {
+        record.ttl = ttl;
+        out.push(record);
+    }
+    out
+}

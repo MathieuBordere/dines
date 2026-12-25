@@ -1,6 +1,6 @@
 -- Entries in a fixed amount of memory, where new ones push out the oldest.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.cache.specs.Ring use Queue
 from Rattle.core.specs.Numbers.Bits use of_big_endian
 pub from Rattle.core.specs.Sequences.Slice use HasAt
@@ -158,3 +158,10 @@ pub record HasDropped (before after : Memory) (key : List ℕ) (size : ℕ) : Ty
   pub count : ℕ
   pub left : entries after ≡ drop count (entries before)
   pub needed : (n : ℕ) → n < count → ¬ (HasRoom before (drop n (entries before)) key size)
+
+-- The new entry comes last, and only the oldest are gone: as few as it takes.
+abbrev pub Adds : (before after : Memory) (key value : List ℕ) → Type 0
+Adds before after key value =
+    (n : ℕ)
+    × (entries after ≡ drop n (entries before) ++ [ record { key = key; value = value; } ])
+    × ((m : ℕ) → m < n → ¬ (HasRoom before (drop m (entries before)) key (size_of key value)))

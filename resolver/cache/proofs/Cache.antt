@@ -1,0 +1,296 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Cache {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.cache.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.proofs.Slots use at_dropped, at_same, key_equal, map_at, at_map
+from Rattle.cache.crate.proofs.Key use goes
+from Rattle.cache.crate.proofs.Entries use take_all
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_ordering, flipped, text_total
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Cmp use Greater, Less, is_eq, list_eq, nat_cmp
+from Rattle.cache.specs.Cache use FindsProof, answer_keys, with_ttl
+from Rattle.cache.specs.Items use Item, is_valid, item
+from Rattle.cache.specs.Keys use after_first, plain, proof_key, referral_key, upwards, zones_above
+from Rattle.cache.specs.Store use Entry, HasAt, IsLastBefore, IsNewest, Memory, by_key, entries
+from RattleLanguage.Target use address_space
+from native.List use drop, get_elem?, length, length-drop, take, take-append-drop
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Time
+
+valid_means : {now : ℕ} {it : Item} → is_valid now it ≡ true → (it.arrived ≤ now) × (now < it.arrived + it.lifetime)
+unfolding is_valid
+valid_means is = grind only is
+
+pub cache-aged-overflow_sub-left : needs.cache-aged-overflow_sub-left-goal
+cache-aged-overflow_sub-left known = (valid_means {it = known.args.item} known.requires).0
+
+pub cache-aged-cast-left : needs.cache-aged-cast-left-goal
+cache-aged-cast-left known = omega (valid_means {it = known.args.item} known.requires, known.ranges.item-lifetime)
+
+pub cache-aged-overflow_sub-left-2 : needs.cache-aged-overflow_sub-left-2-goal
+cache-aged-overflow_sub-left-2 known = omega (valid_means {it = known.args.item} known.requires)
+
+pub cache-aged-returns : needs.cache-aged-returns-goal
+cache-aged-returns known =
+    let it = known.args.item in
+    let left : known.left.result ≡ it.arrived + it.lifetime - known.args.now =
+      omega (valid_means {it = it} known.requires, known.left.is) in
+    let answers = known.with_ttl.ensures.value ∙ ap (λ n. with_ttl n it.answers) left in
+    let authority = known.with_ttl-2.ensures.value ∙ ap (λ n. with_ttl n it.authority) left in
+    λ i. record it { answers = answers i; authority = authority i; }
+
+pub cache-with_ttl-loop-record-preserved : needs.cache-with_ttl-loop-record-preserved-goal
+cache-with_ttl-loop-record-preserved known =
+    let so_far = rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-record.invariant in
+    let new = record known.in-Some.field-0 { ttl = known.args.ttl; } in
+    let others = with_ttl known.args.ttl known.borrow-next.new in
+    so_far ∙ sym (append_assoc known.loop-record.out [ new ] others)
+    ∙ ap (λ l. l ++ others) (sym known.push.ensures.value)
+
+pub cache-with_ttl-returns : needs.cache-with_ttl-returns-goal
+cache-with_ttl-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (rw none_left at known.loop-record.invariant ∙ append-nil known.loop-record.out)
+
+-- ---- answer
+
+pub cache-impl-Cache-answer-returns-in-Some : needs.cache-impl-Cache-answer-returns-in-Some-goal
+cache-impl-Cache-answer-returns-in-Some known =
+    let keys_are = known.deref.ensures.value ∙ known.answer_keys-keys.ensures.value
+      ∙ ap (answer_keys known.args.checking_disabled known.args.kind) known.bytes.ensures.same in
+    let here = sym (ap (λ l. get_elem? l known.loop-i.i) keys_are) ∙ known.element-value.is in
+    let found = rw (known.in-Some.is, known.deref-2.ensures.value) at known.look.ensures.value in
+    (known.loop-i.i, known.in-Some.field-0,
+      (known.element-value.value, here, found, λ m other before there. known.loop-i.invariant m other before there),
+      known.shown.ensures.value)
+
+pub cache-impl-Cache-answer-loop-i-preserved : needs.cache-impl-Cache-answer-loop-i-preserved-goal
+cache-impl-Cache-answer-loop-i-preserved known n key before there =
+    let keys_are = known.deref.ensures.value ∙ known.answer_keys-keys.ensures.value
+      ∙ ap (answer_keys known.args.checking_disabled known.args.kind) known.bytes.ensures.same in
+    let here = sym (ap (λ l. get_elem? l known.loop-i.i) keys_are) ∙ known.element-value.is in
+    let next : (known.loop-i.i + 1) % address_space known.target ≡ known.loop-i.i + 1 = grind_qf in
+    let which : (n < known.loop-i.i) ⊎ (n ≡ known.loop-i.i) = omega (before, next) in
+    elim which [
+      | inl earlier ↦ known.loop-i.invariant n key earlier there
+      | inr same ↦
+          let one = known.deref-2.ensures.value ∙ at_same (sym same) here there in
+          rw (known.in-None.is, one) at known.look.ensures.value
+    ]
+
+pub cache-impl-Cache-answer-returns : needs.cache-impl-Cache-answer-returns-goal
+cache-impl-Cache-answer-returns known n key there =
+    let keys_are = known.answer_keys-keys.ensures.value
+      ∙ ap (answer_keys known.args.checking_disabled known.args.kind) known.bytes.ensures.same in
+    known.loop-i.invariant n key
+      (omega (at_bound _ n there, known.loop-i-test.is, known.len.ensures.value, ap length keys_are)) there
+
+-- ---- referral
+
+pub cache-impl-Cache-referral-zones-init : needs.cache-impl-Cache-referral-zones-init-goal
+cache-impl-Cache-referral-zones-init known =
+    let name = known.args.name.now in
+    let same = known.bytes-zone.ensures.same in
+    (suc (length name), omega (ap length same), ap (upwards (suc (length name))) (sym same), omega (ap length same),
+      λ n _ never _. absurd (omega never))
+
+drop_one : {A : Type 0} (list : List A) (n : ℕ) {x : A} {rest : List A} → drop n list ≡ x ∷ rest → drop (n + 1) list ≡ rest
+drop_one [] zero is = absurd (cc only is)
+drop_one [] (suc _) is = absurd (cc only is)
+drop_one (_ ∷ _) zero is = cc only is
+drop_one (x ∷ more) (suc n) is =
+    ap (λ m. drop m (x ∷ more)) (let next : suc n + 1 ≡ suc (n + 1) = omega in next) ∙ drop_one more n is
+
+zone_first : (fuel : ℕ) (zone : List ℕ) → length zone < fuel → HasAt (upwards fuel zone) 0 zone
+unfolding upwards
+zone_first zero _ never = absurd (omega only never)
+zone_first (suc _) _ _ = refl
+
+zone_next : (fuel : ℕ) (zone above : List ℕ) → length zone < fuel → after_first zone ≡ some above
+    → (less : ℕ) × (fuel ≡ suc less) × (upwards fuel zone ≡ zone ∷ upwards less above)
+unfolding upwards
+zone_next zero _ _ never _ = absurd (omega only never)
+zone_next (suc less) _ _ _ is = (less, refl, rw is refl)
+
+zone_last : (fuel : ℕ) (zone : List ℕ) → length zone < fuel → after_first zone ≡ none → upwards fuel zone ≡ [ zone ]
+unfolding upwards
+zone_last zero _ never _ = absurd (omega only never)
+zone_last (suc _) _ _ is = rw is refl
+
+-- The current zone is the next one of the list.
+is_next : (zones : List (List ℕ)) (above fuel : ℕ) (zone : List ℕ) → length zone < fuel
+    → drop above zones ≡ upwards fuel zone → HasAt zones above zone
+is_next zones above fuel zone enough left =
+    ap (get_elem? zones) (let same : above ≡ above + 0 = omega in same) ∙ sym (at_dropped zones above 0)
+    ∙ ap (λ l. get_elem? l 0) left ∙ zone_first fuel zone enough
+
+pub cache-impl-Cache-referral-returns-in-Some : needs.cache-impl-Cache-referral-returns-in-Some-goal
+cache-impl-Cache-referral-returns-in-Some known =
+    let zones = zones_above known.args.name.now in
+    let (fuel, enough, left, _, none_so_far) = known.zones.invariant in
+    let key_is = known.deref.ensures.value ∙ known.referral_key.ensures.value in
+    let found = rw (known.in-Some.is, key_is) at known.look.ensures.value in
+    (known.in-Some.field-0,
+      (referral_key known.zones.zone.now,
+        map_at referral_key zones known.zones.above known.zones.zone.now
+          (is_next zones known.zones.above fuel known.zones.zone.now enough left),
+        found,
+        λ m other before there.
+          let (zone, at_zone, same) = at_map referral_key zones m other there in
+          rw (← same) (none_so_far m zone before at_zone)),
+      known.aged.ensures.value)
+
+pub cache-impl-Cache-referral-returns-in_err-zone : needs.cache-impl-Cache-referral-returns-in_err-zone-goal
+cache-impl-Cache-referral-returns-in_err-zone known n key there =
+    let zones = zones_above known.args.name.now in
+    let (fuel, enough, left, _, none_so_far) = known.zones.invariant in
+    let key_is = known.deref.ensures.value ∙ known.referral_key.ensures.value in
+    let none_here = rw (known.in-None.is, key_is) at known.look.ensures.value in
+    let last = left ∙ zone_last fuel known.zones.zone.now enough
+      (rw known.in_err-zone.is at known.after_first-zone.ensures.value) in
+    let (zone, at_zone, same) = at_map referral_key zones n key there in
+    let size = ap length (drop_one zones known.zones.above last) in
+    let ends = at_bound zones n at_zone in
+    let which : (n < known.zones.above) ⊎ (n ≡ known.zones.above) =
+      omega (size, ends, length-drop (known.zones.above + 1) zones) in
+    rw (← same) elim which [
+      | inl earlier ↦ none_so_far n zone earlier at_zone
+      | inr here ↦ rw (at_same here at_zone (is_next zones known.zones.above fuel known.zones.zone.now enough left)) none_here
+    ]
+
+pub cache-impl-Cache-referral-zones-preserved : needs.cache-impl-Cache-referral-zones-preserved-goal
+cache-impl-Cache-referral-zones-preserved known =
+    let zones = zones_above known.args.name.now in
+    let (fuel, enough, left, short, none_so_far) = known.zones.invariant in
+    let key_is = known.deref.ensures.value ∙ known.referral_key.ensures.value in
+    let none_here = rw (known.in-None.is, key_is) at known.look.ensures.value in
+    let is = rw known.in_ok-zone.is at known.after_first-zone.ensures.value in
+    let (less, fuel_is, all) = zone_next fuel known.zones.zone.now known.in_ok-zone.field-0.now enough is in
+    let step = goes {𝓁} _ _ is in
+    let shorter : suc (length known.in_ok-zone.field-0.now) ≤ length known.zones.zone.now =
+      omega (ap length step.is, ap length step.left, length-drop step.size step.more) in
+    (less, omega (shorter, enough, fuel_is),
+      ap (λ n. drop n zones) known.above.is ∙ drop_one zones known.zones.above (left ∙ all),
+      omega (shorter, short, known.above.is),
+      λ n zone before there.
+        let which : (n < known.zones.above) ⊎ (n ≡ known.zones.above) = omega (before, known.above.is) in
+        elim which [
+          | inl earlier ↦ none_so_far n zone earlier there
+          | inr here ↦ rw (at_same here there (is_next zones known.zones.above fuel known.zones.zone.now enough left)) none_here
+        ])
+
+pub cache-impl-Cache-referral-zones-smaller : needs.cache-impl-Cache-referral-zones-smaller-goal
+cache-impl-Cache-referral-zones-smaller known =
+    let step = goes {𝓁} _ _ (rw known.in_ok-zone.is at known.after_first-zone.ensures.value) in
+    omega (ap length step.is, ap length step.left, length-drop step.size step.more)
+
+-- ---- proof
+
+-- There is only one last key, and only one newest value for it.
+one_last : {list : List Entry} (key : List ℕ) {one other : Entry} {n m : ℕ}
+    → IsLastBefore list key one → IsNewest list n one → IsLastBefore list key other → IsNewest list m other → one ≡ other
+one_last key {one} {other} {n} {m} last_one new_one last_other new_other =
+    let up_to : (it : Entry) → ¬ (by_key it.key key ≡ Greater) → ¬ (by_key key it.key ≡ Less) = λ it fine less.
+      fine (flipped text_total {x = key} {y = it.key} less) in
+    let not_above : ¬ (by_key other.key one.key ≡ Greater) = elim (last_one.1 m other new_other.0) [
+      | inl less ↦ absurd (up_to other last_other.0 less)
+      | inr fine ↦ fine
+    ] in
+    let not_below : ¬ (by_key one.key other.key ≡ Greater) = elim (last_other.1 n one new_one.0) [
+      | inl less ↦ absurd (up_to one last_one.0 less)
+      | inr fine ↦ fine
+    ] in
+    let same_key : one.key ≡ other.key = by_ordering (by_key one.key other.key)
+      (λ less. absurd (not_above (flipped text_total {x = one.key} {y = other.key} less))) (λ equal. key_equal _ _ equal)
+      (λ more. absurd (not_below more)) in
+    let which : (n < m) ⊎ (n ≡ m) ⊎ (m < n) = omega in
+    elim which [
+      | inl before ↦ absurd (new_one.1 m other before new_other.0 (sym same_key))
+      | inr (inl same) ↦ at_same same new_one.0 new_other.0
+      | inr (inr after) ↦ absurd (new_other.1 n one after new_one.0 same_key)
+    ]
+
+starts : (list needle : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) needle (take (length needle) list) ≡ true
+    → (rest : List ℕ) × (list ≡ needle ++ rest)
+starts list needle is =
+    (drop (length needle) list,
+      sym (take-append-drop (length needle) list) ∙ ap (λ l. l ++ drop (length needle) list) (sym ((same_bytes _ _).0 is)))
+
+starts_so : (list needle : List ℕ) (rest : List ℕ) → list ≡ needle ++ rest
+    → list_eq (λ x y. is_eq (nat_cmp x y)) needle (take (length needle) list) ≡ true
+starts_so list needle rest is =
+    (same_bytes _ _).1 (sym (ap (take (length needle)) is ∙ take_all needle rest))
+
+-- What is found is what there is to find.
+only_one : {memory : Memory} {now : ℕ} {prefix : List ℕ} (key : List ℕ) {it : Item} {found value : List ℕ} {n : ℕ}
+    → IsNewest (entries memory) n (record { key = found; value = value; })
+    → IsLastBefore (entries memory) key (record { key = found; value = value; })
+    → FindsProof memory now prefix key it
+    → ((rest : List ℕ) × (found ≡ prefix ++ rest)) × (item value ≡ some it) × (is_valid now it ≡ true)
+only_one key newest last (_, _, (rest, starts_it), last_too, (_, newest_too), means, valid) =
+    let same = one_last key last newest last_too newest_too in
+    ((rest, ap (λ e. e.key) same ∙ starts_it), ap (λ e. item e.value) same ∙ means, valid)
+
+pub cache-impl-Cache-proof-returns-in_err-key : needs.cache-impl-Cache-proof-returns-in_err-key-goal
+cache-impl-Cache-proof-returns-in_err-key known it found =
+    let key_is = known.deref.ensures.value ∙ known.proof_key.ensures.value
+      ∙ (λ i. proof_key (known.bytes.ensures.same i) known.args.kind (known.bytes-2.ensures.same i)) in
+    let none_before = rw (known.in_err-key.is, key_is) at known.find_before-key.ensures.value in
+    let (key, value, _, last, (n, newest), _, _) = rw known.fields_of-self.is at found in
+    last.0 (flipped text_total
+      {x = proof_key known.args.zone.now known.args.kind known.args.name.now} {y = key} (none_before n _ newest.0))
+
+pub cache-impl-Cache-proof-returns-then-not-starts_with : needs.cache-impl-Cache-proof-returns-then-not-starts_with-goal
+cache-impl-Cache-proof-returns-then-not-starts_with known it found =
+    let key_is = known.deref.ensures.value ∙ known.proof_key.ensures.value
+      ∙ (λ i. proof_key (known.bytes.ensures.same i) known.args.kind (known.bytes-2.ensures.same i)) in
+    let ((n, newest), last) = rw (known.in_ok-key.is, key_is) at known.find_before-key.ensures.value in
+    let ((rest, starts_it), _, _) = only_one _ newest last (rw known.fields_of-self.is at found) in
+    let prefix = known.deref-3.ensures.value ∙ known.proof_prefix.ensures.value
+      ∙ ap (plain 5 known.args.kind) known.bytes-3.ensures.same in
+    let yes = starts_so known.deref-2.result.now known.deref-3.result.now rest
+      (known.deref-2.ensures.value ∙ starts_it ∙ ap (λ l. l ++ rest) (sym prefix)) in
+    cc only (sym yes ∙ sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is)
+
+pub cache-impl-Cache-proof-returns-in_err-item : needs.cache-impl-Cache-proof-returns-in_err-item-goal
+cache-impl-Cache-proof-returns-in_err-item known it found =
+    let key_is = known.deref.ensures.value ∙ known.proof_key.ensures.value
+      ∙ (λ i. proof_key (known.bytes.ensures.same i) known.args.kind (known.bytes-2.ensures.same i)) in
+    let ((n, newest), last) = rw (known.in_ok-key.is, key_is) at known.find_before-key.ensures.value in
+    let (_, means, _) = only_one _ newest last (rw known.fields_of-self.is at found) in
+    cc only (sym known.in_err-item.is ∙ known.unpack-item.ensures.value ∙ ap item known.deref-4.ensures.value ∙ means)
+
+pub cache-impl-Cache-proof-returns-then-not-is_valid : needs.cache-impl-Cache-proof-returns-then-not-is_valid-goal
+cache-impl-Cache-proof-returns-then-not-is_valid known it found =
+    let key_is = known.deref.ensures.value ∙ known.proof_key.ensures.value
+      ∙ (λ i. proof_key (known.bytes.ensures.same i) known.args.kind (known.bytes-2.ensures.same i)) in
+    let ((n, newest), last) = rw (known.in_ok-key.is, key_is) at known.find_before-key.ensures.value in
+    let (_, means, valid) = only_one _ newest last (rw known.fields_of-self.is at found) in
+    let same : some known.in_ok-item.field-0 ≡ some it =
+      sym known.in_ok-item.is ∙ known.unpack-item.ensures.value ∙ ap item known.deref-4.ensures.value ∙ means in
+    let same_item : known.in_ok-item.field-0 ≡ it = cc only same in
+    cc only (sym known.if-not-is_valid.is ∙ known.is_valid.ensures.value ∙ ap (is_valid known.args.now) same_item ∙ valid)
+
+pub cache-impl-Cache-proof-returns : needs.cache-impl-Cache-proof-returns-goal
+cache-impl-Cache-proof-returns known =
+    let key_is = known.deref.ensures.value ∙ known.proof_key.ensures.value
+      ∙ (λ i. proof_key (known.bytes.ensures.same i) known.args.kind (known.bytes-2.ensures.same i)) in
+    let (newest, last) = rw (known.in_ok-key.is, key_is) at known.find_before-key.ensures.value in
+    let prefix = known.deref-3.ensures.value ∙ known.proof_prefix.ensures.value
+      ∙ ap (plain 5 known.args.kind) known.bytes-3.ensures.same in
+    let (rest, starts_it) = starts known.deref-2.result.now known.deref-3.result.now
+      (sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is) in
+    let means = sym (known.unpack-item.ensures.value ∙ ap item known.deref-4.ensures.value) ∙ known.in_ok-item.is in
+    let valid = sym known.is_valid.ensures.value ∙ known.if-not-is_valid.is in
+    rw known.fields_of-self.is
+      (known.in_ok-item.field-0,
+        (known.in_ok-key.field-0.0, known.in_ok-key.field-0.1,
+          (rest, sym known.deref-2.ensures.value ∙ starts_it ∙ ap (λ l. l ++ rest) prefix), last, newest, means, valid),
+        known.aged.ensures.value)

@@ -1,0 +1,184 @@
+//! Runs a list of steps on a `Cache`, for `cachetest`.
+//!
+//! The input has the cache's size in 4 bytes, and then steps. Each has a letter, the time in 8 bytes, a type in 2, a
+//! label, a nature, a number of seconds in 4, and a packet after its size in 4. The questions of the packet are the
+//! names of the step, and its records those to add:
+//!
+//! - `A` adds what arrived for a name, `F` a failure, `R` a referral to a zone, and `P` a proof in a zone for a name.
+//! - `a` asks for an answer, with a label that isn't 0 if the client disables checking, `r` for a referral, and `p` for
+//!   the proof in a zone for a name.
+//!
+//! The output has a byte for each step, 1 if it added or found something. After it comes what it found: how many labels
+//! the zone is above the name in 4 bytes, the arrival in 8, the lifetime in 4, the label, the nature, and the answers and
+//! the authority, each with their number in 4 bytes.
+
+#![targets("x86_64-linux")]
+
+use cache::{Cache, Item, Label, Nature};
+use packet::{message, Message, Record};
+use std::io::{self, Read, Write};
+
+const HEAD: usize = 17;
+
+struct Step<'a> {
+    letter: u8,
+    now: u64,
+    kind: u16,
+    label: u8,
+    nature: u8,
+    seconds: u32,
+    message: Message,
+    rest: &'a [u8],
+}
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() {
+        eprintln!("cacheshow: can't read the input");
+        std::process::exit(1);
+    }
+    let Some((size, steps)) = number(&input) else { damaged() };
+    let mut cache = Cache::new(size as usize);
+    let mut output = Vec::new();
+    let mut left = steps;
+    while !left.is_empty() {
+        let Some(step) = step(left) else { damaged() };
+        left = step.rest;
+        if run(&mut cache, step, &mut output).is_none() {
+            damaged();
+        }
+    }
+    if io::stdout().write_all(&output).is_err() {
+        eprintln!("cacheshow: can't write the output");
+        std::process::exit(1);
+    }
+}
+
+#[unconfined]
+fn damaged() -> ! {
+    eprintln!("cacheshow: a step is damaged");
+    std::process::exit(1)
+}
+
+fn step(input: &[u8]) -> Option<Step<'_>> {
+    let (letter, rest) = input.split_first()?;
+    if rest.len() < HEAD - 1 {
+        return None;
+    }
+    let (high, _) = number(rest)?;
+    let (low, _) = number(&rest[4..])?;
+    let (seconds, _) = number(&rest[12..])?;
+    let (size, body) = number(&rest[HEAD - 1..])?;
+    if body.len() < size as usize {
+        return None;
+    }
+    Some(Step {
+        letter: *letter,
+        now: (high as u64) << 32 | low as u64,
+        kind: u16::from_be_bytes([rest[8], rest[9]]),
+        label: rest[10],
+        nature: rest[11],
+        seconds,
+        message: message(&body[..size as usize])?,
+        rest: &body[size as usize..],
+    })
+}
+
+/// Gives `None` if the step has too few names, or a letter, label or nature that doesn't exist.
+fn run(cache: &mut Cache, step: Step<'_>, out: &mut Vec<u8>) -> Option<()> {
+    let now = step.now;
+    let names = step.message.questions;
+    let first = &names.first()?.owner;
+    let answers = step.message.answers;
+    let authority = step.message.authority;
+    match step.letter {
+        b'A' => {
+            let label = label(step.label)?;
+            let nature = nature(step.nature)?;
+            out.push(cache.add(now, label, nature, step.kind, first, answers, authority) as u8);
+        }
+        b'F' => out.push(cache.add_failure(now, step.kind, first, step.seconds) as u8),
+        b'R' => out.push(cache.add_referral(now, first, answers, authority) as u8),
+        b'P' => out.push(cache.add_proof(now, first, step.kind, &names.get(1)?.owner, answers) as u8),
+        b'a' => show(0, cache.answer(now, step.kind, first, step.label != 0), out),
+        b'r' => match cache.referral(now, first) {
+            Some((above, item)) => show(above, Some(item), out),
+            None => show(0, None, out),
+        },
+        b'p' => show(0, cache.proof(now, first, step.kind, &names.get(1)?.owner), out),
+        _ => return None,
+    }
+    Some(())
+}
+
+fn label(code: u8) -> Option<Label> {
+    match code {
+        0 => Some(Label::Secure),
+        1 => Some(Label::Insecure),
+        2 => Some(Label::Unchecked),
+        3 => Some(Label::Bogus),
+        _ => None,
+    }
+}
+
+fn nature(code: u8) -> Option<Nature> {
+    match code {
+        0 => Some(Nature::Records),
+        1 => Some(Nature::MissingType),
+        2 => Some(Nature::MissingName),
+        3 => Some(Nature::Failure),
+        _ => None,
+    }
+}
+
+fn show(above: usize, found: Option<Item>, out: &mut Vec<u8>) {
+    let Some(item) = found else {
+        out.push(0);
+        return;
+    };
+    out.push(1);
+    size(above, out);
+    out.extend_from_slice(&item.arrived.to_be_bytes());
+    out.extend_from_slice(&item.lifetime.to_be_bytes());
+    out.push(match item.label {
+        Label::Secure => 0,
+        Label::Insecure => 1,
+        Label::Unchecked => 2,
+        Label::Bogus => 3,
+    });
+    out.push(match item.nature {
+        Nature::Records => 0,
+        Nature::MissingType => 1,
+        Nature::MissingName => 2,
+        Nature::Failure => 3,
+    });
+    records(&item.answers, out);
+    records(&item.authority, out);
+}
+
+fn records(list: &[Record], out: &mut Vec<u8>) {
+    size(list.len(), out);
+    for record in list {
+        out.extend_from_slice(record.owner.bytes());
+        out.extend_from_slice(&record.kind.to_be_bytes());
+        out.extend_from_slice(&record.class.to_be_bytes());
+        out.extend_from_slice(&record.ttl.to_be_bytes());
+        size(record.rdata.len(), out);
+        out.extend_from_slice(&record.rdata);
+    }
+}
+
+/// The low 4 bytes of a size, which is far below 4 GB here.
+fn size(size: usize, out: &mut Vec<u8>) {
+    out.extend_from_slice(&size.to_be_bytes()[4..]);
+}
+
+/// A number in 4 bytes, and what follows it.
+fn number(input: &[u8]) -> Option<(u32, &[u8])> {
+    if input.len() < 4 {
+        return None;
+    }
+    Some((u32::from_be_bytes([input[0], input[1], input[2], input[3]]), &input[4..]))
+}

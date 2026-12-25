@@ -5,6 +5,12 @@ pub mod Rings
 pub mod Entries
 pub mod Slots
 pub mod Stores
+pub mod Lifetimes
+pub mod Life
+pub mod Item
+pub mod Key
+pub mod Cache
+pub mod Rules
 pub mod Ring
 pub mod Store
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

@@ -1,0 +1,151 @@
+//! What the cache remembers under a key, and how a store keeps it.
+
+use crate::life::four_at;
+use packet::{message, write, Message, Record};
+
+const HEAD: usize = 14;
+
+/// What the DNSSEC rules say of data. Unchecked data came for a client that set the CD flag.
+#[derive(Clone, Copy)]
+pub enum Label {
+    Secure,
+    Insecure,
+    Unchecked,
+    Bogus,
+}
+
+#[derive(Clone, Copy)]
+pub enum Nature {
+    Records,
+    /// The name exists, but not with this type.
+    MissingType,
+    MissingName,
+    /// No answer could be found.
+    Failure,
+}
+
+/// `arrived` is the time by the calendar, in seconds.
+#[derive(Drop)]
+pub struct Item {
+    pub arrived: u64,
+    pub lifetime: u32,
+    pub label: Label,
+    pub nature: Nature,
+    pub answers: Vec<Record>,
+    pub authority: Vec<Record>,
+}
+
+impl Item {
+    /// A clock that steps back doesn't extend anything.
+    pub fn is_valid(&self, now: u64) -> bool
+        ensures { result ≡ specs.is_valid now self.now }
+    {
+        self.arrived <= now && now - self.arrived < self.lifetime as u64
+    }
+
+    /// Lower data never replaces higher data that is still valid.
+    pub fn rank(&self) -> u8
+        ensures { result ≡ specs.rank self.now }
+    {
+        if let Nature::Failure = self.nature {
+            return 0;
+        }
+        match self.label {
+            Label::Bogus => 1,
+            Label::Unchecked | Label::Insecure => 2,
+            Label::Secure => 3,
+        }
+    }
+}
+
+/// The bytes for a store, or `None` if the records don't fit in a packet.
+pub fn pack(item: Item) -> Option<Vec<u8>>
+    ensures {
+        elim result [
+            | None ↦ specs.writable (specs.holding item.answers item.authority) ≡ false
+            | Some bytes ↦ specs.item bytes ≡ Some item
+        ]
+    }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(&item.arrived.to_be_bytes());
+    out.extend_from_slice(&item.lifetime.to_be_bytes());
+    out.push(label_code(item.label));
+    out.push(nature_code(item.nature));
+    let message = Message {
+        id: 0,
+        flags: 0,
+        questions: Vec::new(),
+        answers: item.answers,
+        authority: item.authority,
+        additional: Vec::new(),
+    };
+    let packet = write(&message)?;
+    out.extend_from_slice(&packet);
+    Some(out)
+}
+
+pub fn unpack(bytes: &[u8]) -> Option<Item>
+    ensures { result ≡ specs.item bytes.now }
+{
+    if bytes.len() < HEAD {
+        return None;
+    }
+    let label = label_of(bytes[12])?;
+    let nature = nature_of(bytes[13])?;
+    let found = message(&bytes[HEAD..])?;
+    Some(Item {
+        arrived: four_at(bytes, 0) as u64 * (1 << 32) + four_at(bytes, 4) as u64,
+        lifetime: four_at(bytes, 8),
+        label,
+        nature,
+        answers: found.answers,
+        authority: found.authority,
+    })
+}
+
+fn label_code(label: Label) -> u8
+    ensures { specs.label_of result ≡ Some label }
+{
+    match label {
+        Label::Secure => 0,
+        Label::Insecure => 1,
+        Label::Unchecked => 2,
+        Label::Bogus => 3,
+    }
+}
+
+fn label_of(code: u8) -> Option<Label>
+    ensures { result ≡ specs.label_of code }
+{
+    match code {
+        0 => Some(Label::Secure),
+        1 => Some(Label::Insecure),
+        2 => Some(Label::Unchecked),
+        3 => Some(Label::Bogus),
+        _ => None,
+    }
+}
+
+fn nature_code(nature: Nature) -> u8
+    ensures { specs.nature_of result ≡ Some nature }
+{
+    match nature {
+        Nature::Records => 0,
+        Nature::MissingType => 1,
+        Nature::MissingName => 2,
+        Nature::Failure => 3,
+    }
+}
+
+fn nature_of(code: u8) -> Option<Nature>
+    ensures { result ≡ specs.nature_of code }
+{
+    match code {
+        0 => Some(Nature::Records),
+        1 => Some(Nature::MissingType),
+        2 => Some(Nature::MissingName),
+        3 => Some(Nature::Failure),
+        _ => None,
+    }
+}

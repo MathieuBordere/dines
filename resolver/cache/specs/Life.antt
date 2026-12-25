@@ -1,0 +1,74 @@
+-- C2 to C4: how long data lives, in seconds.
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Rattle.cache.types use
+    Bogus, Failure, MissingName, MissingType, Records, item-Label as Label, item-Nature as Nature
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from native.List use drop, length, take
+from std.Bool use Bool, false, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- The number in the 4 bytes at `at`.
+unfoldable pub four_at : (at : ℕ) → List ℕ → ℕ
+four_at at bytes = of_big_endian (take 4 (drop at bytes))
+
+-- A TTL with its highest bit set counts as 0 (RFC 2181, section 8).
+unfoldable pub ttl_of : ℕ → ℕ
+ttl_of ttl = if ttl <? 2147483648 then ttl else 0
+
+-- The end of a signature has 32 bits, and counts in a circle: it is over if more than half of the circle is left
+-- (RFC 4034, section 3.1.5).
+unfoldable pub until : (now end : ℕ) → ℕ
+until now end = ttl_of ((end + (4294967296 - now % 4294967296)) % 4294967296)
+
+-- A signature (46) also ends by the original TTL and by the date in it. NSEC (47) and NSEC3 (50) live for 3 hours at
+-- most.
+unfoldable pub record_life : (now : ℕ) → Record → ℕ
+record_life now it =
+    if it.kind == 46 then
+      if length it.rdata <? 12 then 0
+      else min (ttl_of it.ttl) (min (ttl_of (four_at 4 it.rdata)) (until now (four_at 8 it.rdata)))
+    else if it.kind == 47 || it.kind == 50 then min (ttl_of it.ttl) 10800
+    else ttl_of it.ttl
+
+-- The lowest of `most` and the lifetimes of all records.
+unfoldable pub lowest : (now most : ℕ) → List Record → ℕ
+lowest _ most [] = most
+lowest now most (first ∷ others) = lowest now (min most (record_life now first)) others
+
+-- The same, for the TTLs alone.
+unfoldable pub lowest_ttl : (most : ℕ) → List Record → ℕ
+lowest_ttl most [] = most
+lowest_ttl most (first ∷ others) = lowest_ttl (min most (ttl_of first.ttl)) others
+
+-- The minimum of an SOA record (6) is its last number (RFC 2308, section 4).
+unfoldable pub minimum_in : (rdata : List ℕ) → ℕ
+minimum_in rdata = if length rdata <? 4 then 0 else ttl_of (four_at (length rdata - 4) rdata)
+
+unfoldable pub lowest_minimum : (most : ℕ) → List Record → ℕ
+lowest_minimum most [] = most
+lowest_minimum most (first ∷ others) =
+    lowest_minimum (if first.kind == 6 then min most (minimum_in first.rdata) else most) others
+
+unfoldable pub has_soa : List Record → Bool
+has_soa [] = false
+has_soa (first ∷ others) = first.kind == 6 || has_soa others
+
+-- C4: from 1 second to 5 minutes (RFC 9520, section 3.2).
+unfoldable pub briefly : ℕ → ℕ
+briefly seconds = max 1 (min seconds 300)
+
+unfoldable pub missing_life : (now : ℕ) (answers authority : List Record) → ℕ
+missing_life now answers authority =
+    if has_soa authority then lowest_minimum (lowest now (lowest now 10800 answers) authority) authority else 0
+
+-- 0 means that it isn't remembered. Data that failed validation often has a signature that ended, so that one doesn't
+-- count: the failure has to be remembered for a while.
+unfoldable pub lifetime : (now : ℕ) → Label → Nature → (answers authority : List Record) → ℕ
+lifetime _ Bogus _ answers authority = briefly (lowest_ttl (lowest_ttl 300 answers) authority)
+lifetime now _ Records answers authority = lowest now (lowest now 604800 answers) authority
+lifetime now _ MissingType answers authority = missing_life now answers authority
+lifetime now _ MissingName answers authority = missing_life now answers authority
+lifetime _ _ Failure _ _ = 0

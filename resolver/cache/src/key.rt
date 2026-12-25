@@ -1,0 +1,140 @@
+//! The keys under which data is kept.
+
+use crate::item::{Label, Nature};
+
+const ANSWERS: u8 = 0;
+const MISSING_NAMES: u8 = 1;
+const UNCHECKED: u8 = 2;
+const FAILURES: u8 = 3;
+const REFERRALS: u8 = 4;
+const PROOFS: u8 = 5;
+
+/// The key of what arrived for a name and a type.
+pub fn entry_key(label: Label, nature: Nature, kind: u16, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.entry_key label nature kind name.now }
+{
+    let space = space_of(label, nature);
+    if space == MISSING_NAMES {
+        return plain(space, 0, name);
+    }
+    plain(space, kind, name)
+}
+
+/// The keys where an answer can be, in this order. Unchecked data is only for clients that disable checking.
+pub fn answer_keys(checking_disabled: bool, kind: u16, name: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.answer_keys checking_disabled kind name.now }
+{
+    let mut keys = Vec::new();
+    keys.push(plain(ANSWERS, kind, name));
+    keys.push(plain(MISSING_NAMES, 0, name));
+    if checking_disabled {
+        keys.push(plain(UNCHECKED, kind, name));
+    }
+    keys.push(plain(FAILURES, kind, name));
+    keys
+}
+
+pub fn referral_key(zone: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.referral_key zone.now }
+{
+    plain(REFERRALS, 0, zone)
+}
+
+/// What the keys of all proofs of a zone and a type start with.
+pub fn proof_prefix(zone: &[u8], kind: u16) -> Vec<u8>
+    ensures { result ≡ specs.plain 5 kind zone.now }
+{
+    plain(PROOFS, kind, zone)
+}
+
+/// These keys have the order of names.
+pub fn proof_key(zone: &[u8], kind: u16, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.proof_key zone.now kind name.now }
+{
+    let mut key = proof_prefix(zone, kind);
+    key.extend_from_slice(&ordered(name));
+    key
+}
+
+/// The name above this one, or `None` for the root.
+pub fn after_first(name: &[u8]) -> Option<&[u8]>
+    ensures {
+        elim result [
+            | None ↦ specs.after_first name.now ≡ None
+            | Some rest ↦ specs.after_first name.now ≡ Some rest.now
+        ]
+    }
+{
+    if name.is_empty() {
+        return None;
+    }
+    let size = name[0] as usize;
+    if size == 0 || name.len() - 1 < size {
+        return None;
+    }
+    Some(&name[1 + size..])
+}
+
+fn space_of(label: Label, nature: Nature) -> u8
+    ensures { result ≡ specs.space_of label nature }
+{
+    match nature {
+        Nature::Failure => FAILURES,
+        Nature::MissingName => match label {
+            Label::Secure | Label::Insecure => MISSING_NAMES,
+            Label::Unchecked => UNCHECKED,
+            Label::Bogus => ANSWERS,
+        },
+        Nature::Records | Nature::MissingType => match label {
+            Label::Unchecked => UNCHECKED,
+            Label::Secure | Label::Insecure | Label::Bogus => ANSWERS,
+        },
+    }
+}
+
+fn plain(space: u8, kind: u16, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.plain space kind name.now }
+{
+    let mut lower = name.to_vec();
+    lower.make_ascii_lowercase();
+    let mut key = Vec::new();
+    key.push(space);
+    key.extend_from_slice(&kind.to_be_bytes());
+    key.extend_from_slice(&lower);
+    key
+}
+
+/// The labels in lowercase, the one next to the root first.
+fn ordered(name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.ordered name.now }
+{
+    let mut out = Vec::new();
+    let mut rest = name;
+    'labels: while let Some(more) = after_first(rest) {
+        let size = rest[0] as usize;
+        let mut next = escaped(&rest[1..1 + size]);
+        next.extend_from_slice(&out);
+        out = next;
+        rest = more;
+    }
+    out
+}
+
+/// A label with a zero after it, so that a shorter one comes first. Smaller bytes in it get another form.
+fn escaped(label: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.escaped (specs.lower label.now) }
+{
+    let mut lower = label.to_vec();
+    lower.make_ascii_lowercase();
+    let mut out = Vec::new();
+    for byte in &lower {
+        if *byte < 2 {
+            out.push(1);
+            out.push(*byte + 1);
+        } else {
+            out.push(*byte);
+        }
+    }
+    out.push(0);
+    out
+}

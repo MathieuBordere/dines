@@ -1,0 +1,235 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Key {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.cache.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Keys use
+    after_first, entry_key, escaped, first_label, labels_in, ordered, ordered_labels, plain, proof_key, referral_key
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.packet.specs.Canonical use lower
+from Rattle.packet.specs.Messages use two_bytes
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from native.List use drop, get_elem?, length, length-drop, take
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub key-plain-returns : needs.key-plain-returns-goal
+unfolding plain
+key-plain-returns known =
+    let lowered = known.deref.ensures.value ∙ sym known.deref_mut.ensures.after ∙ known.make_ascii_lowercase.ensures.value
+      ∙ ap lower (known.deref_mut.ensures.before ∙ equal_clones known.args.name.now known.to_vec-lower.result known.to_vec-lower.ensures.value) in
+    equal_appends known.extend_from_slice-2.ensures.value
+    ∙ ap (λ l. l ++ known.deref.result.now)
+        (equal_appends known.extend_from_slice.ensures.value
+          ∙ ap (λ l. l ++ known.to_be_bytes.result)
+              (known.push.ensures.value ∙ ap (λ l. l ++ [ known.args.space ]) known.new-key.ensures.value)
+          ∙ ap (λ l. known.args.space ∷ l) known.to_be_bytes.ensures.value)
+    ∙ ap (λ l. known.args.space ∷ (two_bytes known.args.kind ++ l)) lowered
+
+pub key-entry_key-returns-then-space-eq1 : needs.key-entry_key-returns-then-space-eq1-goal
+unfolding entry_key if◌then◌else◌
+key-entry_key-returns-then-space-eq1 known =
+    let is = sym known.space_of-space.ensures.value ∙ known.if-space-eq1.is in
+    known.plain.ensures.value ∙ rw (known.if-space-eq1.is, is) refl
+
+pub key-entry_key-returns : needs.key-entry_key-returns-goal
+unfolding entry_key if◌then◌else◌
+key-entry_key-returns known =
+    let is : known.space_of-space.result == 1 ≡ false = grind only (known.if-space-eq1.is) in
+    known.plain-2.ensures.value ∙ rw (← known.space_of-space.ensures.value, is) refl
+
+pub key-referral_key-returns : needs.key-referral_key-returns-goal
+unfolding referral_key
+key-referral_key-returns known = known.plain.ensures.value
+
+pub key-proof_key-returns : needs.key-proof_key-returns-goal
+unfolding proof_key
+key-proof_key-returns known =
+    equal_appends known.extend_from_slice.ensures.value
+    ∙ ap (λ l. known.proof_prefix-key.result ++ l) (known.deref.ensures.value ∙ known.ordered.ensures.value)
+    ∙ ap (λ l. l ++ ordered known.args.name.now) known.proof_prefix-key.ensures.value
+
+-- ---- The first label
+
+root_ends : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → (size ≡ 0) ⊎ (length name - 1 < size)
+    → after_first name ≡ none
+unfolding after_first if◌then◌else◌
+root_ends {name = []} is _ = absurd (cc only is)
+root_ends {name = x ∷ more} {size} is ends =
+    let same : x ≡ size = cc only is in
+    let over : (x == 0 || length more <? x) ≡ true = elim ends [
+      | inl is_zero ↦ grind only (same, is_zero)
+      | inr short ↦ grind only (same, short)
+    ] in
+    rw over refl
+
+no_name : (name : List ℕ) → length name ≡ 0 → after_first name ≡ none
+unfolding after_first
+no_name [] _ = refl
+no_name (_ ∷ _) is = absurd (omega only is)
+
+goes_on : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → ¬ (size ≡ 0) → size ≤ length name - 1
+    → after_first name ≡ some (drop (1 + size) name)
+unfolding after_first if◌then◌else◌
+goes_on {name = []} is _ _ = absurd (cc only is)
+goes_on {name = x ∷ more} {size} is some_size fits =
+    let same : x ≡ size = cc only is in
+    let under : (x == 0 || length more <? x) ≡ false = grind only (same, some_size, fits) in
+    let next : 1 + size ≡ suc x = omega same in
+    rw (under, next) refl
+
+pub key-after_first-returns-then-is_empty : needs.key-after_first-returns-then-is_empty-goal
+key-after_first-returns-then-is_empty known =
+    no_name known.args.name.now (grind only (known.is_empty.ensures.value, known.if-is_empty.is))
+
+pub key-after_first-returns-then-len-size : needs.key-after_first-returns-then-len-size-goal
+key-after_first-returns-then-len-size known =
+    root_ends known.element-name.is elim known.after-if-size-eq0-2.branch [
+      | inl way ↦ inl (omega (way.if-size-eq0.is, known.size.is))
+      | inr way ↦ inr (omega (way.if-len-size.is, way.len.ensures.value, known.size.is))
+    ]
+
+pub key-after_first-returns : needs.key-after_first-returns-goal
+key-after_first-returns known =
+    goes_on known.element-name.is (λ zero. known.if-size-eq0.is (known.size.is ∙ zero))
+      (omega (known.if-len-size.is, known.len.ensures.value, known.size.is))
+    ∙ ap some (ap (λ n. drop (1 + n) known.args.name.now) (sym known.size.is) ∙ sym known.index.ensures.value)
+
+-- ---- The order of names
+
+pub key-escaped-loop-byte-init : needs.key-escaped-loop-byte-init-goal
+key-escaped-loop-byte-init known =
+    let lowered = sym known.deref_mut.ensures.after ∙ known.make_ascii_lowercase.ensures.value
+      ∙ ap lower (known.deref_mut.ensures.before
+        ∙ equal_clones known.args.label.now known.to_vec-lower.result known.to_vec-lower.ensures.value) in
+    ap escaped (sym (known.into_iter.ensures.value ∙ lowered))
+    ∙ ap (λ l. l ++ escaped known.into_iter.result) (sym known.new-out.ensures.value)
+
+small : (byte : ℕ) (others : List ℕ) → byte < 2 → escaped (byte ∷ others) ≡ [ 1, byte + 1 ] ++ escaped others
+unfolding escaped if◌then◌else◌
+small byte _ is = let yes : byte <? 2 ≡ true = grind only is in rw yes refl
+
+large : (byte : ℕ) (others : List ℕ) → 2 ≤ byte → escaped (byte ∷ others) ≡ [ byte ] ++ escaped others
+unfolding escaped if◌then◌else◌
+large byte _ is = let no : byte <? 2 ≡ false = grind only is in rw no refl
+
+pub key-escaped-loop-byte-preserved : needs.key-escaped-loop-byte-preserved-goal
+key-escaped-loop-byte-preserved known =
+    let byte = known.in-Some.field-0.now in
+    let others = known.borrow-next.new in
+    let out = known.loop-byte.out in
+    let so_far = rw (rw known.in-Some.is at known.next.ensures.value.lower) at known.loop-byte.invariant in
+    elim known.if-byte-lt2.branch [
+      | inl way ↦ so_far ∙ ap (λ l. out ++ l) (small byte others way.if-byte-lt2.is)
+          ∙ sym (append_assoc out [ 1, byte + 1 ] (escaped others))
+          ∙ ap (λ l. l ++ escaped others) (sym (way.out-is ∙ way.push-then-byte-lt2.ensures.value
+              ∙ ap (λ l. l ++ [ byte + 1 ]) way.push.ensures.value ∙ append_assoc out [ 1 ] [ byte + 1 ]))
+      | inr way ↦ so_far ∙ ap (λ l. out ++ l) (large byte others way.if-byte-lt2.is)
+          ∙ sym (append_assoc out [ byte ] (escaped others))
+          ∙ ap (λ l. l ++ escaped others) (sym (way.out-is ∙ way.push-else-byte-lt2.ensures.value))
+    ]
+
+pub key-escaped-returns : needs.key-escaped-returns-goal
+unfolding escaped
+key-escaped-returns known =
+    known.push-2.ensures.value
+    ∙ sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-byte.invariant)
+
+-- What a name with another one above it looks like.
+pub record Goes (name rest : List ℕ) : Type 0 where
+  pub size : ℕ
+  pub more : List ℕ
+  pub is : name ≡ size ∷ more
+  pub left : rest ≡ drop size more
+  pub fits : size ≤ length more
+
+pub goes : (name rest : List ℕ) → after_first name ≡ some rest → Goes name rest
+unfolding after_first if◌then◌else◌
+goes [] _ is = absurd (cc only is)
+goes (size ∷ more) rest is = go (size == 0 || length more <? size) refl
+  where
+    go : (ends : Bool) → (size == 0 || length more <? size) ≡ ends → Goes (size ∷ more) rest
+    go true over = let never : none ≡ some rest = rw over at is in absurd (cc only never)
+    go false under =
+        let same : some (drop size more) ≡ some rest = rw under at is in
+        record { size = size; more = more; is = refl; left = sym (cc only same); fits = grind only under; }
+
+at_least_one : (size fuel : ℕ) → suc size ≤ fuel → (less : ℕ) × (fuel ≡ suc less)
+at_least_one _ zero never = absurd (omega only never)
+at_least_one _ (suc less) _ = (less, refl)
+
+one_label : (fuel : ℕ) (name rest : List ℕ) → after_first name ≡ some rest
+    → labels_in (suc fuel) name ≡ first_label name ∷ labels_in fuel rest
+unfolding labels_in
+one_label _ _ _ is = rw is refl
+
+no_labels : (fuel : ℕ) (name : List ℕ) → after_first name ≡ none → labels_in fuel name ≡ []
+unfolding labels_in
+no_labels zero _ _ = refl
+no_labels (suc _) _ is = rw is refl
+
+label_is : (name rest : List ℕ) {size : ℕ} → Goes name rest → get_elem? name 0 ≡ some size
+    → drop 1 (take (1 + size) name) ≡ first_label name
+unfolding first_label
+label_is [] _ _ is = absurd (cc only is)
+label_is (first ∷ more) _ {size} _ is = 
+    let same : first ≡ size = cc only is in
+    let next : 1 + size ≡ suc size = omega in
+    rw (same, next) refl
+
+first_is : {name : List ℕ} {size : ℕ} (is_at : get_elem? name 0 ≡ some size) {rest : List ℕ} (step : Goes name rest)
+    → size ≡ step.size
+first_is is_at step = let there = rw step.is at is_at in cc only there
+
+pub key-ordered-labels-init : needs.key-ordered-labels-init-goal
+key-ordered-labels-init known =
+    let name = known.args.name.now in
+    (length name, omega, sym (ap (λ l. ordered_labels (labels_in (length name) name) ++ l) known.new-out.ensures.value
+      ∙ append-nil _))
+
+pub key-ordered-in_bounds-rest : needs.key-ordered-in_bounds-rest-goal
+key-ordered-in_bounds-rest known =
+    let step = goes _ _ (rw known.in-Some.is at known.after_first.ensures.value) in
+    omega (ap length step.is)
+
+pub key-ordered-index-requires : needs.key-ordered-index-requires-goal
+key-ordered-index-requires known =
+    let step = goes _ _ (rw known.in-Some.is at known.after_first.ensures.value) in
+    omega (ap length step.is, step.fits, first_is known.element-rest.is step, known.size.is)
+
+pub key-ordered-labels-preserved : needs.key-ordered-labels-preserved-goal
+unfolding ordered_labels
+key-ordered-labels-preserved known =
+    let next = known.in-Some.field-0.now in
+    let rest = known.labels.rest.now in
+    let is = rw known.in-Some.is at known.after_first.ensures.value in
+    let step = goes rest next is in
+    let (fuel, enough, so_far) = known.labels.invariant in
+    let (less, fuel_is) = at_least_one (length step.more) fuel (omega (ap length step.is, enough)) in
+    let label = known.escaped-next.ensures.value ∙ ap (λ l. escaped (lower l))
+      (known.index.ensures.value ∙ ap (λ n. drop 1 (take (1 + n) rest)) known.size.is
+        ∙ label_is rest next step known.element-rest.is) in
+    (less, omega (ap length step.is, ap length step.left, length-drop step.size step.more, enough, fuel_is),
+      so_far
+      ∙ ap (λ l. l ++ known.labels.out)
+          (ap (λ n. ordered_labels (labels_in n rest)) fuel_is ∙ ap ordered_labels (one_label less rest next is))
+      ∙ append_assoc (ordered_labels (labels_in less next)) (escaped (lower (first_label rest))) known.labels.out
+      ∙ ap (λ l. ordered_labels (labels_in less next) ++ l)
+          (ap (λ l. l ++ known.labels.out) (sym label)
+            ∙ ap (λ l. known.escaped-next.result ++ l) (sym known.deref.ensures.value)
+            ∙ sym (equal_appends known.extend_from_slice.ensures.value)))
+
+pub key-ordered-labels-smaller : needs.key-ordered-labels-smaller-goal
+key-ordered-labels-smaller known =
+    let step = goes _ _ (rw known.in-Some.is at known.after_first.ensures.value) in
+    omega (ap length step.is, ap length step.left, length-drop step.size step.more)
+
+pub key-ordered-returns : needs.key-ordered-returns-goal
+unfolding ordered ordered_labels
+key-ordered-returns known =
+    let (fuel, _, so_far) = known.labels.invariant in
+    let none_left = no_labels fuel known.labels.rest.now (rw known.in-None.is at known.after_first.ensures.value) in
+    sym (so_far ∙ ap (λ l. ordered_labels l ++ known.labels.out) none_left)

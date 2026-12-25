@@ -1,0 +1,135 @@
+//! How long data lives.
+
+use crate::item::{Label, Nature};
+use packet::Record;
+
+const SOA: u16 = 6;
+const RRSIG: u16 = 46;
+const NSEC: u16 = 47;
+const NSEC3: u16 = 50;
+
+const THREE_HOURS: u32 = 10800;
+const SEVEN_DAYS: u32 = 604800;
+const FIVE_MINUTES: u32 = 300;
+/// A TTL from here on counts as 0.
+const HIGHEST_BIT: u32 = 1 << 31;
+
+/// How many seconds data may be used that arrived at `now`. 0 means that it can't be remembered.
+pub fn lifetime(now: u64, label: Label, nature: Nature, answers: &[Record], authority: &[Record]) -> u32
+    ensures { result ≡ specs.lifetime now label nature answers.now authority.now }
+{
+    if let Label::Bogus = label {
+        return briefly(lowest_ttl(lowest_ttl(FIVE_MINUTES, answers), authority));
+    }
+    match nature {
+        Nature::Records => lowest(now, lowest(now, SEVEN_DAYS, answers), authority),
+        Nature::MissingType | Nature::MissingName => missing_life(now, answers, authority),
+        Nature::Failure => 0,
+    }
+}
+
+/// Failures are remembered for a while, but never for long.
+pub fn briefly(seconds: u32) -> u32
+    ensures { result ≡ specs.briefly seconds }
+{
+    seconds.min(FIVE_MINUTES).max(1)
+}
+
+fn missing_life(now: u64, answers: &[Record], authority: &[Record]) -> u32
+    ensures { result ≡ specs.missing_life now answers.now authority.now }
+{
+    if !has_soa(authority) {
+        return 0;
+    }
+    lowest_minimum(lowest(now, lowest(now, THREE_HOURS, answers), authority), authority)
+}
+
+fn lowest(now: u64, most: u32, records: &[Record]) -> u32
+    ensures { result ≡ specs.lowest now most records.now }
+{
+    let mut low = most;
+    for record in records {
+        low = low.min(record_life(now, record));
+    }
+    low
+}
+
+fn lowest_ttl(most: u32, records: &[Record]) -> u32
+    ensures { result ≡ specs.lowest_ttl most records.now }
+{
+    let mut low = most;
+    for record in records {
+        low = low.min(ttl_of(record.ttl));
+    }
+    low
+}
+
+fn lowest_minimum(most: u32, records: &[Record]) -> u32
+    ensures { result ≡ specs.lowest_minimum most records.now }
+{
+    let mut low = most;
+    for record in records {
+        if record.kind == SOA {
+            low = low.min(minimum(&record.rdata));
+        }
+    }
+    low
+}
+
+fn has_soa(records: &[Record]) -> bool
+    ensures { result ≡ specs.has_soa records.now }
+{
+    for record in records {
+        if record.kind == SOA {
+            return true;
+        }
+    }
+    false
+}
+
+fn record_life(now: u64, record: &Record) -> u32
+    ensures { result ≡ specs.record_life now record.now }
+{
+    let ttl = ttl_of(record.ttl);
+    if record.kind == RRSIG {
+        if record.rdata.len() < 12 {
+            return 0;
+        }
+        let original = ttl_of(four_at(&record.rdata, 4));
+        return ttl.min(original.min(until(now, four_at(&record.rdata, 8))));
+    }
+    if record.kind == NSEC || record.kind == NSEC3 {
+        return ttl.min(THREE_HOURS);
+    }
+    ttl
+}
+
+/// The last number of an SOA record.
+fn minimum(rdata: &[u8]) -> u32
+    ensures { result ≡ specs.minimum_in rdata.now }
+{
+    if rdata.len() < 4 {
+        return 0;
+    }
+    ttl_of(four_at(rdata, rdata.len() - 4))
+}
+
+fn ttl_of(ttl: u32) -> u32
+    ensures { result ≡ specs.ttl_of ttl }
+{
+    if ttl < HIGHEST_BIT { ttl } else { 0 }
+}
+
+/// The time until a signature ends, whose date has 32 bits and counts in a circle.
+fn until(now: u64, end: u32) -> u32
+    ensures { result ≡ specs.until now end }
+{
+    ttl_of(((end as u64 + ((1 << 32) - now % (1 << 32))) % (1 << 32)) as u32)
+}
+
+pub fn four_at(bytes: &[u8], at: usize) -> u32
+    requires { at + 4 ≤ length bytes.now }
+    ensures { result ≡ specs.four_at at bytes.now }
+{
+    u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}

@@ -1,0 +1,88 @@
+-- What is always true of lifetimes. Nothing here mentions the program.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌≤◌
+from Rattle.cache.specs.Items use Label, Nature
+from Rattle.cache.specs.Life use lifetime, lowest, lowest_minimum, minimum_in, missing_life, record_life
+from Rattle.cache.specs.Store use HasAt
+from Rattle.cache.types use Bogus, Failure, Insecure, MissingName, MissingType, Records, Secure, Unchecked
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from native.List use get_elem?, take
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌≡◌
+
+pub four_first : (bytes : List ℕ) {a b c d : ℕ} → get_elem? bytes 0 ≡ some a → get_elem? bytes 1 ≡ some b
+    → get_elem? bytes 2 ≡ some c → get_elem? bytes 3 ≡ some d → take 4 bytes ≡ [ a, b, c, d ]
+four_first [] is _ _ _ = absurd (cc only is)
+four_first (_ ∷ []) _ is _ _ = absurd (cc only is)
+four_first (_ ∷ _ ∷ []) _ _ is _ = absurd (cc only is)
+four_first (_ ∷ _ ∷ _ ∷ []) _ _ _ is = absurd (cc only is)
+four_first (_ ∷ _ ∷ _ ∷ _ ∷ _) one two three four = cc only (one, two, three, four)
+
+-- ---- The lifetime of data that didn't fail validation
+
+unfoldable pub by_kind : (now : ℕ) → Nature → (answers authority : List Record) → ℕ
+by_kind now Records answers authority = lowest now (lowest now 604800 answers) authority
+by_kind now MissingType answers authority = missing_life now answers authority
+by_kind now MissingName answers authority = missing_life now answers authority
+by_kind _ Failure _ _ = 0
+
+pub not_bogus : (label : Label) (nature : Nature) → ¬ (label ≡ Bogus) → {now : ℕ} {answers authority : List Record}
+    → by_kind now nature answers authority ≡ lifetime now label nature answers authority
+unfolding by_kind lifetime
+not_bogus Bogus _ fine = absurd (fine refl)
+not_bogus Secure Records _ = refl
+not_bogus Secure MissingType _ = refl
+not_bogus Secure MissingName _ = refl
+not_bogus Secure Failure _ = refl
+not_bogus Insecure Records _ = refl
+not_bogus Insecure MissingType _ = refl
+not_bogus Insecure MissingName _ = refl
+not_bogus Insecure Failure _ = refl
+not_bogus Unchecked Records _ = refl
+not_bogus Unchecked MissingType _ = refl
+not_bogus Unchecked MissingName _ = refl
+not_bogus Unchecked Failure _ = refl
+
+-- ---- The lowest of a list
+
+pub lowest_low : (now most : ℕ) (list : List Record) → lowest now most list ≤ most
+unfolding lowest
+lowest_low _ _ [] = omega
+lowest_low now most (first ∷ others) = omega (lowest_low now (min most (record_life now first)) others)
+
+pub lowest_each : (now most : ℕ) (list : List Record) (n : ℕ) (it : Record) → HasAt list n it
+    → lowest now most list ≤ record_life now it
+unfolding lowest
+lowest_each _ _ [] _ _ is = absurd (cc only is)
+lowest_each now most (first ∷ others) zero it is =
+    let same : first ≡ it = cc only is in
+    omega (lowest_low now (min most (record_life now first)) others, ap (record_life now) same)
+lowest_each now most (first ∷ others) (suc n) it is = lowest_each now (min most (record_life now first)) others n it is
+
+pub minimum_low : (most : ℕ) (list : List Record) → lowest_minimum most list ≤ most
+unfolding lowest_minimum if◌then◌else◌
+minimum_low _ [] = omega
+minimum_low most (first ∷ others) = by_bool (first.kind == 6)
+    (λ yes. rw yes (omega (minimum_low (min most (minimum_in first.rdata)) others)))
+    (λ no. rw no (minimum_low most others))
+
+pub minimum_each : (most : ℕ) (list : List Record) (n : ℕ) (it : Record) → HasAt list n it → it.kind ≡ 6
+    → lowest_minimum most list ≤ minimum_in it.rdata
+unfolding lowest_minimum if◌then◌else◌
+minimum_each _ [] _ _ is _ = absurd (cc only is)
+minimum_each most (first ∷ others) zero it is soa =
+    let same : first ≡ it = cc only is in
+    let yes : first.kind == 6 ≡ true = grind only (ap (λ r. r.kind) same, soa) in
+    rw yes (omega (minimum_low (min most (minimum_in first.rdata)) others, ap (λ r. minimum_in r.rdata) same))
+minimum_each most (first ∷ others) (suc n) it is soa =
+    minimum_each (if first.kind == 6 then min most (minimum_in first.rdata) else most) others n it is soa
+
+pub by_label : {P : Type 0} (label : Label) → (label ≡ Bogus → P) → (¬ (label ≡ Bogus) → P) → P
+by_label Bogus bogus _ = bogus refl
+by_label Secure _ other = other λ is. cc only is
+by_label Insecure _ other = other λ is. cc only is
+by_label Unchecked _ other = other λ is. cc only is
