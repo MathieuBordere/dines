@@ -1,8 +1,75 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Values
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.number.crate.needs use
+    add_multiple-words-preserved-goal, multiply-returns-goal, multiply-rows-preserved-goal
 from Rattle.number.crate.proofs.Values use
-    added, adds_nothing, adds_on, multiplies_nothing, multiplies_on
+    IsAdding, IsMultiplying, added, adds_nothing, adds_on, given_back, lent, multiplied,
+    multiplies_nothing, multiplies_on, replaced
+from Rattle.number.specs use value, weight
+from native.List use drop, length, set, take
+from std.List use ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, added, adds_nothing, adds_on, multiplies_nothing, multiplies_on)
+
+pub add_multiple-words-preserved {𝓁} : add_multiple-words-preserved-goal {𝓁}
+add_multiple-words-preserved known =
+    let old = known.args.sum.old in
+    let other = known.args.other.now in
+    let factor = known.args.factor in
+    let now = known.words in
+    let (low, high) = known.carrying_mul_add-low.result in
+    subst (λ n. IsAdding old (set now.sum now.i low) other factor n high) (sym known.i.is)
+      (adds_on old now.sum other factor now.i now.carry low high known.element-sum.is
+        known.element-other.is known.carrying_mul_add-low.ensures.value now.invariant)
+
+pub multiply-rows-preserved {𝓁} : multiply-rows-preserved-goal {𝓁}
+multiply-rows-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let product = known.rows.product in
+    let i = known.rows.i in
+    let carry = known.add_multiple-carry.result in
+    let part = known.borrow.new in
+    let before = known.index.result.old in
+    let (size, _, _) = known.rows.invariant in
+    let inside : i + length b ≤ length product =
+      omega only (size, known.rows-test.is, known.len.ensures.value) in
+    let (borrowed, count) = lent product i (length b) inside in
+    let is_before : before ≡ take (length b) (drop i product) =
+      known.index.ensures.value.0
+      ∙ ap (λ n. drop i (take (i + n) product)) known.len-2.ensures.value
+      ∙ borrowed in
+    let before_size : length before ≡ length b = ap length is_before ∙ count in
+    let same : length part ≡ length b = known.add_multiple-carry.ensures.length ∙ before_size in
+    let row : value part + carry * weight (length b)
+        ≡ value (take (length b) (drop i product)) + known.element-a.value * value b =
+      ap (λ n. value part + carry * weight n) (sym before_size)
+      ∙ known.add_multiple-carry.ensures.value
+      ∙ ap (λ l. value l + known.element-a.value * value b) is_before in
+    let after : known.borrow-index.new ≡ replaced product part i =
+      known.index.ensures.value.1
+      ∙ ap (λ n. take i (take (i + n) product) ++ known.index.result.new ++ drop (i + n) product)
+          known.len-2.ensures.value
+      ∙ ap (λ l. take i (take (i + length b) product) ++ l ++ drop (i + length b) product)
+          known.end-value
+      ∙ given_back product part i (length b) same in
+    let written : set (replaced product part i) (i + length b) carry
+        ≡ set known.borrow-index.new (i + known.len-3.result) carry =
+      ap (λ l. set l (i + length b) carry) (sym after)
+      ∙ ap (λ n. set known.borrow-index.new (i + n) carry) (sym known.len-3.ensures.value) in
+    subst (λ n. IsMultiplying a b (set known.borrow-index.new (i + known.len-3.result) carry) n)
+      (sym known.i.is)
+      (subst (λ l. IsMultiplying a b l (i + 1)) written
+        (multiplies_on a b product part i carry known.element-a.is same row known.rows.invariant))
+
+pub multiply-returns {𝓁} : multiply-returns-goal {𝓁}
+multiply-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let above : length a ≤ known.rows.i = omega only (known.rows-test.is, known.len.ensures.value) in
+    ap value known.end-product ∙ multiplied a b known.rows.product known.rows.i above known.rows.invariant

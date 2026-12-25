@@ -1,13 +1,13 @@
 -- The mathematics of the two loops. Nothing here mentions the program.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, take_next, written_next
 from Rattle.number.specs use value, weight
 from native.List use
-    drop, drop-drop, drop-set_of_lt, get_elem?, length, length-append, length-drop,
+    drop, drop-drop, drop-set_of_lt, drop-take, get_elem?, length, length-append, length-drop,
     length-replicate, length-set, length-take_of_le, replicate, set, take, take-add, take-length,
-    take-replicate, take_left
-from native.Nat use pow-add
+    take-replicate, take-take, take_left
+from native.Nat use min-eq_left, pow-add
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -122,6 +122,25 @@ multiply_step done w wb old new carry x y row step known = omega only (ap (λ n.
 abbrev pub replaced : (xs part : List ℕ) (i : ℕ) → List ℕ
 replaced xs part i = take i xs ++ part ++ drop (i + length part) xs
 
+-- `product[i..i + count]` as the program borrows it.
+pub lent : (xs : List ℕ) (i count : ℕ)
+    → i + count ≤ length xs
+    → (drop i (take (i + count) xs) ≡ take count (drop i xs))
+    × (length (take count (drop i xs)) ≡ count)
+lent xs i count inside =
+    let size : i + count - i ≡ count = omega in
+    (drop-take i (i + count) xs ∙ ap (λ n. take n (drop i xs)) size,
+      length-take_of_le count (drop i xs) (omega (length-drop i xs, inside)))
+
+pub given_back : (xs part : List ℕ) (i count : ℕ)
+    → length part ≡ count
+    → take i (take (i + count) xs) ++ part ++ drop (i + count) xs ≡ replaced xs part i
+given_back xs part i count size =
+    let front : min i (i + count) ≡ i = min-eq_left omega in
+    ap (λ l. l ++ part ++ drop (i + count) xs)
+      (take-take i (i + count) xs ∙ ap (λ n. take n xs) front)
+    ∙ ap (λ n. take i xs ++ part ++ drop (i + n) xs) (sym size)
+
 pub multiplies_on : (a b product part : List ℕ) (i carry : ℕ) {x : ℕ}
     → get_elem? a i ≡ some x
     → length part ≡ length b
@@ -162,3 +181,14 @@ multiplies_on a b product part i carry {x} at_x same row (size, _, known) =
         ∙ new_value
         ∙ multiply_step _ (weight i) _ _ _ carry x _ _ row (sym old_value ∙ known)
         ∙ ap (λ v. v * value b) (sym (value_next a i at_x)))
+
+pub multiplied : (a b product : List ℕ) (i : ℕ)
+    → length a ≤ i
+    → IsMultiplying a b product i
+    → value product ≡ value a * value b
+multiplied a b product i above (size, below, known) =
+    let last : i ≡ length a = omega (above, below) in
+    let all : i + length b ≡ length product = omega (last, size) in
+    ap value (sym (take-length product) ∙ ap (λ n. take n product) (sym all))
+    ∙ known
+    ∙ ap (λ l. value l * value b) (ap (λ n. take n a) last ∙ take-length a)
