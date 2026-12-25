@@ -1,6 +1,6 @@
 # The trial of Rattle
 
-Drafts for step 1 of [the plan](../docs/PLAN.md). They were written before Rattle's compiler was ready, so **Rattle has compiled none of this yet**, and no program is proven.
+Drafts for step 1 of [the plan](../docs/PLAN.md). Rattle compiles all of them, but **no program is proven yet**.
 
 | Folder | What it is |
 |---|---|
@@ -20,12 +20,23 @@ Drafts for step 1 of [the plan](../docs/PLAN.md). They were written before Rattl
 | Rules of SHA-256 | AnTT computes 3 known digests from them | right |
 | `curve` | AnTT with its Mathlib | accepted, with 2 axioms |
 | Logic of `sha256` | as Rust, against 301 digests | all right |
-| Logic of `speed` and `number` | as Rust, against 258 RSA-4096 and 280 P-384 tests, and 2 of our own | all right |
-| Logic of `echo` | as Rust on ARM with stand-ins for the system calls, under the frozen tests' clock | passed |
+| `speed`, and `number` with it | in Rattle on x86-64, against 260 RSA-4096 and 280 P-384 signatures, of which 2 our own | all right |
+| `echo` | in Rattle on x86-64, with `echotest` | passed |
+| `echo` under the frozen tests' clock | as Rust on ARM with stand-ins for the system calls | passed |
 
 "As Rust" means that a script removed the contracts, and Rust compiled the rest.
 
-Still to do with the compiler: compile, prove that the code meets its contracts, and run on x86-64. `proofs/Invariants.antt` and `proofs/Lib.antt` are the least certain part, because only the compiler shows the exact goals.
+## Open goals
+
+What the default tactic leaves, from the first run of the `.dev` targets:
+
+| Draft | Goals |
+|---|---|
+| `sha256` | `sha256`: `blocks-preserved`. `pad`: `fill-init`. `schedule`: `extend-preserved`, `returns`. `compress`: `returns` |
+| `number` | `add_multiple`: `words-preserved`. `multiply`: `rows-preserved`, `returns` |
+| `echo` | Has no proofs yet. `checked`, `watch`, `change` and `random` have open goals, and later functions may too |
+
+All loops have their invariant, and most goals follow from it already. Next: the open goals of `sha256`, then `number`, then `echo`.
 
 ## The group law
 
@@ -37,27 +48,41 @@ It fits. For curves y² = x³ - 3x + b, `double` computes exactly the library's 
 
 ## Speed
 
-The same algorithms in Rust on the home server (Ryzen 5 8500G), per check:
+Per check, on the home server (Ryzen 5 8500G):
 
-| | Average | Slowest |
-|---|---|---|
-| RSA-4096 | 0.15 to 0.18 ms | 0.24 ms |
-| P-384 | 0.9 ms | 1.1 ms |
+| | Rattle, average | Rattle, slowest | Same code in Rust, average |
+|---|---|---|---|
+| RSA-4096 | 0.13 to 0.15 ms | 0.18 ms | 0.15 to 0.18 ms |
+| P-384 | 0.7 ms | 1.0 ms | 0.9 ms |
+
+So Rattle is about as fast as Rust here. These are unproven builds, with only 7 valid RSA-4096 signatures.
 
 The RSA keys here have the usual exponent, 65537. A key's owner can pick one as long as the modulus, which makes a check hundreds of times slower, so exponents need a limit too.
 
-The contract allows 1 second of processor time per question, however many signatures the servers send. So the resolver has to limit its checks per question. With 60 checks in half a second, one may take 8 ms: Rattle may be about 7 times slower than Rust. The limit itself is still to be chosen.
+The contract allows 1 second of processor time per question, however many signatures the servers send. So the resolver has to limit its checks per question. The [rules](../docs/RULES.md) allow 60. At 1 ms each that is 60 ms, so speed is no obstacle.
 
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
 
 ```sh
-bazel build //sha256 //number //echo //speed
-go run ./echotest bazel-bin/echo/echo
+bazel build //speed                                      # compiles, without proofs
+bazel build --output_groups=code //sha256 //number       # the same, for libraries
+bazel run //sha256:sha256.dev                            # lists the open goals
+bazel build //sha256 //number //echo                     # proves; fails while goals are open
 go run ./vectors > vectors.txt
 bazel-bin/speed/speed < vectors.txt
 antt check curve/src/Formulas.antt
 ```
 
-The first line has never run, so names and paths may still change.
+`echo` only gets a program from Bazel once it is proven. To test it before that, from Rattle's folder:
+
+```sh
+lib=../../dines/trial/bazel-bin/external/rattle+/library
+build/rattle build --unproved --crate-name echo --output echo.bin \
+    --library-crates core,os,access,heap,global,alloc,std \
+    $(for c in core os access heap global alloc std; do echo $c=$lib/$c/$c.rti; done) \
+    echo=../../dines/trial/echo/src/main.rt,core,std
+```
+
+Then, in this folder: `go run ./echotest ../../rattle/rattle/echo.bin`.
