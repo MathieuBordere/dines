@@ -1,0 +1,46 @@
+//! What a server is asked, and so how much of a name it gets to see.
+
+use packet::{ending, labels, Name};
+
+const A: u16 = 1;
+
+/// So many steps add one label each, and after `MOST_STEPS` the full name goes out (RFC 9156, section 2.3).
+const SINGLE_STEPS: u8 = 4;
+const MOST_STEPS: u8 = 10;
+
+/// How many of the `total` labels to show next, to servers that were seen to have the last `known` ones in their zone.
+pub fn next_labels(total: usize, known: usize, steps: u8, minimise: bool) -> usize
+    ensures { result ≡ specs.next_labels total known steps minimise }
+{
+    if !minimise || steps >= MOST_STEPS || known >= total {
+        return total;
+    }
+    if steps < SINGLE_STEPS {
+        return known + 1;
+    }
+    let steps_left = (MOST_STEPS - steps) as usize;
+    known + (total - known - 1) / steps_left + 1
+}
+
+#[derive(Drop)]
+pub struct Exchange {
+    pub name: Name,
+    pub kind: u16,
+    /// Whether this is all of the name, and not one above it.
+    pub whole: bool,
+    pub labels: usize,
+    /// Whether queries may go out.
+    pub begun: bool,
+}
+
+/// What to ask next. Type A is asked for names in between, because it looks like any other query.
+pub fn next_exchange(name: &Name, kind: u16, known: usize, steps: u8, minimise: bool) -> Exchange
+    ensures { ((result.name, result.kind), result.whole) ≡ specs.next_exchange name.now kind known steps minimise }
+{
+    let total = labels(name.bytes());
+    let count = next_labels(total, known, steps, minimise);
+    if count >= total {
+        return Exchange { name: name.copy(), kind, whole: true, labels: total, begun: false };
+    }
+    Exchange { name: ending(name, count), kind: A, whole: false, labels: count, begun: false }
+}

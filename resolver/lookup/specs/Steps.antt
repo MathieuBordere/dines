@@ -1,0 +1,22 @@
+-- R7: how much of a name goes out (RFC 9156, section 2.3).
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌≤?◌
+from Rattle.packet.specs.Tree use ending, labels
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.List use List
+
+-- Servers were seen to have the last `known` labels in their zone, in `steps` steps. The first 4 steps add one label
+-- each, and the next 6 share the rest.
+unfoldable pub next_labels : (total known steps : ℕ) (minimise : Bool) → ℕ
+next_labels total known steps minimise =
+    if not minimise || 10 ≤? steps || total ≤? known then total
+    else if steps <? 4 then known + 1
+    else known + (total - known - 1) / (10 - steps) + 1
+
+-- The name and type that go out, and whether this is the full question. Names in between are asked for type A (1).
+abbrev pub shown : (name : List ℕ) (kind count : ℕ) → (List ℕ × ℕ) × Bool
+shown name kind count = if labels name ≤? count then ((name, kind), true) else ((ending name count, 1), false)
+
+abbrev pub next_exchange : (name : List ℕ) (kind known steps : ℕ) (minimise : Bool) → (List ℕ × ℕ) × Bool
+next_exchange name kind known steps minimise = shown name kind (next_labels (labels name) known steps minimise)

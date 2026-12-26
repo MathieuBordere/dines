@@ -1,0 +1,443 @@
+//! All open questions, and who waits for them.
+
+use crate::query::{Origin, Query};
+use crate::question::{End, Finished, Found, Memory, Moment, Question, Settings, Step, Turn};
+use crate::servers::Bad;
+use cache::Cache;
+use packet::Name;
+
+const MOST_QUESTIONS: usize = 500;
+const MOST_CLIENTS: usize = 4000;
+/// A question that is this old, in milliseconds, gives way to a new one when the table is full.
+const OLD: u64 = 2_000;
+
+/// What has to happen outside, in this order.
+#[derive(Drop)]
+pub struct Actions {
+    /// The tokens of sockets that aren't needed anymore.
+    pub closes: Vec<u64>,
+    /// Each needs a socket of its own, with a random port for UDP.
+    pub queries: Vec<Query>,
+    pub finished: Vec<Finished>,
+}
+
+/// Where a new client goes.
+#[derive(Clone, Copy)]
+enum Place {
+    Full,
+    /// To the clients of a question that is open already.
+    At(usize),
+    New,
+}
+
+#[derive(Drop)]
+pub struct Table {
+    settings: Settings,
+    memory: Memory,
+    questions: Vec<Question>,
+    /// Of the next query. No two are equal within centuries.
+    token: u64,
+    ghost few: { length questions ≤ 500 },
+    ghost few_clients: { length (specs.people (specs.views questions)) ≤ 4000 },
+}
+
+impl Table {
+    /// `cache_size` is in bytes.
+    pub fn new(settings: Settings, cache_size: usize) -> Table
+        ensures { (result.settings ≡ settings) × (result.questions ≡ []) }
+    {
+        let memory = Memory { cache: Cache::new(cache_size), bad: Bad::new() };
+        Table { settings, memory, questions: Vec::new(), token: 0 }
+    }
+
+    /// When to call `wake`, on the monotonic clock. `None` means that nothing is open.
+    pub fn next_timer(&self) -> Option<u64>
+        ensures { specs.IsNext self.now.questions (length self.now.questions) result }
+    {
+        let mut next: Option<u64> = None;
+        for i in 0..self.questions.len() {
+            let timer = self.questions[i].timer;
+            next = Some(match next {
+                Some(time) => time.min(timer),
+                None => timer,
+            });
+        }
+        next
+    }
+
+    /// A client asks something. Whoever calls this makes sure that the number of the client is new.
+    pub fn ask(&mut self, moment: Moment, client: u64, name: Name, kind: u16, checking_disabled: bool) -> Actions
+        ensures same { self.new.settings ≡ self.old.settings }
+        ensures asks {
+            specs.Asks moment client name kind checking_disabled self.old.settings.reach self.old.token
+              (specs.views self.old.questions) (specs.views self.new.questions) result.queries result.finished
+        }
+    {
+        let mut out = none();
+        match self.find_place(moment, &name, kind, checking_disabled, &mut out) {
+            Place::Full => {
+                out.finished.push(refused(client));
+                return out;
+            }
+            Place::At(at) => {
+                self.questions[at].asked.clients.push(client);
+                return out;
+            }
+            Place::New => {}
+        }
+        let turn = self.turn(moment);
+        let mut question = Question::new(name, kind, checking_disabled, client, moment);
+        let step = question.work(&self.settings, turn, &mut self.memory);
+        self.go_on(question, step, turn, &mut out);
+        out
+    }
+
+    /// A packet came in at the socket of a query. Over TCP, it is without the length in front.
+    pub fn arrived(&mut self, moment: Moment, origin: Origin, packet: &[u8]) -> Actions
+        ensures same { self.new.settings ≡ self.old.settings }
+        ensures moves {
+            specs.Moves (specs.views self.old.questions) (specs.views self.new.questions) self.old.settings.reach
+              (record { moment = moment; token = self.old.token; }) result.queries result.finished
+        }
+        ensures strange {
+            specs.AllStrange self.old.questions origin packet.now
+            → specs.SameViews (specs.views self.new.questions) (specs.views self.old.questions) × (self.new.memory ≡ self.old.memory)
+              × (result.queries ≡ []) × (result.finished ≡ [])
+        }
+    {
+        let mut out = none();
+        if let Some(at) = asking(&self.questions, origin.token) {
+            let turn = self.turn(moment);
+            let mut question = take_out(&mut self.questions, at);
+            let before = question.asks();
+            let step = question.hear(&origin, packet, &self.settings, turn, &mut self.memory);
+            self.go_on(question, step, turn, &mut out);
+            self.release(before, moment.now);
+        }
+        out
+    }
+
+    /// The connection of a query failed.
+    pub fn broken(&mut self, moment: Moment, token: u64) -> Actions
+        ensures same { self.new.settings ≡ self.old.settings }
+        ensures moves {
+            specs.Moves (specs.views self.old.questions) (specs.views self.new.questions) self.old.settings.reach
+              (record { moment = moment; token = self.old.token; }) result.queries result.finished
+        }
+    {
+        let mut out = none();
+        if let Some(at) = asking(&self.questions, token) {
+            let turn = self.turn(moment);
+            let mut question = take_out(&mut self.questions, at);
+            let before = question.asks();
+            let step = question.broken(token, &self.settings, turn, &mut self.memory);
+            self.go_on(question, step, turn, &mut out);
+            self.release(before, moment.now);
+        }
+        out
+    }
+
+    /// Goes on with one question whose time has come. Call it until it gives `None`.
+    pub fn wake(&mut self, moment: Moment) -> Option<Actions>
+        ensures same { self.new.settings ≡ self.old.settings }
+        ensures moves {
+            elim result [
+              | None ↦ (self.new ≡ self.old) × (specs.NoneDue moment.now self.old.questions (length self.old.questions))
+              | Some actions ↦
+                  (specs.overdue moment.now self.new.questions < specs.overdue moment.now self.old.questions)
+                  × specs.Wakes (specs.views self.old.questions) (specs.views self.new.questions) self.old.settings.reach
+                      (record { moment = moment; token = self.old.token; }) actions.queries actions.finished
+            ]
+        }
+    {
+        let at = due(&self.questions, moment.now)?;
+        let mut out = none();
+        let turn = self.turn(moment);
+        let mut question = take_out(&mut self.questions, at);
+        let before = question.asks();
+        let step = question.wake(&self.settings, turn, &mut self.memory);
+        self.go_on(question, step, turn, &mut out);
+        self.release(before, moment.now);
+        Some(out)
+    }
+
+    fn turn(&mut self, moment: Moment) -> Turn
+        ensures turn { result ≡ record { moment = moment; token = self.old.token; } }
+        ensures same { self.new ≡ record self.old { token = self.new.token } }
+    {
+        let token = self.token;
+        self.token = token.wrapping_add(1);
+        Turn { moment, token }
+    }
+
+    /// Finds a place for one more client. If there is none, an old question gives way.
+    fn find_place(&mut self, moment: Moment, name: &Name, kind: u16, checking_disabled: bool, out: &mut Actions) -> Place
+        ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
+        ensures evicts {
+            (finished : List types.question-Finished) × (out.new.finished ≡ out.old.finished ++ finished)
+            × specs.Evicts moment.now (specs.views self.old.questions) (specs.views self.new.questions) finished
+        }
+        ensures quiet { out.new.queries ≡ out.old.queries }
+        ensures place { specs.IsPlace self.new.questions name.now kind checking_disabled result }
+    {
+        match place(&self.questions, name, kind, checking_disabled) {
+            Place::Full => {}
+            found => return found,
+        }
+        self.make_room(moment, out);
+        place(&self.questions, name, kind, checking_disabled)
+    }
+
+    /// Ends the oldest question, unless it is still young.
+    fn make_room(&mut self, moment: Moment, out: &mut Actions)
+        ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
+        ensures evicts {
+            (finished : List types.question-Finished) × (out.new.finished ≡ out.old.finished ++ finished)
+            × specs.Evicts moment.now (specs.views self.old.questions) (specs.views self.new.questions) finished
+        }
+        ensures quiet { out.new.queries ≡ out.old.queries }
+    {
+        let Some(at) = oldest(&self.questions) else {
+            return;
+        };
+        if moment.now.saturating_sub(self.questions[at].asked.started) < OLD {
+            return;
+        }
+        let mut question = take_out(&mut self.questions, at);
+        let step = question.fail();
+        self.settle(question, step, moment.now, out);
+    }
+
+    /// Lets the question ask something new, unless another one is asking that already.
+    fn go_on(&mut self, question: Question, step: Step, turn: Turn, out: &mut Actions)
+        requires few { length self.old.questions < 500 }
+        requires few_clients { length (specs.people (specs.views self.old.questions)) + length question.asked.clients ≤ 4000 }
+        ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
+        ensures moves {
+            (before : List specs.Sent) → specs.Logged before question.log self.old.settings.reach turn step
+            → (queries : List types.query-Query) × (finished : List types.question-Finished)
+              × specs.Adds out.old out.new queries finished
+              × specs.GoesOn (record { asked = question.asked; sent = before; }) (specs.views self.old.questions)
+                  (specs.views self.new.questions) self.old.settings.reach turn queries finished
+        }
+        ensures quiet {
+            step ≡ types.Wait
+            → specs.Adds out.old out.new [] [] × (self.new.memory ≡ self.old.memory)
+              × specs.SameViews (specs.views self.new.questions) (specs.view question ∷ specs.views self.old.questions)
+        }
+        ensures prompt {
+            (turn.moment.now < question.asked.deadline) ⊎ specs.HasEnded step
+            → specs.overdue turn.moment.now self.new.questions ≤ specs.overdue turn.moment.now self.old.questions
+        }
+        ensures ends { specs.HasEnded step → length out.new.finished ≡ length out.old.finished + 1 }
+    {
+        let mut question = question;
+        let mut step = step;
+        if let Step::Begin = step {
+            if !question.waited && is_asked(&self.questions, question.asks()) {
+                question.wait(turn.moment.now);
+                step = Step::Wait;
+            } else {
+                question.permitted = true;
+                step = question.work(&self.settings, turn, &mut self.memory);
+            }
+        }
+        self.settle(question, step, turn.moment.now, out);
+    }
+
+    /// Puts a question back, or ends it.
+    fn settle(&mut self, question: Question, step: Step, now: u64, out: &mut Actions)
+        requires few { length self.old.questions < 500 }
+        requires few_clients { length (specs.people (specs.views self.old.questions)) + length question.asked.clients ≤ 4000 }
+        ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
+        ensures memory { self.new.memory ≡ self.old.memory }
+        ensures settles {
+            (queries : List types.query-Query) × (finished : List types.question-Finished)
+            × specs.Adds out.old out.new queries finished
+            × specs.Settles (specs.view question) step (specs.views self.old.questions) (specs.views self.new.questions)
+                queries finished
+        }
+        ensures prompt {
+            (now < question.asked.deadline) ⊎ specs.HasEnded step
+            → specs.overdue now self.new.questions ≤ specs.overdue now self.old.questions
+        }
+    {
+        let mut question = question;
+        out.closes.append(&mut question.closed);
+        // It can have more to do, such as a second exchange in the same event.
+        let is_ready = match step {
+            Step::Again | Step::Begin => true,
+            _ => false,
+        };
+        question.wake_after(now, is_ready);
+        match step {
+            Step::Ask(query) => out.queries.push(query),
+            Step::End(found) => {
+                out.finished.push(Finished { clients: question.asked.clients, found });
+                return;
+            }
+            _ => {}
+        }
+        self.questions.push(question);
+    }
+
+    /// Lets those go on that waited for this, if nobody asks it anymore.
+    fn release(&mut self, asked: Option<(Name, u16)>, now: u64)
+        ensures same {
+            (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) × (self.new.memory ≡ self.old.memory)
+        }
+        ensures views { specs.views self.new.questions ≡ specs.views self.old.questions }
+        ensures prompt { specs.overdue now self.new.questions ≤ specs.overdue now self.old.questions }
+    {
+        let Some((name, kind)) = asked else {
+            return;
+        };
+        if is_asked(&self.questions, Some((name.copy(), kind))) {
+            return;
+        }
+        hurry(&mut self.questions, &name, kind, now);
+    }
+}
+
+/// Lets those go on that wait for another question to get a reply to this.
+fn hurry(questions: &mut Vec<Question>, name: &Name, kind: u16, now: u64)
+    ensures views { specs.views questions.new ≡ specs.views questions.old }
+    ensures prompt { specs.overdue now questions.new ≤ specs.overdue now questions.old }
+{
+    for i in 0..questions.len() {
+        if questions[i].waits_for(name, kind) {
+            questions[i].hurry(now);
+        }
+    }
+}
+
+/// Takes out a question. The others may change places.
+fn take_out(questions: &mut Vec<Question>, at: usize) -> Question
+    requires { at < length questions.old }
+    ensures perm { specs.SameQuestions questions.old (result ∷ questions.new) }
+    ensures at { specs.HasAt questions.old at result }
+{
+    questions.swap_remove(at)
+}
+
+fn find(questions: &[Question], name: &Name, kind: u16, checking_disabled: bool) -> Option<usize>
+    ensures {
+        elim result [
+          | None ↦ ⊤
+          | Some at ↦
+              (it : specs.Question) × specs.HasAt questions.now at it × specs.IsFor it.asked name.now kind checking_disabled
+        ]
+    }
+{
+    for i in 0..questions.len() {
+        if questions[i].is_for(name, kind, checking_disabled) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn asking(questions: &[Question], token: u64) -> Option<usize>
+    ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length questions.now ] }
+{
+    for i in 0..questions.len() {
+        if questions[i].has_open(token) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn due(questions: &[Question], now: u64) -> Option<usize>
+    ensures {
+        elim result [
+          | None ↦ specs.NoneDue now questions.now (length questions.now)
+          | Some at ↦ (it : specs.Question) × specs.HasAt questions.now at it × (it.timer ≤ now)
+        ]
+    }
+{
+    for i in 0..questions.len() {
+        if questions[i].timer <= now {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn oldest(questions: &[Question]) -> Option<usize>
+    ensures { elim result [ None ↦ ⊤ | Some at ↦ specs.IsOldest questions.now at (length questions.now) ] }
+{
+    let mut best: Option<usize> = None;
+    for i in 0..questions.len() {
+        let is_older = match best {
+            Some(other) => questions[i].asked.started < questions[other].asked.started,
+            None => true,
+        };
+        if is_older {
+            best = Some(i);
+        }
+    }
+    best
+}
+
+/// Whether a question is waiting for a reply to this.
+fn is_asked(questions: &[Question], asked: Option<(Name, u16)>) -> bool {
+    let Some((name, kind)) = asked else {
+        return false;
+    };
+    for question in questions {
+        if question.is_asking(&name, kind) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where one more client fits, if there is a place now.
+fn place(questions: &[Question], name: &Name, kind: u16, checking_disabled: bool) -> Place
+    ensures { specs.IsPlace questions.now name.now kind checking_disabled result }
+{
+    let same = find(questions, name, kind, checking_disabled);
+    if !has_place(questions, same.is_none()) {
+        return Place::Full;
+    }
+    match same {
+        Some(at) => Place::At(at),
+        None => Place::New,
+    }
+}
+
+/// Whether one more client fits, and also one more question if it `is_new`.
+fn has_place(questions: &[Question], is_new: bool) -> bool
+    ensures {
+        result ≡ true
+        → (length (specs.people (specs.views questions.now)) < 4000) × (is_new ≡ true → length questions.now < 500)
+    }
+{
+    if is_new && questions.len() >= MOST_QUESTIONS {
+        return false;
+    }
+    let mut left = MOST_CLIENTS;
+    for question in questions {
+        let count = question.asked.clients.len();
+        if count >= left {
+            return false;
+        }
+        left -= count;
+    }
+    true
+}
+
+fn none() -> Actions
+    ensures { (result.closes ≡ []) × (result.queries ≡ []) × (result.finished ≡ []) }
+{
+    Actions { closes: Vec::new(), queries: Vec::new(), finished: Vec::new() }
+}
+
+fn refused(client: u64) -> Finished
+    ensures { result.clients ≡ [ client ] }
+{
+    let mut clients = Vec::new();
+    clients.push(client);
+    Finished { clients, found: Found { end: End::Failure, answers: Vec::new(), authority: Vec::new() } }
+}

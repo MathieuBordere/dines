@@ -1,0 +1,213 @@
+-- Taking questions out of a list and putting them back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use swap_remove
+from Rattle.lookup.specs.Queries use HasAt
+from Rattle.lookup.specs.Questions use Question, Same
+from Rattle.lookup.specs.Tables use View, overdue, people, view, views
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌
+from native.List use get_or, length, length-append, set, take
+from std.Bool use Bool, false, true
+from std.List use List, Permᴰ, [], append-nil, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub inside : (list : List A) {i : ℕ} {x : A} → HasAt list i x → i < length list
+  inside [] never = absurd (cc only never)
+  inside (_ ∷ _) {i = zero} _ = omega
+  inside (_ ∷ others) {i = suc i} has = omega (inside others has)
+
+  pub same_some : {x y : A} → some x ≡ some y → x ≡ y
+  same_some is = cc only is
+
+  swapped : (a b : A) {left right : List A} → Permᴰ left (b ∷ right) → Permᴰ (a ∷ left) (b ∷ a ∷ right)
+  swapped a b moves = Permᴰ.trans (Permᴰ.cons refl moves) (Permᴰ.swap refl refl)
+
+  -- The last element takes the place of the one that leaves.
+  last_moves : (front : List A) (last : A) (i : ℕ) (x : A) → HasAt (front ++ [ last ]) i x
+      → Permᴰ (front ++ [ last ]) (x ∷ set front i last)
+  last_moves [] last zero x has = Permᴰ.cons (same_some has) Permᴰ.nil
+  last_moves [] last (suc _) x never = absurd (cc only never)
+  last_moves (first ∷ others) last zero x has =
+      Permᴰ.cons (same_some has) (subst (Permᴰ (others ++ [ last ])) (ap (λ l. last ∷ l) (append-nil others))
+        (Permᴰ.middle last others []))
+  last_moves (first ∷ others) last (suc i) x has = swapped first x (last_moves others last i x has)
+
+  set_last : (front : List A) (last : A) (i : ℕ) (x : A) → swap_remove (front ++ [ last ]) i x ≡ set front i last
+  set_last front last i x =
+      ap (λ n. take n (set (front ++ [ last ]) i (get_or (front ++ [ last ]) n x))) (one_less front)
+      ∙ ap (λ y. take (length front) (set (front ++ [ last ]) i y)) (at_end front) ∙ without_last front i
+    where
+      one_less : (front : List A) → length (front ++ [ last ]) - 1 ≡ length front
+      one_less front = omega (length-append front [ last ])
+
+      at_end : (front : List A) → get_or (front ++ [ last ]) (length front) x ≡ last
+      at_end [] = refl
+      at_end (_ ∷ others) = at_end others
+
+      all_before : (front : List A) → take (length front) (front ++ [ last ]) ≡ front
+      all_before [] = refl
+      all_before (first ∷ others) = ap (λ l. first ∷ l) (all_before others)
+
+      without_last : (front : List A) (i : ℕ) → take (length front) (set (front ++ [ last ]) i last) ≡ set front i last
+      without_last [] _ = refl
+      without_last (_ ∷ others) zero = ap (λ l. last ∷ l) (all_before others)
+      without_last (first ∷ others) (suc i) = ap (λ l. first ∷ l) (without_last others i)
+
+  ends : (first : A) (others : List A) → (front : List A) × (last : A) × (first ∷ others ≡ front ++ [ last ])
+  ends first [] = ([], first, refl)
+  ends first (second ∷ others) =
+      let (front, last, is) = ends second others in
+      (first ∷ front, last, ap (λ l. first ∷ l) is)
+
+  pub taken : (list : List A) (i : ℕ) (x : A) → HasAt list i x → Permᴰ list (x ∷ swap_remove list i x)
+  taken [] _ _ never = absurd (cc only never)
+  taken (first ∷ others) i x has =
+      let (front, last, is) = ends first others in
+      subst (λ l. Permᴰ l (x ∷ swap_remove l i x)) (sym is)
+        (subst (λ l. Permᴰ (front ++ [ last ]) (x ∷ l)) (sym (set_last front last i x))
+          (last_moves front last i x (subst (λ l. HasAt l i x) is has)))
+
+  -- What `set` does to a list is to change one element.
+  pub changed : (list : List A) (i : ℕ) {x : A} → HasAt list i x
+      → (others : List A) × Permᴰ list (x ∷ others) × ((y : A) → Permᴰ (set list i y) (y ∷ others))
+  changed [] _ never = absurd (cc only never)
+  changed (first ∷ others) zero has =
+      (others, Permᴰ.cons (same_some has) (Permᴰ.refl others), λ y. Permᴰ.refl (y ∷ others))
+  changed (first ∷ others) (suc i) {x} has =
+      let (rest, before, after) = changed others i has in
+      (first ∷ rest, swapped first x before, λ y. swapped first y (after y))
+
+  parts_swap : (a b rest : List A) → Permᴰ (a ++ (b ++ rest)) (b ++ (a ++ rest))
+  parts_swap a [] rest = Permᴰ.refl (a ++ rest)
+  parts_swap a (x ∷ b) rest = Permᴰ.trans (Permᴰ.middle x a (b ++ rest)) (Permᴰ.cons refl (parts_swap a b rest))
+
+  pub same_length : {one other : List A} → Permᴰ one other → length one ≡ length other
+  same_length Permᴰ.nil = refl
+  same_length (Permᴰ.cons _ moves) = ap suc (same_length moves)
+  same_length (Permᴰ.swap _ _) = refl
+  same_length (Permᴰ.trans first second) = same_length first ∙ same_length second
+
+-- ---- Clients
+
+pub same_people : {one other : List View} → Permᴰ one other → Permᴰ (people one) (people other)
+unfolding people
+same_people Permᴰ.nil = Permᴰ.nil
+same_people (Permᴰ.cons {a} {l₁} {l₂} is moves) =
+    subst (λ x. Permᴰ (a.asked.clients ++ people l₁) (x.asked.clients ++ people l₂)) is
+      (Permᴰ.append_left a.asked.clients (same_people moves))
+same_people (Permᴰ.swap {a} {b} {l} first second) =
+    subst (λ x. Permᴰ (a.asked.clients ++ (b.asked.clients ++ people l)) (x.asked.clients ++ (_ ++ people l))) second
+      (subst (λ x. Permᴰ (a.asked.clients ++ (b.asked.clients ++ people l)) (b.asked.clients ++ (x.asked.clients ++ people l)))
+        first (parts_swap a.asked.clients b.asked.clients (people l)))
+same_people (Permᴰ.trans first second) = Permᴰ.trans (same_people first) (same_people second)
+
+-- ---- Timers
+
+count : (is_due : Bool) → ℕ → ℕ
+count is_due others = if is_due then suc others else others
+
+both : (one other : Bool) (n : ℕ) → count one (count other n) ≡ count other (count one n)
+unfolding if◌then◌else◌ count
+both true true _ = refl
+both true false _ = refl
+both false true _ = refl
+both false false _ = refl
+
+pub same_overdue : (now : ℕ) {one other : List Question} → Permᴰ one other → overdue now one ≡ overdue now other
+unfolding overdue count
+same_overdue now Permᴰ.nil = refl
+same_overdue now (Permᴰ.cons is moves) = λ i. count ((is i).timer ≤? now) (same_overdue now moves i)
+same_overdue now (Permᴰ.swap {a} {b} {l} first second) =
+    both (a.timer ≤? now) (b.timer ≤? now) (overdue now l)
+    ∙ λ i. count ((second i).timer ≤? now) (count ((first i).timer ≤? now) (overdue now l))
+same_overdue now (Permᴰ.trans first second) = same_overdue now first ∙ same_overdue now second
+
+pub is_due : (now : ℕ) (one : Question) (others : List Question) → one.timer ≤ now
+    → overdue now (one ∷ others) ≡ suc (overdue now others)
+unfolding overdue if◌then◌else◌
+is_due now one others due = grind_qf
+
+pub not_due : (now : ℕ) (one : Question) (others : List Question) → now < one.timer
+    → overdue now (one ∷ others) ≡ overdue now others
+unfolding overdue if◌then◌else◌
+not_due now one others early = grind_qf
+
+-- ---- One question changes its timer
+
+pub set_views : (list : List Question) (i : ℕ) (x y : Question) → HasAt list i x → view y ≡ view x
+    → views (set list i y) ≡ views list
+set_views [] _ _ _ _ _ = refl
+set_views (_ ∷ others) zero _ _ has is = ap (λ v. v ∷ views others) (is ∙ ap view (sym (same_some has)))
+set_views (first ∷ others) (suc i) x y has is = ap (λ l. view first ∷ l) (set_views others i x y has is)
+
+pub set_overdue : (now : ℕ) (list : List Question) (i : ℕ) (x y : Question) → HasAt list i x
+    → (now < x.timer → now < y.timer) → overdue now (set list i y) ≤ overdue now list
+unfolding overdue if◌then◌else◌
+set_overdue now [] _ _ _ _ _ = omega
+set_overdue now (first ∷ others) zero x y has early =
+    let same : first.timer ≡ x.timer = ap (λ q. q.timer) (same_some has) in
+    grind_qf
+set_overdue now (first ∷ others) (suc i) x y has early =
+    go (first.timer ≤? now) (set_overdue now others i x y has early)
+  where
+    go : (due : Bool) {a b : ℕ} → a ≤ b → (if due then suc a else a) ≤ (if due then suc b else b)
+    go true less = omega less
+    go false less = less
+
+-- ---- Questions go in and out
+
+pub same_view : (before after : Question) → Same before after → view after ≡ view before
+same_view _ _ (asked, log) = λ i. record { asked = asked i; sent = log i }
+
+pub put_back : (others new : List Question) (one : Question) {it : View} → new ≡ others ++ [ one ] → view one ≡ it
+    → Permᴰ (views new) (it ∷ views others)
+put_back others new one is same =
+    subst (λ l. Permᴰ (views l) _) (sym is)
+      (subst (λ v. Permᴰ (views (others ++ [ one ])) (v ∷ views others)) same
+        (Permᴰ.map view (Permᴰ.append_comm others [ one ])))
+
+pub put_back_early : (now : ℕ) (others new : List Question) (one : Question) → new ≡ others ++ [ one ] → now < one.timer
+    → overdue now new ≡ overdue now others
+put_back_early now others new one is early =
+    ap (overdue now) is ∙ same_overdue now (Permᴰ.append_comm others [ one ]) ∙ not_due now one others early
+
+abbrev pub Fits : List View → Type 0
+Fits list = (length list ≤ 500) × (length (people list) ≤ 4000)
+
+pub length_views : (list : List Question) → length (views list) ≡ length list
+length_views [] = refl
+length_views (_ ∷ others) = ap suc (length_views others)
+
+-- With one question less there is room for it.
+pub room : {all left : List View} {one : View} → Permᴰ all (one ∷ left) → Fits all
+    → (length left < 500) × (length (people left) + length one.asked.clients ≤ 4000)
+unfolding people
+room {left} {one} moves (few, few_clients) =
+    (omega (few, same_length moves),
+      omega (few_clients, same_length (same_people moves), length-append one.asked.clients (people left)))
+
+-- And with that room it fits again.
+pub fits : {all left : List View} {one : View} → Permᴰ all (one ∷ left)
+    → (length left < 500) × (length (people left) + length one.asked.clients ≤ 4000) → Fits all
+unfolding people
+fits {left} {one} moves (few, few_clients) =
+    (omega (few, same_length moves),
+      omega (few_clients, same_length (same_people moves), length-append one.asked.clients (people left)))
+
+pub view_at : (list : List Question) (i : ℕ) (other : View) → HasAt (views list) i other
+    → (one : Question) × HasAt list i one × (view one ≡ other)
+view_at [] _ _ never = absurd (cc only never)
+view_at (first ∷ _) zero _ has = (first, refl, same_some has)
+view_at (_ ∷ others) (suc i) other has = view_at others i other has
+
+-- One client more still fits.
+pub still_fits : {all new others : List View} {one next : View} → Permᴰ all (one ∷ others) → Permᴰ new (next ∷ others)
+    → length all ≤ 500 → length (people all) < 4000 → length next.asked.clients ≡ length one.asked.clients + 1 → Fits new
+unfolding people
+still_fits {others = others} {one = one} {next = next} before after few few_clients one_more =
+    (omega (few, same_length before, same_length after),
+      omega (few_clients, one_more, same_length (same_people before), same_length (same_people after),
+        length-append one.asked.clients (people others), length-append next.asked.clients (people others)))

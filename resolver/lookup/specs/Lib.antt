@@ -1,0 +1,9 @@
+-- What asking name servers means. `docs/RULES.md` has the same in plain language, as R1 and R6 to R10.
+pub mod Steps
+pub mod Queries
+pub mod Questions
+pub mod Tables
+pub from Steps use *
+pub from Queries use *
+pub from Questions use *
+pub from Tables use *

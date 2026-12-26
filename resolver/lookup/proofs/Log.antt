@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Log {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.lookup.crate.needs {𝓁} as needs
+from Rattle.lookup.crate.proofs.Logs use goes_out, no_queries
+from Rattle.lookup.specs.Queries use IsLog, Sent, is_equal, is_full, times
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from native.List use length
+from Prim.Native.Nat use suc, ℕ, ◌<◌
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub log-impl-Log-new-invariant_of-result : needs.log-impl-Log-new-invariant_of-result-goal
+log-impl-Log-new-invariant_of-result known = record { sound = subst IsLog (sym known.new.ensures.value) no_queries }
+
+-- What the loop has done for the first query that is left.
+mod _ {all left : List Sent} {one it : Sent} (is : all ≡ one ∷ left) where
+  counted : is_equal one it ≡ true → times all it ≡ suc (times left it)
+  unfolding times if◌then◌else◌
+  counted same = ap (λ l. times l it) is ∙ ap (λ b. if b then suc (times left it) else times left it) same
+
+  skipped : is_equal one it ≡ false → times all it ≡ times left it
+  unfolding times if◌then◌else◌
+  skipped other = ap (λ l. times l it) is ∙ ap (λ b. if b then suc (times left it) else times left it) other
+
+pub log-times-overflow_add-count : needs.log-times-overflow_add-count-goal
+log-times-overflow_add-count known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    omega (ap length left, known.loop-one.invariant.1, known.ranges.sent-length)
+
+pub log-times-loop-one-preserved : needs.log-times-loop-one-preserved-goal
+log-times-loop-one-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (all, short) = known.loop-one.invariant in
+    elim known.if-is_equal.branch [
+      | inl way ↦ (omega (all, counted left (sym known.is_equal.ensures.value ∙ way.if-is_equal.is), way.count.is, way.count-is),
+          omega (short, ap length left, way.count.is, way.count-is))
+      | inr way ↦ (omega (all, skipped left (sym known.is_equal.ensures.value ∙ way.if-is_equal.is), way.count-is),
+          omega (short, ap length left, way.count-is))
+    ]
+
+pub log-times-returns : needs.log-times-returns-goal
+unfolding times
+log-times-returns known =
+    let done = rw known.in-None.is at known.next.ensures.value.lower in
+    omega (known.loop-one.invariant.0, ap (λ l. times l (record {
+      address = known.args.address; name = known.args.name.now; kind = known.args.kind; tcp = known.args.tcp;
+    })) done.0)
+
+-- What `allow` found out is what one more query needs.
+goes_on : {sent slice new : List Sent} {it copy : Sent} {n : ℕ} → IsLog sent → slice ≡ sent → n ≡ times slice it → n < 3
+    → is_full sent ≡ false → new ≡ sent ++ [ copy ] → copy ≡ it → IsLog new
+goes_on {sent} {it = it} log same count few short is copied =
+    let still_few : times sent it < 3 = omega (few, count, ap (λ l. times l it) same) in
+    subst IsLog (sym (is ∙ ap (λ x. sent ++ [ x ]) copied)) (goes_out sent it log (grind only short) still_few)
+
+pub log-impl-Log-allow-invariant_of-self : needs.log-impl-Log-allow-invariant_of-self-goal
+log-impl-Log-allow-invariant_of-self known =
+    record { sound = goes_on {it = record {
+      address = known.args.address; name = known.args.name.now; kind = known.args.kind; tcp = known.args.tcp;
+    }} known.invariant_of-self.sound known.deref.ensures.value known.times-times.ensures.value known.if-times-ge3.is
+      (ap is_full (sym known.fields_of-self.is) ∙ sym known.is_full.ensures.value ∙ known.if-is_full.is)
+      known.push.ensures.value (ap (λ name. record {
+        address = known.args.address; name = name; kind = known.args.kind; tcp = known.args.tcp;
+      }) known.copy.ensures.value); }
+
+pub log-impl-Log-allow-returns-clause-sound : needs.log-impl-Log-allow-returns-clause-sound-goal
+log-impl-Log-allow-returns-clause-sound known =
+    subst IsLog (sym known.end-self) (goes_on {it = record {
+      address = known.args.address; name = known.args.name.now; kind = known.args.kind; tcp = known.args.tcp;
+    }} known.invariant_of-self.sound known.deref.ensures.value known.times-times.ensures.value known.if-times-ge3.is
+      (ap is_full (sym known.fields_of-self.is) ∙ sym known.is_full.ensures.value ∙ known.if-is_full.is)
+      known.push.ensures.value (ap (λ name. record {
+        address = known.args.address; name = name; kind = known.args.kind; tcp = known.args.tcp;
+      }) known.copy.ensures.value))

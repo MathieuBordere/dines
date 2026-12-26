@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Question {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.lookup.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.lookup.specs.Queries use HasAt
+from Rattle.lookup.types use servers-Server as Server
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- An index that `choose` gives is inside.
+inside : {servers list : List Server} {chosen : Option ℕ} {at : ℕ}
+    → elim chosen [ none ↦ Unit | some found ↦ (it : Server) × HasAt servers found it × (it.turns < 3) ]
+    → chosen ≡ some at → list ≡ servers → at < length list
+inside {servers} found is same =
+    let (it, has, _) = rw is at found in
+    subst (λ l. _ < length l) (sym same) (within servers has)
+  where
+    within : (servers : List Server) {at : ℕ} {it : Server} → get_elem? servers at ≡ some it → at < length servers
+    within [] never = absurd (cc only never)
+    within (_ ∷ _) {at = zero} _ = omega
+    within (_ ∷ others) {at = suc at} has = omega (within others has)
+
+pub question-impl-Question-next_server-in_bounds-value : needs.question-impl-Question-next_server-in_bounds-value-goal
+question-impl-Question-next_server-in_bounds-value known =
+    inside known.choose-chosen.ensures.value known.in-Some.is (known.deref-in-Some.ensures.value ∙ sym known.deref.ensures.value)
+
+pub question-impl-Question-next_server-in_bounds-value-2 : needs.question-impl-Question-next_server-in_bounds-value-2-goal
+question-impl-Question-next_server-in_bounds-value-2 known =
+    inside known.choose-chosen.ensures.value known.in-Some-chosen.is (known.deref_mut.ensures.before ∙ sym known.deref.ensures.value)
+
+pub question-impl-Question-next_server-send-requires : needs.question-impl-Question-next_server-send-requires-goal
+question-impl-Question-next_server-send-requires known =
+    let before = inside known.choose-chosen.ensures.value known.in-Some-chosen.is (known.deref_mut.ensures.before ∙ sym known.deref.ensures.value) in
+    omega (before, known.deref_mut.range-last_length, ap length known.deref_mut.ensures.after)

@@ -1,0 +1,186 @@
+//! Runs `lookup` for `lookuptest`, which plays the internet and the clocks.
+//!
+//! Every message on standard input and output has its size in front, in 4 bytes. The first one has the settings: a byte
+//! each for private servers, IPv4, IPv6 and minimising, the size of the cache in 8 bytes, and the root servers. Each
+//! other one is an event: a letter, the monotonic clock in milliseconds, the calendar in seconds and a random number, in
+//! 8 bytes each, and then:
+//!
+//! - `Q`: the number of a client in 8 bytes, a byte for the CD flag, and a packet with the question
+//! - `P`: a packet for the socket in 8 bytes, a byte for TCP, the port in 2 bytes, the address, and the packet
+//! - `B`: the socket whose connection broke
+//! - `W`: a timer
+//!
+//! Addresses and packets have their size in front. The reply has the next timer in 8 bytes, then a list of sockets to
+//! close, one of queries and one of answers, each with its length in 4 bytes.
+
+#![targets("x86_64-linux")]
+
+use lookup::{Actions, End, Moment, Origin, Settings, Table};
+use packet::{message, write, Message, Record};
+use resolve::{Address, Reach};
+use std::io::{self, Read, Write};
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = io::stdin();
+    let Some(first) = next(&mut input) else {
+        stop("no settings");
+    };
+    let Some(mut table) = open(&first) else {
+        stop("damaged settings");
+    };
+    loop {
+        let Some(event) = next(&mut input) else {
+            return;
+        };
+        let Some(actions) = handle(&mut table, &event) else {
+            stop("a damaged event");
+        };
+        let mut out = Vec::new();
+        out.extend_from_slice(&table.next_timer().unwrap_or(u64::MAX).to_be_bytes());
+        show(actions, &mut out);
+        let mut whole = Vec::new();
+        part(&out, &mut whole);
+        let mut output = io::stdout();
+        if output.write_all(&whole).is_err() || output.flush().is_err() {
+            stop("can't write the output");
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+fn stop(why: &str) -> ! {
+    eprintln!("lookupshow: {why}");
+    std::process::exit(1)
+}
+
+#[unconfined]
+#[partial]
+fn next(input: &mut io::Stdin) -> Option<Vec<u8>> {
+    let mut size = [0; 4];
+    if input.read_exact(&mut size).is_err() {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.resize(u32::from_be_bytes(size) as usize, 0);
+    if input.read_exact(&mut out).is_err() {
+        return None;
+    }
+    Some(out)
+}
+
+fn open(input: &[u8]) -> Option<Table> {
+    let private = *input.first()? != 0;
+    let four = *input.get(1)? != 0;
+    let six = *input.get(2)? != 0;
+    let minimise = *input.get(3)? != 0;
+    let (size, rest) = number(input.get(4..)?)?;
+    let mut rest = rest;
+    let mut roots = Vec::new();
+    while !rest.is_empty() {
+        let (address, more) = take(rest)?;
+        roots.push(Address::new(address)?);
+        rest = more;
+    }
+    Some(Table::new(Settings { reach: Reach { roots, private, four, six }, minimise }, size as usize))
+}
+
+fn handle(table: &mut Table, event: &[u8]) -> Option<Actions> {
+    let letter = *event.first()?;
+    let (now, rest) = number(event.get(1..)?)?;
+    let (calendar, rest) = number(rest)?;
+    let (random, rest) = number(rest)?;
+    let moment = Moment { now, calendar, random };
+    if letter == b'W' {
+        return Some(match table.wake(moment) {
+            Some(actions) => actions,
+            None => Actions { closes: Vec::new(), queries: Vec::new(), finished: Vec::new() },
+        });
+    }
+    let (id, rest) = number(rest)?;
+    if letter == b'B' {
+        return Some(table.broken(moment, id));
+    }
+    let flag = *rest.first()? != 0;
+    let rest = rest.get(1..)?;
+    if letter == b'Q' {
+        let (packet, _) = take(rest)?;
+        let asked = message(packet)?;
+        let question = asked.questions.first()?;
+        return Some(table.ask(moment, id, question.owner.copy(), question.kind, flag));
+    }
+    let port = u16::from_be_bytes([*rest.first()?, *rest.get(1)?]);
+    let (address, rest) = take(rest.get(2..)?)?;
+    let (packet, _) = take(rest)?;
+    let origin = Origin { token: id, address: Address::new(address)?, port, tcp: flag };
+    Some(table.arrived(moment, origin, packet))
+}
+
+fn show(actions: Actions, out: &mut Vec<u8>) {
+    size(actions.closes.len(), out);
+    for token in &actions.closes {
+        out.extend_from_slice(&token.to_be_bytes());
+    }
+    size(actions.queries.len(), out);
+    for query in &actions.queries {
+        out.extend_from_slice(&query.token.to_be_bytes());
+        out.push(query.tcp as u8);
+        out.extend_from_slice(&query.address.number.to_be_bytes());
+        part(&query.packet, out);
+    }
+    size(actions.finished.len(), out);
+    for done in actions.finished {
+        size(done.clients.len(), out);
+        for client in &done.clients {
+            out.extend_from_slice(&client.to_be_bytes());
+        }
+        let code = match done.found.end {
+            End::Records | End::MissingType => 0,
+            End::Failure => 2,
+            End::MissingName => 3,
+            End::TooLong => 6,
+        };
+        part(&packet(code, done.found.answers, done.found.authority), out);
+    }
+}
+
+fn packet(code: u16, answers: Vec<Record>, authority: Vec<Record>) -> Vec<u8> {
+    let reply = Message { id: 0, flags: 0x8080 | code, questions: Vec::new(), answers, authority, additional: Vec::new() };
+    match write(&reply) {
+        Some(packet) => packet,
+        None => Vec::new(),
+    }
+}
+
+/// The low 4 bytes of a size, which is far below 4 GB here.
+fn size(size: usize, out: &mut Vec<u8>) {
+    out.extend_from_slice(&size.to_be_bytes()[4..]);
+}
+
+fn part(data: &[u8], out: &mut Vec<u8>) {
+    size(data.len(), out);
+    out.extend_from_slice(data);
+}
+
+fn number(input: &[u8]) -> Option<(u64, &[u8])> {
+    if input.len() < 8 {
+        return None;
+    }
+    let number = u64::from_be_bytes([input[0], input[1], input[2], input[3], input[4], input[5], input[6], input[7]]);
+    Some((number, &input[8..]))
+}
+
+/// Bytes after their number in 4 bytes, and what follows them.
+fn take(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    if input.len() < 4 {
+        return None;
+    }
+    let size = u32::from_be_bytes([input[0], input[1], input[2], input[3]]) as usize;
+    let rest = &input[4..];
+    if rest.len() < size {
+        return None;
+    }
+    Some((&rest[..size], &rest[size..]))
+}

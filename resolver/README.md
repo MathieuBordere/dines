@@ -12,9 +12,12 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `storetest` | Go program that tests that memory |
 | `cacheshow` | Runs steps on the whole cache, for the next one |
 | `cachetest` | Go program that tests the rules |
-| `resolve` | Finds answers by asking name servers. So far it understands replies, addresses and special names |
+| `resolve` | Understands replies, addresses and special names |
 | `replyshow` | Prints what `resolve` makes of those, for the next one |
 | `replytest` | Go program that tests `resolve` |
+| `lookup` | Finds answers by asking name servers, by [this design](lookup/DESIGN.md) |
+| `lookupshow` | Runs `lookup` on events, for the next one |
+| `lookuptest` | Go tests of `lookup` with simulated time and servers |
 
 ## Packets
 
@@ -83,20 +86,20 @@ All of it ends without a panic, and the proofs have no axioms.
 
 **Tested:** `storetest` compares random steps on stores of many sizes with a plain list, and tries the longest keys and long values. With `-speed`, it measures a store of 16 MB with 40-byte values: about 10 µs for adding one entry and 1 µs for finding one, on the computer where it was written.
 
-## Resolving
+## Understanding replies
 
-This part isn't finished: nothing sends queries yet. `said` tells what a reply says about a name: records, an alias, a referral, that the name or type is missing, or nothing useful. `is_reply` compares a reply with its query, `may_ask` judges an address, and `special` a name.
+`said` tells what a reply says about a name: records, an alias, a referral, that the name or type is missing, or nothing useful. `is_reply` compares a reply with its query, `may_ask` judges an address, and `special` a name.
 
 **Proven:** these functions do exactly what [`specs`](resolve/specs) define, end without a panic, and use no axioms. [`Rules.antt`](resolve/proofs/Rules.antt) derives from those contracts:
 
-- **R1:** ID, name, type and class match, and the packet is marked as a reply to an ordinary query, with exactly one question.
+- **R1,** except addresses and ports: ID, name, type and class match, and the packet is marked as a reply to an ordinary query, with exactly one question.
 - **R2, R4:** every record that `said` gives was in the reply, has class IN, and is at or below the zone. Records given as an answer have the name and type that were asked, or are signatures of that type. They only come from a reply without an error, except when an alias itself was asked for.
 - **R3:** a referral leads to a zone below the current one, at or above the name. For DS records it is above the name. Its servers are NS records of that zone.
 - **R5:** if a DNAME record above the name counts, only that decides where the alias leads.
 - **R6:** if `may_ask` allows an address, it is a root server, or it is on no list of forbidden addresses. `::ffff:a.b.c.d` is the same address as `a.b.c.d`.
 - **R10:** `special` recognises every name at or below `localhost`, `invalid`, `onion`, or a reverse zone of a private IPv4 network (RFC 6303, section 4.1).
 
-**Not proven:** the addresses and ports of R1, and everything about sending: R7 to R9, and that nobody forgets to call these functions. That comes with the rest of this part.
+**Not proven here:** what the next part has to do with these results.
 
 **Tested:** `replytest` compares random replies with a model in Go that was written from the rules, and has cases with fixed results for each rule above, among them both ends of every range of addresses. With `-speed`, it measures a reply with 1,300 servers and as many addresses: about 0.6 ms, on the computer where it was written.
 
@@ -110,6 +113,34 @@ This part isn't finished: nothing sends queries yet. `said` tells what a reply s
 - **For DS records, a referral to the name itself doesn't count,** because the parent knows them (RFC 4035, section 3.1.4.1).
 - **Only codes 0, 3 and 6 are read further.** Any other code, with its high bits from the OPT record, is a failure of the server.
 
+## Sending queries
+
+`Table` keeps the open questions. Each event goes to one of four functions: `ask`, `arrived`, `broken` or `wake`. They return which sockets to close, which queries to send, and which clients get an answer. Until validation exists, everything counts as insecure.
+
+**Proven:** these functions end without a panic, do what [`specs`](lookup/specs) say, and use no axioms. [`Rules.antt`](lookup/proofs/Rules.antt) derives from those contracts:
+
+- **R1:** a packet only counts as a reply if it came from port 53 of the address that was asked, over the same protocol, to the socket of that query, and if its content matches as above. A packet that doesn't fit an open UDP query changes no question, sends nothing, and leaves the cache as it was.
+- **R6, R10:** every query goes to an address that `may_ask` allows, and none asks for a special name.
+- **R7:** `next_exchange` decides what servers see. For the first 4 steps of a descent, that is one label more than lies in their zone.
+- **R8:** in any run of events, each client that asked either still waits or got exactly one answer. A question ends when its 13 seconds are over and `wake` is called. `next_timer` is never later than that, and calling `wake` until it gives `None` ends.
+- **R9:** a question never sends more than 150 queries, nor the same one to an address more than 3 times over UDP and 3 times over TCP.
+- **N4:** at most 500 questions are open, with 4,000 clients and 4 queries each. Only the oldest question gives way, and only if it is over 2 seconds old.
+
+Each query has the ID that comes from the random bytes of its event (N3), and one ordinary question.
+
+**Not proven:**
+
+- That an existing answer is found, and that an answer has the right records.
+- For R7, that a server's reply showed that a name lies in its zone before it sees more of the name.
+- That the cache only gets what `said` gave, and that each socket is closed.
+- What the caller has to do: give each query a new socket with a random port, pass on every event with the right time, call `wake` when `next_timer` says so, and give each client a new number.
+
+**Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need validation or the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed.
+
+**Speed:** the costliest event that we measured takes 3.6 ms, for a reply with 2,200 addresses, on the computer where it was written.
+
+**Choices that the rules leave open** are in [the design](lookup/DESIGN.md).
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
@@ -121,4 +152,5 @@ go run ./packettest bazel-bin/show/show
 go run ./storetest bazel-bin/storeshow/storeshow
 go run ./cachetest bazel-bin/cacheshow/cacheshow
 go run ./replytest bazel-bin/replyshow/replyshow
+go test ./lookuptest -show $PWD/bazel-bin/lookupshow/lookupshow
 ```

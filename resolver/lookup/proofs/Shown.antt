@@ -1,0 +1,21 @@
+-- What `next_exchange` chooses.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.lookup.specs.Steps use shown
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌
+from Rattle.packet.specs.Tree use ending, labels
+from std.Bool use false, true
+from std.List use List
+from std.Path use ap, ◌≡◌
+
+pub all_shown : (name : List ℕ) (kind count : ℕ) → labels name ≤ count → shown name kind count ≡ ((name, kind), true)
+unfolding if◌then◌else◌
+all_shown name kind count all =
+    let test : (labels name ≤? count) ≡ true = grind_qf in
+    ap (λ b. if b then ((name, kind), true) else ((ending name count, 1), false)) test
+
+pub some_shown : (name : List ℕ) (kind count : ℕ) → count < labels name
+    → shown name kind count ≡ ((ending name count, 1), false)
+unfolding if◌then◌else◌
+some_shown name kind count fewer =
+    let test : (labels name ≤? count) ≡ false = grind_qf in
+    ap (λ b. if b then ((name, kind), true) else ((ending name count, 1), false)) test

@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌
+from Rattle.lookup.crate.given use log-times-given, question-impl-Question-work-given, servers-choose-given, table-due-given, table-has_place-given, table-hurry-given,
+    table-impl-Table-next_timer-given, table-oldest-given
+from Rattle.lookup.specs.Queries use HasAt, Sent, times
+from Rattle.lookup.specs.Questions use Same
+from Rattle.lookup.specs.Tables use IsNext, IsOldest, NoneDue, overdue, people, views
+from Rattle.lookup.types use servers-Server as Server
+from native.List use length
+from std.Option use none, some
+from std.Bool use true
+from std.Path use ◌≡◌
+
+-- The queries so far and those that are left are all.
+abbrev pub log-times {𝓁} : log-times-given {𝓁, _}
+log-times = record {
+  loop-one = λ now.
+      let it : Sent = record { address = now.args.address; name = now.args.name.now; kind = now.args.kind; tcp = now.args.tcp; } in
+      (times now.args.sent.now it ≡ now.count + times now.one-iterator it)
+      × (now.count + length now.one-iterator ≤ length now.args.sent.now);
+}
+
+abbrev pub question-impl-Question-work {𝓁} : question-impl-Question-work-given {𝓁, _}
+question-impl-Question-work = record {
+  steps = λ now. Same now.args.self.old now.self.old;
+}
+
+-- The best so far is a server that has a turn left.
+abbrev pub servers-choose {𝓁} : servers-choose-given {𝓁, _}
+servers-choose = record {
+  loop-at = λ now.
+      (now.at < length now.args.servers.now)
+      × elim now.best [
+        | none ↦ Unit
+        | some best ↦ (it : Server) × HasAt now.args.servers.now best it × (it.turns < 3)
+      ];
+}
+
+abbrev pub table-impl-Table-next_timer {𝓁} : table-impl-Table-next_timer-given {𝓁, _}
+table-impl-Table-next_timer = record {
+  loop-i = λ now. IsNext now.self.now.questions now.i now.next;
+}
+
+abbrev pub table-hurry {𝓁} : table-hurry-given {𝓁, _}
+table-hurry = record {
+  loop-i = λ now.
+      (length now.questions.old ≡ length now.args.questions.old)
+      × (views now.questions.old ≡ views now.args.questions.old)
+      × (overdue now.args.now now.questions.old ≤ overdue now.args.now now.args.questions.old);
+}
+
+abbrev pub table-due {𝓁} : table-due-given {𝓁, _}
+table-due = record {
+  loop-i = λ now. NoneDue now.now now.questions.now now.i;
+}
+
+abbrev pub table-oldest {𝓁} : table-oldest-given {𝓁, _}
+table-oldest = record {
+  loop-i = λ now. elim now.best [ none ↦ now.i ≡ 0 | some at ↦ IsOldest now.questions.now at now.i ];
+}
+
+-- What is left counts down from 4000, and never reaches 0.
+abbrev pub table-has_place {𝓁} : table-has_place-given {𝓁, _}
+table-has_place = record {
+  loop-question = λ now.
+      (0 < now.left) × (length (people (views now.args.questions.now)) + now.left
+        ≡ 4000 + length (people (views now.question-iterator)))
+      × (now.args.is_new ≡ true → length now.args.questions.now < 500);
+}

@@ -1,0 +1,152 @@
+-- Which questions are open, who waits for them, and what an event may change about that.
+
+from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.lookup.specs.Queries use HasAt, Sent
+from Rattle.lookup.specs.Questions use IsStrange, Question, Sends
+from Rattle.lookup.types use
+    Ask, At, End, Full, New, query-Origin as Origin, query-Query as Query, question-Asked as Asked,
+    question-Finished as Finished, question-Found as Found, question-Moment as Moment, question-Step as Step, question-Turn as Turn,
+    table-Actions as Actions, table-Place as Place
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌
+from Rattle.packet.specs.Tree use is_same
+from Rattle.resolve.types use address-Reach as Reach
+from native.List use length
+from std.Bool use Bool, true
+from std.List use List, Permᴰ, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What a question is about, and all that was sent for it.
+pub record View : Type 0 where
+  pub asked : Asked
+  pub sent : List Sent
+
+abbrev pub view : Question → View
+view one = record { asked = one.asked; sent = one.log }
+
+abbrev pub views : List Question → List View
+views = map view
+
+-- The same, in any order.
+abbrev pub SameViews : (one other : List View) → Type 0
+SameViews = Permᴰ
+
+abbrev pub SameQuestions : (one other : List Question) → Type 0
+SameQuestions = Permᴰ
+
+-- The clients that wait.
+unfoldable pub people : List View → List ℕ
+people [] = []
+people (one ∷ others) = one.asked.clients ++ people others
+
+-- The clients that get an answer.
+unfoldable pub served : List Finished → List ℕ
+served [] = []
+served (one ∷ others) = one.clients ++ served others
+
+-- How many questions should have gone on by now.
+unfoldable pub overdue : (now : ℕ) → List Question → ℕ
+overdue _ [] = 0
+overdue now (one ∷ others) = if one.timer ≤? now then suc (overdue now others) else overdue now others
+
+abbrev pub IsFor : Asked → (name : List ℕ) (kind : ℕ) (checking_disabled : Bool) → Type 0
+IsFor asked name kind checking_disabled =
+    (asked.kind ≡ kind) × (asked.checking_disabled ≡ checking_disabled) × (is_same asked.name name ≡ true)
+
+-- When the first of the first `count` questions has to go on.
+abbrev pub IsNext : List Question → (count : ℕ) → Option ℕ → Type 0
+IsNext _ count none = count ≡ 0
+IsNext questions count (some time) = (i : ℕ) (one : Question) → i < count → HasAt questions i one → time ≤ one.timer
+
+abbrev pub NoneDue : (now : ℕ) → List Question → (count : ℕ) → Type 0
+NoneDue now questions count = (i : ℕ) (one : Question) → i < count → HasAt questions i one → now < one.timer
+
+-- Of the first `count` questions, none was asked before the one at `at`.
+abbrev pub IsOldest : List Question → (at count : ℕ) → Type 0
+IsOldest questions at count =
+    (it : Question) × HasAt questions at it
+    × ((i : ℕ) (one : Question) → i < count → HasAt questions i one → it.asked.started ≤ one.asked.started)
+
+-- One more client fits here: 500 questions and 4,000 clients are the most.
+abbrev pub IsPlace : List Question → (name : List ℕ) (kind : ℕ) (checking_disabled : Bool) → Place → Type 0
+IsPlace _ _ _ _ Full = Unit
+IsPlace questions name kind checking_disabled (At at) =
+    ((it : Question) × HasAt questions at it × IsFor it.asked name kind checking_disabled)
+    × (length (people (views questions)) < 4000)
+IsPlace questions _ _ _ New = (length questions < 500) × (length (people (views questions)) < 4000)
+
+-- ---- Events
+
+-- What an event adds to the list of what has to happen outside.
+abbrev pub Adds : (before after : Actions) → List Query → List Finished → Type 0
+Adds before after queries finished =
+    (after.queries ≡ before.queries ++ queries) × (after.finished ≡ before.finished ++ finished)
+
+-- What was sent for one question.
+abbrev pub SendsAll : (before after : List Sent) → Reach → Turn → List Query → Type 0
+SendsAll before after _ _ [] = after ≡ before
+SendsAll before after reach turn (query ∷ []) = Sends before after reach turn query
+SendsAll _ _ _ _ _ = ⊥
+
+-- The question goes back to the others, or it ends and all its clients get the answer.
+abbrev pub Settles : View → Step → (others after : List View) → List Query → List Finished → Type 0
+Settles one (Ask query) others after queries finished =
+    Permᴰ after (one ∷ others) × (queries ≡ [ query ]) × (finished ≡ [])
+Settles one (End found) others after queries finished =
+    (after ≡ others) × (queries ≡ []) × (finished ≡ [ record { clients = one.asked.clients; found = found; } ])
+Settles one _ others after queries finished = Permᴰ after (one ∷ others) × (queries ≡ []) × (finished ≡ [])
+
+-- What can happen to one question, apart from new clients.
+abbrev pub GoesOn : View → (others after : List View) → Reach → Turn → List Query → List Finished → Type 0
+GoesOn one others after reach turn queries finished =
+    ((sent : List Sent) × Permᴰ after (record { asked = one.asked; sent = sent } ∷ others) × (finished ≡ [])
+      × SendsAll one.sent sent reach turn queries)
+    ⊎ ((found : Found) × (after ≡ others) × (queries ≡ [])
+      × (finished ≡ [ record { clients = one.asked.clients; found = found; } ]))
+
+-- An event changes at most one question.
+abbrev pub Moves : (before after : List View) → Reach → Turn → List Query → List Finished → Type 0
+Moves before after reach turn queries finished =
+    ((after ≡ before) × (queries ≡ []) × (finished ≡ []))
+    ⊎ ((one : View) × (others : List View) × Permᴰ before (one ∷ others)
+      × GoesOn one others after reach turn queries finished)
+
+-- The question that gives way was at least 2 seconds old, and nobody asked earlier.
+abbrev pub Evicts : (now : ℕ) → (before after : List View) → List Finished → Type 0
+Evicts now before after finished =
+    ((after ≡ before) × (finished ≡ []))
+    ⊎ ((one : View) × (found : Found) × Permᴰ before (one ∷ after) × (2000 ≤ now - one.asked.started)
+      × ((i : ℕ) (other : View) → HasAt before i other → one.asked.started ≤ other.asked.started)
+      × (finished ≡ [ record { clients = one.asked.clients; found = found; } ]))
+
+abbrev pub Joins : (client : ℕ) (name : List ℕ) (kind : ℕ) (checking_disabled : Bool) → (before after : List View) → Type 0
+Joins client name kind checking_disabled before after =
+    (one : View) × (others : List View) × Permᴰ before (one ∷ others) × IsFor one.asked name kind checking_disabled
+    × Permᴰ after (record { asked = record one.asked { clients = one.asked.clients ++ [ client ] }; sent = one.sent } ∷ others)
+
+abbrev pub Starts : (client : ℕ) (name : List ℕ) (kind : ℕ) (checking_disabled : Bool) → (before after : List View)
+    → Reach → Turn → List Query → List Finished → Type 0
+Starts client name kind checking_disabled before after reach turn queries finished =
+    (asked : Asked) × (asked.clients ≡ [ client ]) × (asked.name ≡ name) × (asked.kind ≡ kind)
+    × (asked.checking_disabled ≡ checking_disabled) × (asked.started ≡ turn.moment.now)
+    × GoesOn (record { asked = asked; sent = [] }) before after reach turn queries finished
+
+-- What happens when a client asks something. The table may be full, and then an old question gives way.
+abbrev pub Asks : Moment → (client : ℕ) (name : List ℕ) (kind : ℕ) (checking_disabled : Bool) → Reach → (token : ℕ)
+    → (before after : List View) → List Query → List Finished → Type 0
+Asks moment client name kind checking_disabled reach token before after queries finished =
+    (middle : List View) × (gone rest : List Finished) × Evicts moment.now before middle gone × (finished ≡ gone ++ rest)
+    × (((after ≡ middle) × (queries ≡ []) × (served rest ≡ [ client ]))
+      ⊎ (Joins client name kind checking_disabled middle after × (queries ≡ []) × (rest ≡ []))
+      ⊎ Starts client name kind checking_disabled middle after reach (record { moment = moment; token = token }) queries rest)
+
+-- A question whose time has come goes on, and it ends if its time is over.
+abbrev pub Wakes : (before after : List View) → Reach → Turn → List Query → List Finished → Type 0
+Wakes before after reach turn queries finished =
+    (one : View) × (others : List View) × Permᴰ before (one ∷ others)
+    × GoesOn one others after reach turn queries finished
+    × (one.asked.deadline ≤ turn.moment.now → ¬ (finished ≡ []))
+
+abbrev pub AllStrange : List Question → Origin → (packet : List ℕ) → Type 0
+AllStrange questions origin packet = (i : ℕ) (one : Question) → HasAt questions i one → IsStrange one origin packet

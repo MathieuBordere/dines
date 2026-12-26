@@ -1,0 +1,155 @@
+//! Which server gets the next turn.
+
+use packet::{is_same, is_within, Name, Record};
+use resolve::{Address, Reach};
+
+const NS: u16 = 2;
+/// How long an address that didn't respond goes last, in milliseconds.
+const PENALTY: u64 = 60_000;
+const MOST_BAD: usize = 256;
+/// No question can look up more servers than this.
+pub const MOST_LOOKUPS: usize = 10;
+/// How often a server gets a turn in one exchange.
+pub const MOST_TURNS: u8 = 3;
+
+#[derive(Clone, Copy)]
+pub struct Server {
+    pub address: Address,
+    pub turns: u8,
+    /// It said something useless, so it isn't asked this again.
+    pub out: bool,
+    /// It doesn't know EDNS.
+    pub plain: bool,
+    /// Another zone gives this server a different address, so this one goes a round later.
+    pub spare: bool,
+}
+
+impl Server {
+    pub fn new(address: Address, spare: bool) -> Server {
+        Server { address, turns: 0, out: false, plain: false, spare }
+    }
+}
+
+/// Addresses that didn't respond lately.
+#[derive(Drop)]
+pub struct Bad {
+    seen: Vec<(Address, u64)>,
+}
+
+impl Bad {
+    pub fn new() -> Bad {
+        Bad { seen: Vec::new() }
+    }
+
+    pub fn note(&mut self, address: Address, now: u64) {
+        if self.seen.len() >= MOST_BAD {
+            self.seen.remove(0);
+        }
+        self.seen.push((address, now));
+    }
+
+    pub fn has(&self, address: Address, now: u64) -> bool {
+        for &(one, since) in &self.seen {
+            if one.number == address.number && now < since.saturating_add(PENALTY) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The server to ask next. Those with the fewest turns go first, then those that responded lately, then those with the
+/// other version of IP than the last one, so that a version that doesn't work costs little time. `random` decides
+/// between equals.
+pub fn choose(servers: &[Server], bad: &Bad, now: u64, last_four: bool, random: usize) -> Option<usize>
+    ensures { elim result [ None ↦ ⊤ | Some at ↦ (it : types.servers-Server) × specs.HasAt servers.now at it × (it.turns < 3) ] }
+{
+    let count = servers.len();
+    if count == 0 {
+        return None;
+    }
+    let mut at = random % count;
+    let mut best: Option<usize> = None;
+    let mut lowest = 0;
+    for _ in 0..count {
+        let server = servers[at];
+        if !server.out && server.turns < MOST_TURNS {
+            let score = score(server, bad, now, last_four);
+            if best.is_none() || score < lowest {
+                best = Some(at);
+                lowest = score;
+            }
+        }
+        at = if at + 1 < count { at + 1 } else { 0 };
+    }
+    best
+}
+
+fn score(server: Server, bad: &Bad, now: u64, last_four: bool) -> u32 {
+    let mut score = server.turns as u32 * 4;
+    if server.spare {
+        score += 4;
+    }
+    if bad.has(server.address, now) {
+        score += 2;
+    }
+    if server.address.is_four() == last_four {
+        score += 1;
+    }
+    score
+}
+
+/// For a new exchange, each server gets all its turns.
+pub fn renew(servers: &mut Vec<Server>) {
+    for server in servers {
+        server.turns = 0;
+        server.out = false;
+    }
+}
+
+/// Adds the addresses of these records, except those that may not be asked.
+pub fn add_addresses(records: &[Record], reach: &Reach, spare: bool, out: &mut Vec<Server>) {
+    for record in records {
+        if let Some(address) = Address::new(&record.rdata) {
+            if reach.may_ask(address) && !is_known(address, out) {
+                out.push(Server::new(address, spare));
+            }
+        }
+    }
+}
+
+fn is_known(address: Address, servers: &[Server]) -> bool {
+    for server in servers {
+        if server.address.number == address.number {
+            return true;
+        }
+    }
+    false
+}
+
+/// Servers of a zone that came without an address. One that lies in the zone itself can't be found without asking the
+/// zone, so it is left out.
+pub fn unknown_servers(zone: &Name, servers: &[Record], addresses: &[Record]) -> Vec<Name> {
+    let mut out = Vec::new();
+    for server in servers {
+        if out.len() < MOST_LOOKUPS
+            && server.kind == NS
+            && !is_within(&server.rdata, zone.bytes())
+            && !has_address(&server.rdata, addresses)
+        {
+            if let Some(name) = packet::whole_name(&server.rdata) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+fn has_address(server: &[u8], addresses: &[Record]) -> bool {
+    for record in addresses {
+        if is_same(record.owner.bytes(), server) {
+            return true;
+        }
+    }
+    false
+}

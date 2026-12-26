@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Query {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.lookup.crate.needs {𝓁} as needs
+from Rattle.lookup.specs.Queries use reply_to
+from Rattle.packet.specs.Rdata use Fits, field, fields, layout, layout_in, options, rdata
+from Rattle.packet.specs.Reader use and_then, here, pure, require, if◌then◌else◌, ◌>>=◌, ◌>>◌
+from std.List use []
+from std.Path use refl, subst, sym
+
+no_options : Fits 41 1232 []
+unfolding rdata layout_in layout fields field options and_then pure here require if◌then◌else◌ ◌>>=◌ ◌>>◌
+no_options = refl
+
+pub query-query_packet-invariant_of : needs.query-query_packet-invariant_of-goal
+query-query_packet-invariant_of known = record { fits = subst (Fits 41 1232) (sym known.new.ensures.value) no_options }
+
+pub query-reply_to-returns-then-tcp-tcp : needs.query-reply_to-returns-then-tcp-tcp-goal
+unfolding reply_to if◌then◌else◌
+query-reply_to-returns-then-tcp-tcp known = grind_qf
+
+pub query-reply_to-returns-in_err-reply : needs.query-reply_to-returns-in_err-reply-goal
+unfolding reply_to if◌then◌else◌
+query-reply_to-returns-in_err-reply known = grind_qf
+
+pub query-reply_to-returns-then-not-is_reply : needs.query-reply_to-returns-then-not-is_reply-goal
+unfolding reply_to if◌then◌else◌
+query-reply_to-returns-then-not-is_reply known = grind_qf
+
+pub query-reply_to-returns : needs.query-reply_to-returns-goal
+unfolding reply_to if◌then◌else◌
+query-reply_to-returns known = grind_qf

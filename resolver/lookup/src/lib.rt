@@ -1,0 +1,18 @@
+//! Finds answers by asking name servers, as `DESIGN.md` says. Nothing here sends or waits: an event goes
+//! in, and what has to be done comes out.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod descent;
+mod log;
+mod query;
+mod question;
+mod records;
+mod servers;
+mod steps;
+mod table;
+
+pub use question::{End, Finished, Found, Moment, Settings};
+pub use query::{Origin, Query};
+pub use table::{Actions, Table};

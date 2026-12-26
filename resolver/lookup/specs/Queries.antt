@@ -1,0 +1,70 @@
+-- R1, R6, R9 and R10: which queries go out, and what counts as their reply.
+
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+pub from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.lookup.types use log-Sent, query-Open as Open, query-Origin as Origin
+from Rattle.packet.specs.Messages use Message, contents, message
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌, ◌≤?◌
+from Rattle.packet.specs.Tree use is_same
+from Rattle.resolve.specs.Addresses use may_ask
+from Rattle.resolve.specs.Replies use is_reply
+pub from Rattle.resolve.specs.Special use special
+from Rattle.resolve.types use address-Reach as Reach
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Sent : Type 0
+Sent = log-Sent
+
+abbrev pub same_flag : (one other : Bool) → Bool
+same_flag true other = other
+same_flag false true = false
+same_flag false false = true
+
+-- The same query to the same address, over the same transport.
+abbrev pub is_equal : (one other : Sent) → Bool
+is_equal one other =
+    one.address.number == other.address.number && one.kind == other.kind && same_flag one.tcp other.tcp
+    && is_same one.name other.name
+
+unfoldable pub times : List Sent → Sent → ℕ
+times [] _ = 0
+times (first ∷ others) it = if is_equal first it then suc (times others it) else times others it
+
+abbrev pub is_full : List Sent → Bool
+is_full sent = 150 ≤? length sent
+
+-- R9 and R10, for all queries that one question caused.
+pub record IsLog (sent : List Sent) : Type 0 where
+  pub few : length sent ≤ 150
+  pub few_times : (it : Sent) → times sent it ≤ 3
+
+-- R6 and R10: a query only goes out if it may, and then the log has it too.
+abbrev pub Allows : (before after : List Sent) → Reach → Sent → Bool → Type 0
+Allows before after reach it true =
+    (after ≡ before ++ [ it ]) × (may_ask reach it.address ≡ true) × (special it.name ≡ none)
+Allows before after _ _ false = after ≡ before
+
+-- A packet with one ordinary question, and nothing after it.
+abbrev pub IsQuery : (id : ℕ) (name : List ℕ) (kind : ℕ) (packet : List ℕ) → Type 0
+IsQuery id name kind packet =
+    (it : Message) × (contents packet 0 ≡ some (it, length packet)) × (it.id ≡ id) × (it.flags ≡ 0)
+    × (it.questions ≡ [ record { owner = name; kind = kind; class = 1; } ])
+
+-- R1. The token names the socket, which stands for our own address and port.
+abbrev pub comes_from : Open → Origin → Bool
+comes_from sent origin =
+    origin.token == sent.token && origin.address.number == sent.address.number && origin.port == 53
+    && same_flag origin.tcp sent.tcp
+
+unfoldable pub reply_to : Open → (name : List ℕ) (kind : ℕ) → Origin → (packet : List ℕ) → Option Message
+reply_to sent name kind origin packet =
+    if comes_from sent origin then
+      elim (message packet) [
+        | none ↦ none
+        | some reply ↦ if is_reply sent.id name kind reply then some reply else none
+      ]
+    else none

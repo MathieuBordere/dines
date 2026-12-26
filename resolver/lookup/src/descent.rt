@@ -1,0 +1,84 @@
+//! The way down from a zone to the servers that know one name.
+
+use crate::servers::{add_addresses, unknown_servers, Server};
+use crate::steps::Exchange;
+use packet::{is_same, labels, Name, Record};
+use resolve::Reach;
+
+#[derive(Drop)]
+pub struct Descent {
+    pub name: Name,
+    pub kind: u16,
+    /// What the servers are known to be responsible for.
+    pub zone: Name,
+    /// Whether `zone` and its servers are filled in.
+    pub ready: bool,
+    pub servers: Vec<Server>,
+    /// Servers of the zone without a known address.
+    pub unknown: Vec<Name>,
+    /// So many last labels of the name lie in this zone, and not in one below it.
+    pub known: usize,
+    pub steps: u8,
+    pub referrals: u8,
+    /// The servers come from the cache, so the zone may have moved since.
+    pub remembered: bool,
+    pub retried: bool,
+    /// If this looks up a server: the addresses that a zone above gave for it. The server's own zone may give others
+    /// that don't work, or need this very server.
+    pub glue: Vec<Record>,
+    /// What the servers of this zone are asked now.
+    pub exchange: Option<Exchange>,
+}
+
+impl Descent {
+    pub fn new(name: Name, kind: u16) -> Descent {
+        let zone = name.copy();
+        Descent {
+            name,
+            kind,
+            zone,
+            ready: false,
+            servers: Vec::new(),
+            unknown: Vec::new(),
+            known: 0,
+            steps: 0,
+            referrals: 0,
+            remembered: false,
+            retried: false,
+            glue: Vec::new(),
+            exchange: None,
+        }
+    }
+
+    /// Goes on with the servers of this zone.
+    pub fn enter(&mut self, zone: Name, servers: &[Record], addresses: &[Record], reach: &Reach) {
+        self.known = labels(zone.bytes());
+        self.servers = Vec::new();
+        add_addresses(addresses, reach, false, &mut self.servers);
+        self.keep_glue(addresses);
+        self.unknown = unknown_servers(&zone, servers, addresses);
+        self.zone = zone;
+        self.ready = true;
+        self.exchange = None;
+    }
+
+    pub fn keep_glue(&mut self, addresses: &[Record]) {
+        for record in addresses {
+            if is_same(record.owner.bytes(), self.name.bytes()) {
+                self.glue.push(record.copy());
+            }
+        }
+    }
+
+    pub fn enter_root(&mut self, root: Name, reach: &Reach) {
+        self.known = 0;
+        self.servers = Vec::new();
+        for &address in &reach.roots {
+            self.servers.push(Server::new(address, false));
+        }
+        self.unknown = Vec::new();
+        self.zone = root;
+        self.ready = true;
+        self.exchange = None;
+    }
+}

@@ -1,0 +1,87 @@
+-- R9: a log stays one with one more query, if that one was in it fewer than 3 times.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.lookup.specs.Queries use IsLog, Sent, is_equal, same_flag, times
+from Rattle.packet.specs.Lemmas.Above use same_means
+from Rattle.packet.specs.Canonical use SameName, lower
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same
+from Rattle.core.specs.Traits.Cmp use list_eq
+from native.Bool use eqb
+from native.List use length, length-append
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub flags_agree : (one other : Bool) → same_flag one other ≡ true → one ≡ other
+flags_agree true true _ = refl
+flags_agree false false _ = refl
+flags_agree true false never = absurd (cc only never)
+flags_agree false true never = absurd (cc only never)
+
+record Alike (one other : Sent) : Type 0 where
+  address : one.address.number ≡ other.address.number
+  kind : one.kind ≡ other.kind
+  tcp : one.tcp ≡ other.tcp
+  name : SameName one.name other.name
+
+alike : (one other : Sent) → is_equal one other ≡ true → Alike one other
+alike one other is =
+    let parts : (one.address.number ≡ other.address.number) × (one.kind ≡ other.kind)
+        × (same_flag one.tcp other.tcp ≡ true) × (is_same one.name other.name ≡ true) =
+      (grind only is, grind only is, grind only is, grind only is) in
+    record {
+      address = parts.0;
+      kind = parts.1;
+      tcp = flags_agree one.tcp other.tcp parts.2;
+      name = (same_means one.name other.name).0 parts.3;
+    }
+
+-- Queries that are equal are also equal to the same others.
+same_test : (it one other : Sent) → is_equal one other ≡ true → is_equal it one ≡ is_equal it other
+same_test it one other is =
+    let like = alike one other is in
+    λ i. it.address.number == like.address i && it.kind == like.kind i && same_flag it.tcp (like.tcp i)
+      && list_eq eqb (lower it.name) (like.name i)
+
+same_times : (sent : List Sent) (one other : Sent) → is_equal one other ≡ true → times sent one ≡ times sent other
+unfolding times
+same_times [] _ _ _ = refl
+same_times (first ∷ others) one other is =
+    λ i. if same_test first one other is i then suc (same_times others one other is i) else same_times others one other is i
+
+one_more : (sent : List Sent) (it other : Sent)
+    → times (sent ++ [ it ]) other ≡ times sent other + (if is_equal it other then 1 else 0)
+unfolding times if◌then◌else◌
+one_more [] it other = go (is_equal it other)
+  where
+    go : (same : Bool) → (if same then suc 0 else 0) ≡ 0 + (if same then 1 else 0)
+    go true = refl
+    go false = refl
+one_more (first ∷ others) it other = go (is_equal first other) (one_more others it other)
+  where
+    go : (same : Bool) {all some_ : ℕ} → all ≡ some_ + (if is_equal it other then 1 else 0)
+        → (if same then suc all else all) ≡ (if same then suc some_ else some_) + (if is_equal it other then 1 else 0)
+    go true is = omega is
+    go false is = is
+
+pub no_queries : IsLog []
+unfolding times
+no_queries = record { few = omega; few_times = λ _. omega; }
+
+pub goes_out : (sent : List Sent) (it : Sent) → IsLog sent → length sent < 150 → times sent it < 3 → IsLog (sent ++ [ it ])
+unfolding if◌then◌else◌
+goes_out sent it log short few =
+    record {
+      few = omega (length-append sent [ it ], short);
+      few_times = λ other. go other (is_equal it other) refl;
+    }
+  where
+    count : {one other : Bool} → one ≡ other → ◌≡◌ {A = ℕ} (if one then 1 else 0) (if other then 1 else 0)
+    count is = λ i. if is i then 1 else 0
+
+    go : (other : Sent) (same : Bool) → is_equal it other ≡ same → times (sent ++ [ it ]) other ≤ 3
+    go other true is =
+        omega (one_more sent it other, count is, same_times sent it other is, few)
+    go other false is =
+        omega (one_more sent it other, count is, log.few_times other)

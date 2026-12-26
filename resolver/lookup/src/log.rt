@@ -1,0 +1,84 @@
+//! The gate that every query passes.
+
+use packet::{is_same, Name};
+use resolve::{special, Address, Reach};
+use std::marker::Model;
+
+/// One question causes no more queries than this.
+pub const MOST_QUERIES: usize = 150;
+/// How often an address gets the same query over UDP, and how often over TCP (RFC 9520, section 3.1).
+const MOST_TIMES: usize = 3;
+
+#[derive(Drop)]
+pub struct Sent {
+    pub address: Address,
+    pub name: Name,
+    pub kind: u16,
+    pub tcp: bool,
+}
+
+/// All queries that one question caused.
+#[derive(Drop)]
+pub struct Log {
+    sent: Vec<Sent>,
+    ghost sound: { specs.IsLog sent },
+}
+
+impl Model for Log {
+    ghost Value = { List specs.Sent };
+    ghost Log = { λ sent. sent };
+}
+
+impl Log {
+    pub fn new() -> Log
+        ensures { result ≡ [] }
+    {
+        Log { sent: Vec::new() }
+    }
+
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ specs.is_full self.now }
+    {
+        self.sent.len() >= MOST_QUERIES
+    }
+
+    /// Notes a query, or refuses it and changes nothing.
+    pub fn allow(&mut self, reach: &Reach, address: Address, name: &Name, kind: u16, tcp: bool) -> bool
+        ensures gate { specs.Allows self.old self.new reach.now (record { address = address; name = name.now; kind = kind; tcp = tcp; }) result }
+        ensures sound { specs.IsLog self.new }
+    {
+        let times = times(&self.sent, address, name, kind, tcp);
+        if times >= MOST_TIMES || self.is_full() || !reach.may_ask(address) || is_special(name) {
+            return false;
+        }
+        self.sent.push(Sent { address, name: name.copy(), kind, tcp });
+        true
+    }
+}
+
+fn is_special(name: &Name) -> bool
+    ensures { result ≡ false → specs.special name.now ≡ None }
+{
+    match special(name.bytes()) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn is_equal(one: &Sent, address: Address, name: &Name, kind: u16, tcp: bool) -> bool
+    ensures { result ≡ specs.is_equal one.now (record { address = address; name = name.now; kind = kind; tcp = tcp; }) }
+{
+    one.address.number == address.number && one.kind == kind && one.tcp == tcp && is_same(one.name.bytes(), name.bytes())
+}
+
+fn times(sent: &[Sent], address: Address, name: &Name, kind: u16, tcp: bool) -> usize
+    ensures { result ≡ specs.times sent.now (record { address = address; name = name.now; kind = kind; tcp = tcp; }) }
+{
+    let mut count = 0;
+    for one in sent {
+        if is_equal(one, address, name, kind, tcp) {
+            count += 1;
+        }
+    }
+    count
+}

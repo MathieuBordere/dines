@@ -1,0 +1,83 @@
+//! Queries, and which packets are their replies.
+
+use packet::{message, whole_name, write, Message, Name, Question, Record};
+use resolve::{is_reply, Address};
+
+const IN: u16 = 1;
+const OPT: u16 = 41;
+const PORT: u16 = 53;
+/// The largest UDP reply that networks deliver whole.
+const SIZE: u16 = 1232;
+/// Asks for signatures and proofs (RFC 3225).
+const WITH_PROOFS: u32 = 0x8000;
+
+/// What has to be sent. `token` names the socket of this query, which has to be a new one.
+#[derive(Drop)]
+pub struct Query {
+    pub token: u64,
+    pub address: Address,
+    pub tcp: bool,
+    pub packet: Vec<u8>,
+}
+
+/// A query without a reply yet.
+#[derive(Clone, Copy)]
+pub struct Open {
+    pub token: u64,
+    pub address: Address,
+    pub id: u16,
+    pub tcp: bool,
+}
+
+/// Where a packet came from. The token names the socket that got it, so it stands for our own address and port.
+#[derive(Clone, Copy)]
+pub struct Origin {
+    pub token: u64,
+    pub address: Address,
+    pub port: u16,
+    pub tcp: bool,
+}
+
+/// `plain` leaves out EDNS, for servers that don't know it.
+pub fn query_packet(id: u16, name: &Name, kind: u16, plain: bool) -> Option<Vec<u8>>
+    ensures { elim result [ None ↦ ⊤ | Some packet ↦ specs.IsQuery id name.now kind packet ] }
+{
+    let mut questions = Vec::new();
+    questions.push(Question { owner: name.copy(), kind, class: IN });
+    let mut additional = Vec::new();
+    if !plain {
+        additional.push(Record {
+            owner: whole_name(&[0])?,
+            kind: OPT,
+            class: SIZE,
+            ttl: WITH_PROOFS,
+            rdata: Vec::new(),
+        });
+    }
+    write(&Message {
+        id,
+        flags: 0,
+        questions,
+        answers: Vec::new(),
+        authority: Vec::new(),
+        additional,
+    })
+}
+
+/// The reply to an open query for this name and type, or `None` if the packet is anything else.
+pub fn reply_to(open: &Open, name: &Name, kind: u16, origin: &Origin, packet: &[u8]) -> Option<Message>
+    ensures { result ≡ specs.reply_to open.now name.now kind origin.now packet.now }
+{
+    if origin.token != open.token
+        || origin.address.number != open.address.number
+        || origin.port != PORT
+        || origin.tcp != open.tcp
+    {
+        return None;
+    }
+    let reply = message(packet)?;
+    if !is_reply(open.id, name, kind, &reply) {
+        return None;
+    }
+    Some(reply)
+}

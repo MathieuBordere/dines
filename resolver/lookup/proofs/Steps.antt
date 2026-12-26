@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Steps {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.lookup.crate.needs {𝓁} as needs
+
+from Rattle.lookup.crate.proofs.Shown use all_shown, some_shown
+from Rattle.lookup.specs.Steps use next_labels, shown
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.packet.specs.Tree use labels
+from std.Bool use false, true
+from std.Path use ap, sym, ◌∙◌
+
+pub steps-next_labels-returns-then-known-total : needs.steps-next_labels-returns-then-known-total-goal
+unfolding next_labels if◌then◌else◌
+steps-next_labels-returns-then-known-total known = grind_qf
+
+pub steps-next_labels-returns-then-steps-lt4 : needs.steps-next_labels-returns-then-steps-lt4-goal
+unfolding next_labels if◌then◌else◌
+steps-next_labels-returns-then-steps-lt4 known = grind_qf
+
+pub steps-next_labels-returns : needs.steps-next_labels-returns-goal
+unfolding next_labels if◌then◌else◌
+steps-next_labels-returns known = grind_qf
+
+pub steps-next_exchange-returns-then-count-total : needs.steps-next_exchange-returns-then-count-total-goal
+steps-next_exchange-returns-then-count-total known =
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let total = known.labels-total.ensures.value ∙ ap labels known.bytes.ensures.same in
+    let count = known.next_labels-count.ensures.value
+      ∙ λ i. next_labels (total i) known.args.known known.args.steps known.args.minimise in
+    (λ i. ((known.copy.ensures.value i, kind), true))
+    ∙ sym (all_shown name kind known.next_labels-count.result (omega (known.if-count-total.is, total)))
+    ∙ ap (shown name kind) count
+
+pub steps-next_exchange-returns : needs.steps-next_exchange-returns-goal
+steps-next_exchange-returns known =
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let total = known.labels-total.ensures.value ∙ ap labels known.bytes.ensures.same in
+    let count = known.next_labels-count.ensures.value
+      ∙ λ i. next_labels (total i) known.args.known known.args.steps known.args.minimise in
+    (λ i. ((known.ending.ensures.value i, 1), false))
+    ∙ sym (some_shown name kind known.next_labels-count.result (omega (known.if-count-total.is, total)))
+    ∙ ap (shown name kind) count

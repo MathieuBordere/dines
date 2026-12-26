@@ -1,0 +1,67 @@
+-- R6 to R10 for one question: what each step may change, and what it sends.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌≤◌, ◌^◌
+from Rattle.lookup.specs.Queries use Allows, HasAt, IsLog, IsQuery, Sent, reply_to
+from Rattle.lookup.types use
+    Ask, End, descent-Descent as Descent, query-Open as Open, query-Origin as Origin, query-Query as Query,
+    question-Question, question-Step as Step, question-Turn as Turn
+from Rattle.resolve.types use address-Reach as Reach
+from std.Bool use false, true
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Question : Type 0
+Question = question-Question (List Sent)
+
+-- A question ends 13 seconds after it started, and until then its timer is never later than that.
+abbrev pub IsInTime : Question → Type 0
+IsInTime one = (one.timer ≤ one.asked.deadline) × (one.asked.deadline ≤ one.asked.started + 13000)
+
+-- The log has one query more, and exactly that one goes out. Its ID is random (N3).
+abbrev pub Sends : (before after : List Sent) → Reach → Turn → Query → Type 0
+Sends before after reach turn query =
+    (it : Sent) × Allows before after reach it true × IsLog after × (query.token ≡ turn.token)
+    × (query.address ≡ it.address) × (query.tcp ≡ it.tcp)
+    × IsQuery (turn.moment.random % 2 ^ 16) it.name it.kind query.packet
+
+abbrev pub Same : (before after : Question) → Type 0
+Same before after = (after.asked ≡ before.asked) × (after.log ≡ before.log)
+
+abbrev pub Logged : (before after : List Sent) → Reach → Turn → Step → Type 0
+Logged before after reach turn (Ask query) = Sends before after reach turn query
+Logged before after _ _ _ = after ≡ before
+
+-- A step sends what it returns, and nothing else.
+abbrev pub Goes : (before after : Question) → Reach → Turn → Step → Type 0
+Goes before after reach turn step = (after.asked ≡ before.asked) × Logged before.log after.log reach turn step
+
+abbrev pub IsAsk : Step → Type 0
+IsAsk (Ask _) = Unit
+IsAsk _ = ⊥
+
+abbrev pub GoesQuietly : (before after : Question) → Step → Type 0
+GoesQuietly before after step = Same before after × ¬ IsAsk step
+
+abbrev pub HasEnded : Step → Type 0
+HasEnded (End _) = Unit
+HasEnded _ = ⊥
+
+-- ---- R1
+
+abbrev pub asked_by : Descent → Option (List ℕ × ℕ)
+asked_by top = elim top.exchange [ none ↦ none | some it ↦ some (it.name, it.kind) ]
+
+-- What the last descent asks servers for.
+abbrev pub asks : List Descent → Option (List ℕ × ℕ)
+asks stack = elim (get_elem? stack (length stack - 1)) [ none ↦ none | some top ↦ asked_by top ]
+
+-- A packet that isn't the reply to the query that owns the socket, if there is one. Over TCP, a wrong reply ends the
+-- connection, so this is only about UDP.
+abbrev pub IsStrange : Question → Origin → (packet : List ℕ) → Type 0
+IsStrange question origin packet =
+    (i : ℕ) (one : Open) → HasAt question.queries i one → one.token ≡ origin.token
+    → (one.tcp ≡ false)
+      × ((name : List ℕ) (kind : ℕ) → asks question.stack ≡ some (name, kind)
+        → reply_to one name kind origin packet ≡ none)

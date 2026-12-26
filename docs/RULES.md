@@ -149,7 +149,7 @@ NSEC and NSEC3 records only count if they are secure, and signed by a zone that 
 - **N1.** A client whose address isn't in an `allow` network never gets a reply, not even an error. An IPv4 address written as IPv6 counts as the IPv4 address.
 - **N2.** A packet that is marked as a reply never gets a reply.
 - **N3.** The ID of each query, and its port for UDP, come from the kernel's random generator, and are chosen anew for each one.
-- **N4.** The numbers of open connections, questions and queries have fixed limits. When one is reached, that never changes an answer to something less secure.
+- **N4.** The numbers of open connections, questions and queries have fixed limits. When one is reached, that never changes an answer to something less secure. If there is no place for a new question, the oldest one gives way with SERVFAIL if it is over 2 seconds old. Otherwise the new one gets SERVFAIL.
 - **O1.** No configuration file crashes the program. Each mistake that the contract names stops it with an error.
 - **O2.** An unknown root key is reported once a day if it is in the secure key set of the root, meets the demands of D1 for a key, is flagged as a key-signing key, and no trust anchor covers it.
 - **O3.** If the root answers with a key set and none of its keys fits a trust anchor, that is reported once a day. A root that can't be reached, or that answers with an error, is not reported.
@@ -157,5 +157,5 @@ NSEC and NSEC3 records only count if they are secure, and signed by a zone that 
 ## Still to be worked out
 
 - Questions for all types at once (ANY), and answers that no NSEC or RRSIG records exist. NSEC records can't prove those, because their bits for these two types must be ignored (RFC 4035, section 5.4).
-- Which question or packet gives way when a limit of N4 is reached.
+- Which connection or packet of a client gives way when a limit of N4 is reached.
 - The assumptions about Linux, the processor and Rattle that the final theorem lists.
