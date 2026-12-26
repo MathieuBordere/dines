@@ -1,0 +1,65 @@
+//! What all data of one run has in common. It only exists in proofs, and ties the types together.
+
+use dnssec::Settings;
+use std::marker::{Brand, PhantomData};
+
+pub trait World: Drop {
+    /// The settings about validation.
+    ghost settings: { specs.Settings };
+    /// The moments at which questions arrived, in seconds of the calendar.
+    ghost happens: { ℕ → Type 0 };
+}
+
+/// A program chooses these with its first call.
+impl World for Brand {
+    ghost settings = { record { anchors = []; insecure = []; sha1 = false; } };
+    ghost happens = { λ _. ⊤ };
+}
+
+/// The settings of the run. They never change.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Rules<W: World> {
+    settings: Settings,
+    world: PhantomData<W>,
+    ghost same: { settings ≡ W-World.settings },
+}
+
+impl<W: World> Rules<W> {
+    pub fn new(settings: Settings) -> Rules<W>
+        requires { settings ≡ W-World.settings }
+    {
+        Rules { settings, world: PhantomData }
+    }
+
+    pub fn settings(&self) -> &Settings
+        ensures { result.now ≡ W-World.settings }
+    {
+        &self.settings
+    }
+}
+
+/// When a question arrived. All its checks go by this moment.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Arrival<W: World> {
+    now: u64,
+    world: PhantomData<W>,
+    ghost happened: { W-World.happens now },
+}
+
+impl<W: World> Arrival<W> {
+    pub fn new(now: u64) -> Arrival<W>
+        requires { W-World.happens now }
+        ensures { result.now ≡ now }
+    {
+        Arrival { now, world: PhantomData }
+    }
+
+    pub fn now(&self) -> u64
+        ensures happened { W-World.happens result }
+        ensures same { result ≡ self.now.now }
+    {
+        self.now
+    }
+}

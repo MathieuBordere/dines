@@ -1,0 +1,410 @@
+-- What follows from the definitions of the rules. Nothing here mentions the program.
+from RattleGenerated.Prelude use ThisTarget
+mod Rules ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.cache.types use MissingName, MissingType, Secure, item-Nature as Nature
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.crypto.specs.Checks use standard
+from Rattle.dnssec.specs.Chain use AreMade, ArePlain, IsPlain, KeysHold, ProofsHold
+from Rattle.dnssec.specs.Fields use byte_at
+from Rattle.dnssec.specs.Judge use
+    Chain, Claim, Evidence, IsDelegation, IsInsecure, IsSecure, NameMissing, SetHolds, Suits, TypeMissing, any_known,
+    delegated, exempt, found, has_anchor, matters, missing_name, missing_type, no_name, no_type, open_name, open_set,
+    open_type, owner_holds, signatures, signed, unknown, unsigned
+from Rattle.dnssec.specs.Proofs use denies_closer
+from Rattle.dnssec.specs.Settings use may_speak
+from Rattle.dnssec.specs.Signatures use IsSignedWhole, is_about, is_expanded, is_set
+from Rattle.dnssec.types use Holds, Open, arc-Proof as Proof, proofs-Proofs as Proofs, settings-Settings as Settings
+from Rattle.packet.specs.Lemmas.Above use same_means
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.packet.specs.Tree use ending, is_same
+from Rattle.trust.crate.proofs.Lists use
+    Has, at_first, at_same, bare_already, bare_at, from_only, in_either, in_last, in_only
+from Rattle.trust.specs.Records use AreOf, StartsWith, bare, only, without_ttl
+from Rattle.trust.specs.Right use
+    Answers, AreKeys, AreSecured, Hold, IsBacked, IsCut, IsFree, IsRight, IsUnknown, IsZone, Keeps, KeepsAbout, Plain,
+    SignThemselves, Unsecured, claimed
+from native.Bool use eqb-eq-true_iff
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
+
+-- Only signatures (46) are about records.
+pub about_is_signature : (settings : Settings) (now : ℕ) (zone : List ℕ) (it signature : Record)
+    → is_about settings now zone it signature ≡ true → signature.kind ≡ 46
+about_is_signature settings now zone it signature is = grind only is
+
+-- ---- Fewer signatures are enough, if those that may be for a record are still there
+
+mod _ {settings : Settings} {now : ℕ} {zone : List ℕ} {keys before after : List Record} where
+  pub whole_moved : {it : Record} {others : List Record} {n : ℕ} → Keeps settings now zone it before after
+      → IsSignedWhole standard settings now zone keys (it ∷ others) before n
+      → (m : ℕ) × IsSignedWhole standard settings now zone keys (it ∷ others) after m
+  whole_moved {it} keeps ((signature, key, at, here, by, signs), other, also_here, whole) =
+      let (m, there) = keeps _ signature here signs.about in
+      (m, ((signature, key, at, there, by, signs), signature, there,
+        subst (λ s. is_expanded it.owner s ≡ false) (at_same {list = before} also_here here) whole))
+
+mod _ {settings : Settings} {now : ℕ} {zone : List ℕ} {keys before after : List Record} where
+  -- The records that count as proofs, and the signatures that are left, prove the same.
+  pub sources_hold : {sources : List Record} {proofs : Proofs} → ArePlain standard settings now zone keys before sources
+      → AreMade zone sources proofs
+      → ((i : ℕ) (source : Record) → HasAt sources i source → Keeps settings now zone source before after)
+      → ProofsHold standard settings now zone keys (sources ++ after) proofs
+  sources_hold {sources} plain (same, spans, arcs, alike) keeps =
+      let moved : (at : ℕ) (it : Record) → HasAt sources at it → IsPlain standard settings now zone keys (sources ++ after) it =
+        λ at it there.
+          let (_, (others, _, whole), _) = plain at it there in
+          let (m, still) = whole_moved {after = sources ++ after}
+            (λ i signature here about. in_last sources after signature (keeps at it there i signature here about)) whole in
+          (others, m, still) in
+      (same,
+        (λ n span at. let (i, it, there, kind, made) = spans n span at in
+          (it, i, at_first sources after i it there, kind, made, moved i it there)),
+        (λ n arc at. let (i, it, there, kind, made) = arcs n arc at in
+          (it, i, at_first sources after i it there, kind, made, moved i it there)),
+        alike)
+
+  pub signatures_left : {sources : List Record} → ArePlain standard settings now zone keys before sources
+      → (i : ℕ) (it : Record) → HasAt (sources ++ after) i it → it.kind ≡ 46 → Has after it
+  signatures_left {sources} plain i it at is =
+      elim (in_either sources after i it at) [
+        | inl (n, there) ↦ absurd (let (_, _, isnt) = plain n it there in isnt is)
+        | inr there ↦ there
+      ]
+
+-- ---- What evidence makes secure
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} where
+  -- What a secure zone signed counts.
+  pub zone_evidence : {now : ℕ} {zone : List ℕ} {keys records : List Record} {proofs : Proofs}
+      → IsZone settings Happened zone keys → Happened now → Hold settings now zone keys records proofs
+      → Evidence standard settings Happened proofs keys now
+  zone_evidence {keys = []} no_keys _ _ = absurd no_keys
+  zone_evidence {now} {keys = first ∷ others} {records} {proofs} (_, chain) happened hold =
+      let keys = first ∷ others in
+      record {
+        chain = subst (λ z. Chain standard settings Happened z keys) (sym hold.0) chain;
+        records = records;
+        happened = happened;
+        hold = subst (λ z. ProofsHold standard settings now z keys records proofs) (sym hold.0) hold;
+      }
+
+  -- A proof is secure itself: its zone signed its set under its own name.
+  pub source_secured : {now : ℕ} {keys records : List Record} {proofs : Proofs} {it : Record}
+      → Evidence standard settings Happened proofs keys now → may_speak settings proofs.zone it.owner it.kind ≡ true
+      → IsPlain standard settings now proofs.zone keys records it
+      → (others : List Record) × IsSecure standard settings Happened (found (it ∷ others)) it.owner it.kind
+  unfolding owner_holds if◌then◌else◌
+  source_secured {now} {keys} {records} {proofs} {it} evidence speaks (others, n, (sign, signature, there, whole)) =
+      (others, signed now keys records proofs n it others evidence
+        (sign, speaks, signature, there,
+          ap (λ b. if b then denies_closer standard proofs (ending it.owner (byte_at signature.rdata 3 + 1)) else Holds) whole))
+
+  pub evidence_of : {claim : Claim} {name : List ℕ} {kind : ℕ} {answers authority : List Record}
+      → (it : IsBacked settings Happened claim name kind answers authority)
+      → Evidence standard settings Happened it.proofs it.keys it.now
+  evidence_of it = record { chain = it.chain; records = it.records; happened = it.happened; hold = it.hold; }
+
+  -- The data that an entry keeps makes it secure.
+  pub backed_is_secure : (claim : Claim) {name : List ℕ} {kind : ℕ} {answers authority : List Record}
+      → IsBacked settings Happened claim name kind answers authority → Suits claim name kind
+      → (owner : List ℕ) × (is_same owner name ≡ true) × IsSecure standard settings Happened claim owner kind
+  backed_is_secure missing_name {name} {kind} it _ =
+      (name, (same_means name name).1 refl, no_name it.now it.keys it.proofs (evidence_of it) it.verdict)
+  backed_is_secure missing_type {name} {kind} it _ =
+      (name, (same_means name name).1 refl, no_type it.now it.keys it.proofs (evidence_of it) it.verdict)
+  backed_is_secure (found []) _ suits = absurd suits
+  backed_is_secure (found (first ∷ others)) {name} {kind} {answers} it (_, same, its_kind) =
+      let (n, holds) = it.verdict in
+      (first.owner, same,
+        subst (IsSecure standard settings Happened (found (first ∷ others)) first.owner) its_kind
+          (signed it.now it.keys (bare answers) it.proofs n first others (evidence_of it) holds))
+
+  itself : (name : List ℕ) → is_same name name ≡ true
+  itself name = (same_means name name).1 refl
+
+  -- D11.1 to D11.3
+  pub free_is_unsecured : {claim : Claim} {name : List ℕ} {kind : ℕ} → IsFree settings Happened name kind
+      → Suits claim name kind → Unsecured settings Happened claim name kind
+  free_is_unsecured {name} (inl exempted) suits = (name, itself name, exempt suits exempted)
+  free_is_unsecured {name} (inr (delegation, inl (now, keys, proofs, evidence, speaks, denied), below)) suits =
+      (name, itself name, unsigned now keys proofs delegation suits evidence (below, speaks, denied))
+  free_is_unsecured {name} {kind} (inr (delegation, inr (first, others, zone, owner, its_kind, secure, none_known), below)) suits =
+      (name, itself name, unknown (first ∷ others) suits secure
+        (its_kind, subst (λ d. matters settings d name kind ≡ true) (sym owner) below, none_known))
+
+  -- D11.5
+  pub signature_is_unsecured : {nature : Nature} {name : List ℕ} {kind : ℕ} {records : List Record}
+      → nature ≡ Nature.Records → kind ≡ 46 → Suits (claimed nature kind records) name kind
+      → Unsecured settings Happened (claimed nature kind records) name kind
+  signature_is_unsecured {name = name} {records = records} is_records is_signature =
+      subst (λ n. Goes name records n _) (sym is_records)
+        (subst (Goes name records Nature.Records) (sym is_signature) λ suits. (name, itself name, signatures suits))
+    where
+      Goes : (name : List ℕ) (records : List Record) (nature : Nature) (kind : ℕ) → Type 0
+      Goes name records nature kind = Suits (claimed nature kind records) name kind
+          → Unsecured settings Happened (claimed nature kind records) name kind
+
+-- ---- The set of an answer
+
+pub only_suits : {kind : ℕ} {records : List Record} {first : Record} → is_set (only kind records) ≡ true
+    → HasAt (only kind records) 0 first
+    → Suits (found (only kind records)) first.owner kind × StartsWith first.owner (only kind records)
+only_suits {kind} {records} {first} whole at =
+    let its_kind = (from_only kind records 0 first at).1 in
+    of_list (only kind records) whole at its_kind
+  where
+    of_list : (set : List Record) → is_set set ≡ true → HasAt set 0 first → first.kind ≡ kind
+        → Suits (found set) first.owner kind × StartsWith first.owner set
+    of_list [] _ at _ = absurd (cc only at)
+    of_list (one ∷ others) whole at its_kind =
+        let same : one ≡ first = cc only at in
+        let owner = ap (λ r. r.owner) same in
+        ((whole, subst (λ o. is_same one.owner o ≡ true) owner ((same_means one.owner one.owner).1 refl),
+          ap (λ r. r.kind) same ∙ its_kind), owner)
+
+-- ---- The same facts about equal values
+
+pub sets_same : {settings settings' : Settings} {now now' : ℕ} {keys keys' set set' sigs sigs' : List Record} {proofs : Proofs}
+    {n : ℕ} {proof proof' : Proof} → settings ≡ settings' → now ≡ now' → keys ≡ keys' → set ≡ set' → sigs ≡ sigs'
+    → proof ≡ proof' → SetHolds standard settings now keys proofs set sigs n proof
+    → SetHolds standard settings' now' keys' proofs set' sigs' n proof'
+sets_same {proofs = proofs} {n = n} a b c d e f =
+    transport (λ i. SetHolds standard (a i) (b i) (c i) proofs (d i) (e i) n (f i))
+
+pub keys_same : {settings settings' : Settings} {now now' : ℕ} {zone zone' : List ℕ}
+    {vouchers vouchers' keys keys' sigs : List Record} {n : ℕ} → settings ≡ settings' → now ≡ now' → zone ≡ zone'
+    → vouchers ≡ vouchers' → keys ≡ keys' → KeysHold standard settings now zone vouchers keys sigs n
+    → KeysHold standard settings' now' zone' vouchers' keys' sigs n
+keys_same {sigs = sigs} {n = n} a b c d e = transport (λ i. KeysHold standard (a i) (b i) (c i) (d i) (e i) sigs n)
+
+-- ---- Sets
+
+pub set_moved : {settings : Settings} {now : ℕ} {keys before after : List Record} {proofs : Proofs} {n : ℕ} {proof : Proof}
+    → (set : List Record) → ((first : Record) → HasAt set 0 first → Keeps settings now proofs.zone first before after)
+    → SetHolds standard settings now keys proofs set before n proof
+    → (m : ℕ) × SetHolds standard settings now keys proofs set after m proof
+set_moved [] _ holds = absurd holds
+set_moved {before} (first ∷ others) keeps ((signature, key, at, here, by, signs), speaks, other, also_here, fits) =
+    let (m, there) = keeps first refl _ signature here signs.about in
+    (m, ((signature, key, at, there, by, signs), speaks, other,
+      subst (HasAt _ m) (at_same {list = before} here also_here) there, fits))
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} where
+  pub set_is_secure : {now : ℕ} {keys signatures : List Record} {proofs : Proofs} {n : ℕ} (set : List Record)
+      → Evidence standard settings Happened proofs keys now → SetHolds standard settings now keys proofs set signatures n Holds
+      → (owner : List ℕ) × (kind : ℕ) × IsSecure standard settings Happened (found set) owner kind
+  set_is_secure [] _ holds = absurd holds
+  set_is_secure {now} {keys} {signatures} {proofs} {n} (first ∷ others) evidence holds =
+      (first.owner, first.kind, signed now keys signatures proofs n first others evidence holds)
+
+  -- The records of a secure set, with signatures in between.
+  pub all_secured : {kind : ℕ} {answers : List Record} → AreOf kind answers
+      → (owner : List ℕ) × (its_kind : ℕ) × IsSecure standard settings Happened (found (only kind (bare answers))) owner its_kind
+      → AreSecured settings Happened answers
+  all_secured {kind} {answers} of_kind secure i it at isnt =
+      let (m, there) = in_only kind (bare answers) i (without_ttl it) (bare_at answers i it at) (of_kind i it at isnt) in
+      (only kind (bare answers), m, there, secure)
+
+  -- The same for a set that was picked from records with TTL 0.
+  pub picked_secured : {kind : ℕ} {records : List Record} → records ≡ bare records
+      → (owner : List ℕ) × (its_kind : ℕ) × IsSecure standard settings Happened (found (only kind records)) owner its_kind
+      → AreSecured settings Happened (only kind records)
+  picked_secured {kind} {records} are_bare secure i it at _ =
+      let ((n, there), _) = from_only kind records i it at in
+      (only kind records, i, subst (HasAt (only kind records) i) (sym (bare_already are_bare n it there)) at, secure)
+
+  -- ---- Keys
+
+  pub starts_zone : {zone : List ℕ} {keys : List Record} → StartsWith zone keys → Chain standard settings Happened zone keys
+      → IsZone settings Happened zone keys
+  starts_zone {keys = []} none _ = absurd none
+  starts_zone {keys = _ ∷ _} owner chain = (owner, chain)
+
+  pub zone_chain : {zone : List ℕ} {keys : List Record} → IsZone settings Happened zone keys
+      → Chain standard settings Happened zone keys
+  zone_chain {keys = []} none = absurd none
+  zone_chain {keys = _ ∷ _} (_, chain) = chain
+
+  pub zone_keys : {zone : List ℕ} {keys : List Record} → IsZone settings Happened zone keys → AreKeys settings Happened keys
+  zone_keys {keys = []} none = absurd none
+  zone_keys {keys = first ∷ others} (owner, chain) =
+      (refl, subst (λ z. Chain standard settings Happened z (first ∷ others)) (sym owner) chain)
+
+  -- D4 below secure DS records that an entry holds.
+  pub below_delegation : {now n : ℕ} {zone owner : List ℕ} {keys signatures answers authority : List Record}
+      → IsBacked settings Happened (found (only 43 (bare answers))) owner 43 answers authority
+      → IsDelegation zone (only 43 (bare answers)) → has_anchor settings zone ≡ false → Happened now
+      → KeysHold standard settings now zone (only 43 (bare answers)) keys signatures n
+      → Chain standard settings Happened zone keys
+  below_delegation {now} {n} {signatures = given} {answers = answers} it above free happened holds =
+      let (m, set_holds) = it.verdict in
+      delegated now given n it.now it.proofs.zone it.keys it.records it.proofs (only 43 (bare answers)) (bare answers) m
+        it.chain it.happened it.hold set_holds above free happened holds
+
+-- What a secure entry for DS records (43) says.
+pub ds_backed : {settings : Settings} {Happened : ℕ → Type 0} {name : List ℕ} {answers authority : List Record}
+    → IsRight settings Happened Secure Nature.Records name 43 answers authority
+    → (owner : List ℕ) × Suits (found (only 43 (bare answers))) owner 43
+      × IsBacked settings Happened (found (only 43 (bare answers))) owner 43 answers authority
+ds_backed {settings} {Happened} {answers = answers} {authority = authority}
+    ((owner, its_kind, answered, _, suits, backed), _, _, _) =
+    let is : its_kind ≡ 43 = elim answered [ inl here ↦ here.1 | inr alias ↦ absurd (omega alias.0) ] in
+    (owner, transport (λ i. Suits (found (only (is i) (bare answers))) owner (is i)) suits,
+      transport (λ i. IsBacked settings Happened (found (only (is i) (bare answers))) owner (is i) answers authority) backed)
+
+pub is_delegation : {zone owner : List ℕ} {first : Record} (set : List Record) → HasAt set 0 first → Suits (found set) owner 43
+    → is_same first.owner zone ≡ true → IsDelegation zone set
+is_delegation [] at _ _ = absurd (cc only at)
+is_delegation {zone} {first = first} (one ∷ _) at (_, _, kind) above =
+    let same : one ≡ first = cc only at in
+    (kind, subst (λ o. is_same o zone ≡ true) (sym (ap (λ r. r.owner) same)) above)
+
+pub keys_sign : {settings : Settings} {now n : ℕ} {zone : List ℕ} {vouchers signatures : List Record} (keys : List Record)
+    → StartsWith zone keys → KeysHold standard settings now zone vouchers keys signatures n
+    → SignThemselves settings now zone keys signatures
+unfolding owner_holds if◌then◌else◌
+keys_sign [] none _ = absurd none
+keys_sign {settings} {n = n} {zone} (first ∷ others) owner
+    (are, speaks, vouched, all, ((signature, key, at, here, by, signs), other, also_here, whole)) =
+    let ((place, there), _) = all at key by in
+    let kind : first.kind ≡ 48 = (eqb-eq-true_iff first.kind 48).0 are in
+    (n, ((signature, key, place, here, there, signs),
+      subst (λ k. may_speak settings zone first.owner k ≡ true) (sym kind)
+        (subst (λ o. may_speak settings zone o 48 ≡ true) (sym owner) speaks),
+      other, also_here,
+      ap (λ b. if b then denies_closer standard (record { zone = zone; spans = []; arcs = []; salt = []; rounds = 0; })
+        (ending first.owner (byte_at other.rdata 3 + 1)) else Holds) whole))
+
+-- ---- What the judge says
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} {now : ℕ} {zone : List ℕ} {keys given sources authority : List Record}
+    {proofs : Proofs} (the_zone : IsZone settings Happened zone keys) (happened : Happened now)
+    (hold : Hold settings now zone keys (bare given) proofs) where
+  mod _ (plain : Plain settings now zone keys (bare given) sources) (made : AreMade zone sources proofs)
+      (keeps : (i : ℕ) (source : Record) → HasAt sources i source → KeepsAbout settings now zone source given authority) where
+    pub back : {claim : Claim} {name : List ℕ} {kind : ℕ} {answers : List Record}
+        → elim claim [
+            | found set ↦ (n : ℕ) × SetHolds standard settings now keys proofs set (bare answers) n Holds
+            | missing_name ↦ NameMissing standard settings proofs name kind Holds
+            | missing_type ↦ TypeMissing standard settings proofs name kind Holds
+          ]
+        → IsBacked settings Happened claim name kind answers authority
+    back verdict = record {
+      now = now;
+      keys = keys;
+      proofs = proofs;
+      records = sources ++ bare authority;
+      chain = subst (λ z. Chain standard settings Happened z keys) (sym hold.0) (zone_chain the_zone);
+      happened = happened;
+      hold = subst (λ z. ProofsHold standard settings now z keys (sources ++ bare authority) proofs) (sym hold.0)
+        (sources_hold plain made keeps);
+      kept = signatures_left plain;
+      verdict = verdict;
+    }
+
+    pub name_right : {name : List ℕ} {kind : ℕ} → AreSecured settings Happened authority
+        → NameMissing standard settings proofs name kind Holds
+        → IsRight settings Happened Secure MissingName name kind [] authority
+    name_right {name} {kind} secured missing =
+        ((name, kind, inl ((same_means name name).1 refl, refl), (λ _. refl), tt, back missing),
+          (λ i it at. absurd (cc only at)), secured, λ is. absurd (cc only is))
+
+    pub type_right : {name : List ℕ} {kind : ℕ} → AreSecured settings Happened authority
+        → TypeMissing standard settings proofs name kind Holds
+        → IsRight settings Happened Secure MissingType name kind [] authority
+    type_right {name} {kind} secured missing =
+        ((name, kind, inl ((same_means name name).1 refl, refl), (λ _. refl), tt, back missing),
+          (λ i it at. absurd (cc only at)), secured, λ is. absurd (cc only is))
+
+    pub records_right : {name owner : List ℕ} {kind its_kind n : ℕ} {records answers : List Record}
+        → Answers name kind owner its_kind → (kind ≡ 48 → ⊥)
+        → Suits (found (only its_kind (bare records))) owner its_kind
+        → only its_kind (bare answers) ≡ only its_kind (bare records) → AreOf its_kind answers
+        → ((first : Record) → HasAt (only its_kind (bare records)) 0 first → KeepsAbout settings now zone first records answers)
+        → SetHolds standard settings now keys proofs (only its_kind (bare records)) (bare records) n Holds
+        → AreSecured settings Happened authority
+        → IsRight settings Happened Secure Nature.Records name kind answers authority
+    records_right {owner = owner} {its_kind = its_kind} {records = records} {answers = answers}
+        answered isnt suits same of_kind left holds secured =
+        let set = only its_kind (bare records) in
+        let moved = set_moved {after = bare answers} {proof = Holds} set
+          (λ first at. subst (λ z. Keeps settings now z first (bare records) (bare answers)) (sym hold.0) (left first at)) holds in
+        let here = subst (λ l. (n : ℕ) × SetHolds standard settings now keys proofs l (bare answers) n Holds) (sym same) moved in
+        let evidence = zone_evidence the_zone happened hold in
+        ((owner, its_kind, answered, (λ other. absurd (other refl)),
+            subst (λ l. Suits (found l) owner its_kind) (sym same) suits, back here),
+          all_secured of_kind (set_is_secure (only its_kind (bare answers)) evidence here.1),
+          secured, λ _ is. absurd (isnt is))
+
+-- The keys of a zone, with their signatures.
+pub keys_right : {settings : Settings} {Happened : ℕ → Type 0} {now : ℕ} {zone name : List ℕ} {records answers : List Record}
+    → Happened now → is_same zone name ≡ true → Suits (found (only 48 (bare records))) zone 48
+    → only 48 (bare answers) ≡ only 48 (bare records) → AreOf 48 answers
+    → ((first : Record) → HasAt (only 48 (bare records)) 0 first → KeepsAbout settings now zone first records answers)
+    → IsZone settings Happened zone (only 48 (bare records))
+    → SignThemselves settings now zone (only 48 (bare records)) (bare records)
+    → IsRight settings Happened Secure Nature.Records name 48 answers []
+keys_right {settings} {Happened} {now} {zone} {name} {records} {answers} happened named suits same of_kind left the_zone (_, holds) =
+    let none : Proofs = record { zone = zone; spans = []; arcs = []; salt = []; rounds = 0; } in
+    let keys = only 48 (bare records) in
+    let hold : Hold settings now zone keys [] none =
+      (refl, (λ _ _ at. absurd (cc only at)), (λ _ _ at. absurd (cc only at)), (λ _ _ at. absurd (cc only at))) in
+    let evidence = zone_evidence {records = []} the_zone happened hold in
+    let moved = set_moved {after = bare answers} {proof = Holds} keys left holds in
+    let here = subst (λ l. (n : ℕ) × SetHolds standard settings now keys none l (bare answers) n Holds) (sym same) moved in
+    ((zone, 48, inl (named, refl), (λ _. refl), subst (λ l. Suits (found l) zone 48) (sym same) suits,
+        record {
+          now = now;
+          keys = keys;
+          proofs = none;
+          records = [];
+          chain = zone_chain the_zone;
+          happened = happened;
+          hold = hold;
+          kept = λ _ _ at. absurd (cc only at);
+          verdict = here;
+        }),
+      all_secured of_kind (set_is_secure (only 48 (bare answers)) evidence here.1),
+      (λ _ _ at. absurd (cc only at)),
+      λ _ _. subst (AreKeys settings Happened) (sym same) (zone_keys the_zone))
+
+-- ---- D11.4: gaps with opt-out
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} {now : ℕ} {keys : List Record} {proofs : Proofs}
+    (evidence : Evidence standard settings Happened proofs keys now) where
+  pub open_name_unsecured : {name : List ℕ} {kind : ℕ} → NameMissing standard settings proofs name kind Open
+      → Unsecured settings Happened missing_name name kind
+  open_name_unsecured {name} missing = (name, (same_means name name).1 refl, open_name now keys proofs evidence missing)
+
+  pub open_type_unsecured : {name : List ℕ} {kind : ℕ} → TypeMissing standard settings proofs name kind Open
+      → Unsecured settings Happened missing_type name kind
+  open_type_unsecured {name} missing = (name, (same_means name name).1 refl, open_type now keys proofs evidence missing)
+
+  pub open_set_unsecured : {owner : List ℕ} {kind n : ℕ} {sigs : List Record} (set : List Record) → Suits (found set) owner kind
+      → SetHolds standard settings now keys proofs set sigs n Open → Unsecured settings Happened (found set) owner kind
+  open_set_unsecured [] none _ = absurd none
+  open_set_unsecured {n = n} {sigs = sigs} (first ∷ others) (_, same, its_kind) holds =
+      (first.owner, same, subst (IsInsecure standard settings Happened (found (first ∷ others)) first.owner) its_kind
+        (open_set now keys sigs proofs n first others evidence holds))
+
+-- Secure DS records of which we support none.
+pub none_supported : {settings : Settings} {Happened : ℕ → Type 0} {name : List ℕ} {answers authority : List Record} {first : Record}
+    → IsRight settings Happened Secure Nature.Records name 43 answers authority → HasAt (only 43 (bare answers)) 0 first
+    → any_known settings (only 43 (bare answers)) ≡ false → IsCut settings Happened first.owner
+none_supported {settings} {Happened} {answers = answers} {first = first} right at none_known =
+    let (owner, suits, backed) = ds_backed right in
+    let (zone, _, secure) = backed_is_secure (found (only 43 (bare answers))) backed suits in
+    inr (of_set (only 43 (bare answers)) suits secure at none_known)
+  where
+    of_set : {owner zone : List ℕ} (set : List Record) → Suits (found set) owner 43
+        → IsSecure standard settings Happened (found set) zone 43 → HasAt set 0 first → any_known settings set ≡ false
+        → IsUnknown settings Happened first.owner
+    of_set [] suits _ _ _ = absurd suits
+    of_set {zone = zone} (one ∷ others) (_, _, kind) secure at none_known =
+        let same : one ≡ first = cc only at in
+        (one, others, zone, ap (λ r. r.owner) same, kind, secure, none_known)

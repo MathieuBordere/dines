@@ -1,18 +1,18 @@
 -- C1 to C11 of `docs/RULES.md`, as they follow from the contracts of `Cache`. C6 is up to the resolver: here each entry
 -- is only found while it is valid itself.
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.packet.specs.Lemmas.Above use at_dropped
 from Rattle.cache.crate.proofs.Lifetimes use by_kind, by_label, lowest_each, lowest_low, minimum_each, minimum_low, not_bogus
 from Rattle.cache.specs.Cache use Finds, FindsBest, Holds, IsOutranked, Puts, aged, answer_keys, failing, shown, with_ttl
 from Rattle.cache.specs.Items use Item, Label, Nature, is_valid, item, rank
 from Rattle.cache.specs.Keys use entry_key, note_key, plain, proof_key, referral_key, space_of
+from Rattle.cache.specs.Lemmas.Added use dropped_or_new, no_proof, other_space
 from Rattle.cache.specs.Life use
     briefly, four_at, has_soa, lifetime, lowest, lowest_ttl, minimum_in, missing_life, record_life, ttl_of, until
 from Rattle.cache.specs.Store use Entry, HasAt, IsSound, Memory, entries
 from Rattle.cache.types use Bogus, Failure, Insecure, MissingName, MissingType, Records, Secure, Unchecked
 from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
-from Rattle.packet.specs.Canonical use SameName
 from Rattle.packet.specs.Messages use Record
 from Rattle.packet.specs.Reader use if◌then◌else◌
 from native.List use drop, get_elem?, length, length-append, length-drop
@@ -209,17 +209,6 @@ highest_is_given {m} {higher} {key} (_, _, _, best) there found = (best m key hi
 
 -- ---- What is found was added
 
-dropped_or_new : (list : List Entry) (n i : ℕ) (new it : Entry) → HasAt (drop n list ++ [ new ]) i it
-    → HasAt list (n + i) it ⊎ ((i ≡ length (drop n list)) × (it ≡ new))
-dropped_or_new list n i new it is =
-    let which : (i < length (drop n list)) ⊎ (i ≡ length (drop n list)) ⊎ (length (drop n list) < i) = omega in
-    elim which [
-      | inl before ↦ inl (sym (at_dropped list n i) ∙ sym (at_front (drop n list) [ new ] i before) ∙ is)
-      | inr (inl last) ↦ inr (last,
-          let there = sym (at_back (drop n list) [ new ] i 0 (omega last)) ∙ is in sym (cc only there))
-      | inr (inr after) ↦ absurd (omega (at_bound _ i is, length-append (drop n list) [ new ], after))
-    ]
-
 at_new_end : (list : List Entry) (n : ℕ) (new : Entry) → HasAt (drop n list ++ [ new ]) (length (drop n list)) new
 at_new_end list n new = at_back (drop n list) [ new ] (length (drop n list)) 0 omega ∙ refl
 
@@ -284,27 +273,6 @@ found_was_added (goes_on _ _ _ _ earlier puts) {key} {found} holds = elim (only_
       | inl was_there ↦ inr (found_was_added earlier was_there)
       | inr new ↦ inl new
     ]
-
--- ---- Keys
-
-pub same_key : (space other_space kind other_kind : ℕ) (name other : List ℕ) → kind < 65536 → other_kind < 65536
-    → plain space kind name ≡ plain other_space other_kind other
-    → (space ≡ other_space) × (kind ≡ other_kind) × SameName name other
-unfolding plain
-same_key _ _ kind other_kind _ _ small other_small same =
-    let high : kind / 256 % 256 ≡ other_kind / 256 % 256 = cc only same in
-    let low : kind / 1 % 256 ≡ other_kind / 1 % 256 = cc only same in
-    (cc only same, omega (high, low, small, other_small), cc only same)
-
-other_space : {space other kind other_kind : ℕ} {name other_name : List ℕ} → ¬ (space ≡ other)
-    → ¬ (plain space kind name ≡ plain other other_kind other_name)
-unfolding plain
-other_space differs same = differs (cc only same)
-
-no_proof : {space kind : ℕ} {name : List ℕ} (zone owner : List ℕ) (sort : ℕ) → ¬ (space ≡ 5)
-    → ¬ (plain space kind name ≡ proof_key zone sort owner)
-unfolding plain proof_key
-no_proof _ _ _ differs same = differs (cc only same)
 
 -- ---- C9 to C11
 

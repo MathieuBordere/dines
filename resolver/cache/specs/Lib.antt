@@ -4,6 +4,7 @@ pub mod Life
 pub mod Items
 pub mod Keys
 pub mod Cache
+pub mod Lemmas
 pub from Rattle.packet.specs.Canonical use lower
 pub from Rattle.packet.specs.Messages use writable
 pub from Ring use *

@@ -1,0 +1,68 @@
+-- Lemmas on keys, and on the entries after one was added.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.cache.specs.Cache use Puts
+from Rattle.cache.specs.Items use Item, item
+from Rattle.cache.specs.Keys use plain, proof_key
+from Rattle.cache.specs.Store use Entry, HasAt, Memory, entries
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.packet.specs.Canonical use SameName
+from Rattle.packet.specs.Lemmas.Above use at_dropped
+from native.List use drop, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Entries
+
+pub dropped_or_new : (list : List Entry) (n i : ℕ) (new it : Entry) → HasAt (drop n list ++ [ new ]) i it
+    → HasAt list (n + i) it ⊎ ((i ≡ length (drop n list)) × (it ≡ new))
+dropped_or_new list n i new it is =
+    let which : (i < length (drop n list)) ⊎ (i ≡ length (drop n list)) ⊎ (length (drop n list) < i) = omega in
+    elim which [
+      | inl before ↦ inl (sym (at_dropped list n i) ∙ sym (at_front (drop n list) [ new ] i before) ∙ is)
+      | inr (inl last) ↦ inr (last,
+          let there = sym (at_back (drop n list) [ new ] i 0 (omega last)) ∙ is in sym (cc only there))
+      | inr (inr after) ↦ absurd (omega (at_bound _ i is, length-append (drop n list) [ new ], after))
+    ]
+
+-- What is true of all entries, and of the new item, stays true of all.
+pub added_too : (Fits : (key : List ℕ) → Item → Type 0) {before after : Memory} {key : List ℕ} {it : Item} {result : Bool}
+    → Puts before after key it result → Fits key it
+    → ((n : ℕ) (entry : Entry) → HasAt (entries before) n entry → (found : Item) → item entry.value ≡ some found
+      → Fits entry.key found)
+    → (n : ℕ) (entry : Entry) → HasAt (entries after) n entry → (found : Item) → item entry.value ≡ some found
+    → Fits entry.key found
+added_too _ {result = false} (same, _) _ all n entry at found is =
+    all n entry (subst (λ m. HasAt (entries m) n entry) same at) found is
+added_too Fits {before} {after} {key} {it} {result = true} (_, _, (value, means, (dropped, now_has, _))) fits all n entry at found is =
+    let new : Entry = record { key = key; value = value; } in
+    elim (dropped_or_new (entries before) dropped n new entry (subst (λ l. HasAt l n entry) now_has at)) [
+      | inl was_there ↦ all (dropped + n) entry was_there found is
+      | inr (_, same) ↦
+          let one : some it ≡ some found = sym means ∙ ap (λ e. item e.value) (sym same) ∙ is in
+          subst (λ k. Fits k found) (ap (λ e. e.key) (sym same)) (subst (Fits key) (cc only one) fits)
+    ]
+
+-- ---- Keys
+
+pub same_key : (space other_space kind other_kind : ℕ) (name other : List ℕ) → kind < 65536 → other_kind < 65536
+    → plain space kind name ≡ plain other_space other_kind other
+    → (space ≡ other_space) × (kind ≡ other_kind) × SameName name other
+unfolding plain
+same_key _ _ kind other_kind _ _ small other_small same =
+    let high : kind / 256 % 256 ≡ other_kind / 256 % 256 = cc only same in
+    let low : kind / 1 % 256 ≡ other_kind / 1 % 256 = cc only same in
+    (cc only same, omega (high, low, small, other_small), cc only same)
+
+pub other_space : {space other kind other_kind : ℕ} {name other_name : List ℕ} → ¬ (space ≡ other)
+    → ¬ (plain space kind name ≡ plain other other_kind other_name)
+unfolding plain
+other_space differs same = differs (cc only same)
+
+pub no_proof : {space kind : ℕ} {name : List ℕ} (zone owner : List ℕ) (sort : ℕ) → ¬ (space ≡ 5)
+    → ¬ (plain space kind name ≡ proof_key zone sort owner)
+unfolding plain proof_key
+no_proof _ _ _ differs same = differs (cc only same)

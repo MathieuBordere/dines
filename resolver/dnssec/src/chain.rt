@@ -88,7 +88,19 @@ fn counts(settings: &Settings, zone: &[u8], vouchers: &[Record], voucher: &Recor
     !has_kind(voucher, 1) || !any_strong(settings, zone, vouchers)
 }
 
-pub fn is_for(settings: &Settings, zone: &[u8], voucher: &Record) -> bool
+/// Whether there is a trust anchor for this zone.
+pub fn has_anchor(settings: &Settings, zone: &[u8]) -> bool
+    ensures { result ≡ specs.has_anchor settings.now zone.now }
+{
+    for anchor in &settings.anchors {
+        if is_for(settings, zone, anchor) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_for(settings: &Settings, zone: &[u8], voucher: &Record) -> bool
     ensures { result ≡ specs.is_for settings.now zone.now voucher.now }
 {
     settings.is_anchor(voucher) && is_same(voucher.owner.bytes(), zone)

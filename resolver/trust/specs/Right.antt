@@ -1,0 +1,148 @@
+-- What is true of data with a label. `settings` are those of the whole run, and `Happened` are the moments at which
+-- questions arrived. All checks of a question go by its moment.
+
+from Prim.Native.Nat use ℕ
+from Rattle.cache.types use Failure, Insecure, MissingName, MissingType, Records, Secure, item-Label as Label, item-Nature as Nature
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.crypto.specs.Checks use standard
+from Rattle.dnssec.specs.Chain use ArePlain, ProofsHold
+from Rattle.dnssec.specs.Judge use
+    Chain, Claim, Evidence, IsInsecure, IsSecure, NameMissing, SetHolds, Suits, TypeMissing, any_known, found, matters, missing_name, missing_type
+from Rattle.dnssec.specs.Proofs use denies_keys
+from Rattle.dnssec.specs.Settings use is_exempt, may_speak
+from Rattle.dnssec.specs.Signatures use is_about
+from Rattle.dnssec.types use Holds, proofs-Proofs as Proofs, settings-Settings as Settings
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Tree use is_same, is_within
+from Rattle.resolve.specs.Special use special
+from Rattle.trust.specs.Records use bare, only, without_ttl
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- The records of an answer: those for the name and type itself, or for an alias (5) the DNAME record (39) above it. Here
+-- and below, the name may be in any case.
+abbrev pub Answers : (name : List ℕ) (kind : ℕ) (owner : List ℕ) (its_kind : ℕ) → Type 0
+Answers name kind owner its_kind =
+    ((is_same owner name ≡ true) × (its_kind ≡ kind))
+    ⊎ ((kind ≡ 5) × (its_kind ≡ 39)
+      × (it : List ℕ) × (is_same it name ≡ true) × (is_within it owner ≡ true) × (is_same it owner ≡ false))
+
+abbrev pub claimed : Nature → (its_kind : ℕ) (answers : List Record) → Claim
+claimed MissingName _ _ = missing_name
+claimed MissingType _ _ = missing_type
+claimed _ its_kind answers = found (only its_kind (bare answers))
+
+-- What `dnssec` found in records that the keys of a zone may have signed.
+abbrev pub Hold : Settings → (now : ℕ) (zone : List ℕ) (keys records : List Record) → Proofs → Type 0
+Hold settings now zone keys records proofs = ProofsHold standard settings now zone keys records proofs
+
+abbrev pub Plain : Settings → (now : ℕ) (zone : List ℕ) (keys records sources : List Record) → Type 0
+Plain settings now zone keys records sources = ArePlain standard settings now zone keys records sources
+
+-- All signatures that may be for this record are still there.
+abbrev pub Keeps : Settings → (now : ℕ) (zone : List ℕ) (it : Record) (before after : List Record) → Type 0
+Keeps settings now zone it before after =
+    (i : ℕ) (signature : Record) → HasAt before i signature → is_about settings now zone it signature ≡ true
+    → (j : ℕ) × HasAt after j signature
+
+-- The same for records with any TTL. The lifetime of an entry follows from its signatures (C2), so this is why nothing
+-- secure is given out after the end of a signature that it rests on.
+abbrev pub KeepsAbout : Settings → (now : ℕ) (zone : List ℕ) (it : Record) (before after : List Record) → Type 0
+KeepsAbout settings now zone it before after = Keeps settings now zone it (bare before) (bare after)
+
+-- One of these keys signed them all, under the name of the zone.
+abbrev pub SignThemselves : Settings → (now : ℕ) (zone : List ℕ) (keys signatures : List Record) → Type 0
+SignThemselves settings now zone keys signatures =
+    (n : ℕ) × SetHolds standard settings now keys (record { zone = zone; spans = []; arcs = []; salt = []; rounds = 0; })
+      keys signatures n Holds
+
+mod _ (settings : Settings) (Happened : ℕ → Type 0) where
+  -- D3 to D10 with the real crypto. All signatures that this rests on, apart from those of the zone's keys, are among the
+  -- answers and proofs.
+  pub record IsBacked (claim : Claim) (name : List ℕ) (kind : ℕ) (answers authority : List Record) : Type 0 where
+    pub now : ℕ
+    pub keys : List Record
+    pub proofs : Proofs
+    pub records : List Record
+    pub chain : Chain standard settings Happened proofs.zone keys
+    pub happened : Happened now
+    pub hold : ProofsHold standard settings now proofs.zone keys records proofs
+    pub kept : (i : ℕ) (it : Record) → HasAt records i it → it.kind ≡ 46 → (j : ℕ) × HasAt (bare authority) j it
+    pub verdict : elim claim [
+      | found set ↦ (n : ℕ) × SetHolds standard settings now keys proofs set (bare answers) n Holds
+      | missing_name ↦ NameMissing standard settings proofs name kind Holds
+      | missing_type ↦ TypeMissing standard settings proofs name kind Holds
+    ]
+
+  -- D11, for the name in any case.
+  abbrev pub Unsecured : Claim → (name : List ℕ) (kind : ℕ) → Type 0
+  Unsecured claim name kind =
+      (it : List ℕ) × (is_same it name ≡ true) × IsInsecure standard settings Happened claim it kind
+
+  -- It is part of a secure set.
+  abbrev pub IsSecured : Record → Type 0
+  IsSecured it =
+      (set : List Record) × (at : ℕ) × HasAt set at (without_ttl it)
+      × ((owner : List ℕ) × (kind : ℕ) × IsSecure standard settings Happened (found set) owner kind)
+
+  -- Signatures aren't part of any set, because nobody signs those.
+  abbrev pub AreSecured : List Record → Type 0
+  AreSecured records = (i : ℕ) (it : Record) → HasAt records i it → it.kind ≢ 46 → IsSecured it
+
+  abbrev pub IsZone : (name : List ℕ) (keys : List Record) → Type 0
+  IsZone _ [] = ⊥
+  IsZone name (first ∷ others) = (first.owner ≡ name) × Chain standard settings Happened name (first ∷ others)
+
+  -- The keys of a secure zone, whose name is their owner.
+  abbrev pub AreKeys : List Record → Type 0
+  AreKeys [] = ⊥
+  AreKeys (first ∷ others) = IsZone first.owner (first ∷ others)
+
+  -- `localhost` and the other names that never leave the computer (R10).
+  abbrev pub IsLocal : (name : List ℕ) → Type 0
+  IsLocal name = (it : List ℕ) × (is_same it name ≡ true) × (special it ≢ none)
+
+  abbrev pub SecureData : Nature → (name : List ℕ) (kind : ℕ) (answers authority : List Record) → Type 0
+  SecureData nature name kind answers authority =
+      ((owner : List ℕ) × (its_kind : ℕ) × Answers name kind owner its_kind × (nature ≢ Records → its_kind ≡ kind)
+        × Suits (claimed nature its_kind answers) owner its_kind
+        × IsBacked (claimed nature its_kind answers) owner its_kind answers authority)
+      × AreSecured answers × AreSecured authority
+      × (nature ≡ Records → kind ≡ 48 → AreKeys (only 48 (bare answers)))
+
+  abbrev pub InsecureData : Nature → (name : List ℕ) (kind : ℕ) (answers : List Record) → Type 0
+  InsecureData nature name kind answers =
+      IsLocal name
+      ⊎ ((owner : List ℕ) × (its_kind : ℕ) × Answers name kind owner its_kind × (nature ≢ Records → its_kind ≡ kind)
+        × Unsecured (claimed nature its_kind answers) owner its_kind)
+
+  -- Bogus and unchecked data, and failures, promise nothing.
+  abbrev pub IsRight : Label → Nature → (name : List ℕ) (kind : ℕ) (answers authority : List Record) → Type 0
+  IsRight _ Failure _ _ _ _ = Unit
+  IsRight Secure nature name kind answers authority = SecureData nature name kind answers authority
+  IsRight Insecure nature name kind answers _ = InsecureData nature name kind answers
+  IsRight _ _ _ _ _ _ = Unit
+
+  -- D11.2 and D11.3: why nothing below a delegation needs a signature.
+  abbrev pub IsUnsigned : (delegation : List ℕ) → Type 0
+  IsUnsigned delegation =
+      (now : ℕ) × (keys : List Record) × (proofs : Proofs) × Evidence standard settings Happened proofs keys now
+      × (may_speak settings proofs.zone delegation 43 ≡ true) × (denies_keys standard proofs delegation ≡ true)
+
+  abbrev pub IsUnknown : (delegation : List ℕ) → Type 0
+  IsUnknown delegation =
+      (first : Record) × (others : List Record) × (zone : List ℕ) × (first.owner ≡ delegation) × (first.kind ≡ 43)
+      × IsSecure standard settings Happened (found (first ∷ others)) zone 43
+      × (any_known settings (first ∷ others) ≡ false)
+
+  abbrev pub IsCut : (delegation : List ℕ) → Type 0
+  IsCut delegation = IsUnsigned delegation ⊎ IsUnknown delegation
+
+  -- D11.1 to D11.3 for a name and a type.
+  abbrev pub IsFree : (name : List ℕ) (kind : ℕ) → Type 0
+  IsFree name kind =
+      (is_exempt settings name kind ≡ true)
+      ⊎ ((delegation : List ℕ) × IsCut delegation × (matters settings delegation name kind ≡ true))

@@ -1,0 +1,77 @@
+//! Zones whose keys are secure, and delegations below which nothing is signed.
+
+use crate::judged::Judged;
+use crate::records::{bare, only};
+use crate::world::{Rules, World};
+use cache::{Label, Nature};
+use dnssec::any_known;
+use packet::{Name, Record};
+use std::marker::PhantomData;
+
+const DS: u16 = 43;
+const DNSKEY: u16 = 48;
+
+/// D4. The keys have TTL 0.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Zone<W: World> {
+    pub name: Name,
+    pub keys: Vec<Record>,
+    world: PhantomData<W>,
+    ghost right: { specs.IsZone W-World.settings W-World.happens name keys },
+}
+
+impl<W: World> Zone<W> {
+    pub(crate) fn new(name: Name, keys: Vec<Record>) -> Zone<W>
+        requires { specs.IsZone W-World.settings W-World.happens name keys }
+        ensures { (result.name ≡ name) × (result.keys ≡ keys) }
+    {
+        Zone { name, keys, world: PhantomData }
+    }
+
+    /// Its keys were judged before.
+    pub fn of(found: &Judged<W>) -> Option<Zone<W>> {
+        if found.kind != DNSKEY {
+            return None;
+        }
+        let (Label::Secure, Nature::Records) = (found.label, found.nature) else {
+            return None;
+        };
+        let keys = only(DNSKEY, &bare(&found.answers));
+        let name = keys.first()?.owner.copy();
+        Some(Zone::new(name, keys))
+    }
+}
+
+/// D11.2 and D11.3. Nothing at or below this name needs a signature, unless a trust anchor is closer.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Cut<W: World> {
+    pub name: Name,
+    world: PhantomData<W>,
+    ghost right: { specs.IsCut W-World.settings W-World.happens name },
+}
+
+impl<W: World> Cut<W> {
+    pub(crate) fn new(name: Name) -> Cut<W>
+        requires { specs.IsCut W-World.settings W-World.happens name }
+        ensures { result.name ≡ name }
+    {
+        Cut { name, world: PhantomData }
+    }
+
+    /// Secure DS records of which we support none.
+    pub fn of(found: &Judged<W>, rules: &Rules<W>) -> Option<Cut<W>> {
+        if found.kind != DS {
+            return None;
+        }
+        let (Label::Secure, Nature::Records) = (found.label, found.nature) else {
+            return None;
+        };
+        let set = only(DS, &bare(&found.answers));
+        if any_known(rules.settings(), &set) {
+            return None;
+        }
+        Some(Cut::new(set.first()?.owner.copy()))
+    }
+}

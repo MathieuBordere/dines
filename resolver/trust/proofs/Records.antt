@@ -1,0 +1,149 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.packet.specs.Lemmas.Above use same_means
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Tree use is_same, moved
+from RattleGenerated.Prelude use ThisTarget
+mod Records {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.trust.crate.needs {𝓁} as needs
+from Rattle.trust.crate.proofs.Lists use
+    Has, each_more, finished, leads_by_cname, leads_by_dname, leads_by_others, only_here, only_later, pushed,
+    same_text, skipped
+from Rattle.trust.specs.Records use AreIn, Grows, IsTwin, bare, leads, only, without_ttl
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub records-copies-loop-record-preserved : needs.records-copies-loop-record-preserved-goal
+records-copies-loop-record-preserved known = 
+    pushed (λ l. l) known.loop-record.invariant (rw known.in-Some.is at known.next.ensures.value.lower) refl
+      (known.push.ensures.value ∙ ap (λ x. known.loop-record.out ++ [ x ]) known.copy.ensures.value)
+
+pub records-copies-returns : needs.records-copies-returns-goal
+records-copies-returns known = 
+    finished (λ l. l) known.loop-record.invariant (rw known.in-None.is at known.next.ensures.value.lower).0 refl
+
+pub records-bare-loop-record-preserved : needs.records-bare-loop-record-preserved-goal
+records-bare-loop-record-preserved known = 
+    pushed bare known.loop-record.invariant (rw known.in-Some.is at known.next.ensures.value.lower) refl
+      (known.push.ensures.value ∙ ap (λ x. known.loop-record.out ++ [ without_ttl x ]) known.copy-copy.ensures.value)
+
+pub records-bare-returns : needs.records-bare-returns-goal
+records-bare-returns known = 
+    finished bare known.loop-record.invariant (rw known.in-None.is at known.next.ensures.value.lower).0 refl
+
+pub records-only-loop-record-preserved : needs.records-only-loop-record-preserved-goal
+records-only-loop-record-preserved known = 
+    let f = only known.args.kind in
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    elim known.if-kind-kind.branch [
+      | inl way ↦
+          pushed f known.loop-record.invariant left (only_here way.if-kind-kind.is)
+            (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. known.loop-record.out ++ [ x ]) way.copy.ensures.value)
+      | inr way ↦ skipped f known.loop-record.invariant left (only_later way.if-kind-kind.is) way.out-is
+    ]
+
+pub records-only-returns : needs.records-only-returns-goal
+records-only-returns known = 
+
+    finished (only known.args.kind) known.loop-record.invariant (rw known.in-None.is at known.next.ensures.value.lower).0 refl
+
+pub records-leads_to-returns-then-kind-eq5 : needs.records-leads_to-returns-then-kind-eq5-goal
+records-leads_to-returns-then-kind-eq5 known = 
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.whole_name.ensures.value ∙ ap whole_name known.deref.ensures.value
+    ∙ sym (known.loop-record.invariant ∙ leads_by_cname left known.if-kind-eq5.is)
+
+pub records-leads_to-returns-then-kind-eq39 : needs.records-leads_to-returns-then-kind-eq39-goal
+records-leads_to-returns-then-kind-eq39 known = 
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.moved.ensures.value
+    ∙ ap (λ n. moved n known.bytes-then-kind-eq39.result.now known.deref-then-kind-eq39.result.now) known.bytes.ensures.same
+    ∙ ap (λ o. moved known.args.name.now o known.deref-then-kind-eq39.result.now) known.bytes-then-kind-eq39.ensures.same
+    ∙ ap (λ d. moved known.args.name.now known.in-Some.field-0.now.owner d) known.deref-then-kind-eq39.ensures.value
+    ∙ sym (known.loop-record.invariant ∙ leads_by_dname left known.if-kind-eq39.is)
+
+pub records-leads_to-returns : needs.records-leads_to-returns-goal
+records-leads_to-returns known = 
+    let left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-record.invariant ∙ ap (leads known.args.name.now) left)
+
+pub records-leads_to-loop-record-preserved : needs.records-leads_to-loop-record-preserved-goal
+records-leads_to-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.loop-record.invariant ∙ leads_by_others left known.if-kind-eq5.is known.if-kind-eq39.is
+
+pub records-is_there-returns-then-is_twin : needs.records-is_there-returns-then-is_twin-goal
+records-is_there-returns-then-is_twin known _ =
+    (known.loop-i.i, known.element-records.value, known.element-records.is, known.is_twin.ensures.value known.if-is_twin.is)
+
+pub records-is_twin-returns : needs.records-is_twin-returns-goal
+records-is_twin-returns known is =
+    elim known.after-if-kind-kind.branch [
+      | inl way ↦
+          (way.if-kind-kind.is, way.if-class-class.is,
+            same_text way.as_slice.ensures.value way.as_slice-then-class-class.ensures.value way.eq.ensures.value way.if-eq.is,
+            subst (λ n. is_same known.args.one.now.owner n ≡ true) way.bytes-then-eq.ensures.same
+              (subst (λ n. is_same n way.bytes-then-eq.result.now ≡ true) way.bytes.ensures.same
+                (sym way.is_same.ensures.value ∙ way.if-is_same.is)))
+      | inr way ↦ absurd (cc only (is, way.value-is))
+    ]
+
+pub records-add_new-loop-i-init : needs.records-add_new-loop-i-init-goal
+records-add_new-loop-i-init known = ((λ _ _ at. at, λ i _ at. inl (i, at)), λ _ _ below _. absurd (omega below))
+
+-- One more record: it goes to the end, or its twin is there.
+pub records-add_new-loop-i-preserved : needs.records-add_new-loop-i-preserved-goal
+records-add_new-loop-i-preserved known =
+    let old = known.args.out.old in
+    let records = known.args.records in
+    let out = known.loop-i.out in
+    let ((kept, only_those), whole) = known.loop-i.invariant in
+    let later : List Record → Type 0 = λ new. Grows old records new × AreIn (known.loop-i.i + 1) records new in
+    let done : later known.if-not-is_there.out = elim known.if-not-is_there.branch [
+      | inl way ↦
+          let one = way.element-value-2.value in
+          let here : HasAt records known.loop-i.i one = rw way.deref-then-not-is_there.ensures.value at way.element-value-2.is in
+          let is : known.if-not-is_there.out ≡ out ++ [ one ] =
+            way.out-is ∙ way.push.ensures.value ∙ ap (λ x. out ++ [ x ]) way.copy.ensures.value in
+          subst later (sym is)
+            ((λ i it at. at_front out [ one ] i (at_bound out i (kept i it at)) ∙ kept i it at,
+              each_more (λ it. Has old it ⊎ Has records it) out one only_those (inr (known.loop-i.i, here))),
+              λ n it below at.
+                let which : (n < known.loop-i.i) ⊎ (n ≡ known.loop-i.i) = omega below in
+                elim which [
+                  | inl before ↦
+                      let (j, twin, there, same) = whole n it before at in
+                      (j, twin, at_front out [ one ] j (at_bound out j there) ∙ there, same)
+                  | inr same ↦
+                      (length out, one, at_back out [ one ] (length out) 0 (omega refl),
+                        twin_itself (at_same {list = records} {i = known.loop-i.i} here (subst (λ m. HasAt records m it) same at)))
+                ])
+      | inr way ↦
+          let one = known.element-value.value in
+          let here : HasAt records known.loop-i.i one = rw known.deref.ensures.value at known.element-value.is in
+          let (j, twin, there, is) = known.is_there.ensures.value way.if-not-is_there.is in
+          subst later (sym way.out-is)
+            ((kept, only_those), λ n it below at.
+              let which : (n < known.loop-i.i) ⊎ (n ≡ known.loop-i.i) = omega below in
+              elim which [
+                | inl before ↦ whole n it before at
+                | inr same ↦
+                    (j, twin, rw known.deref-2.ensures.value at there,
+                      subst (IsTwin twin) (at_same {list = records} {i = known.loop-i.i} here (subst (λ m. HasAt records m it) same at)) is)
+              ])
+    ] in
+    (done.0, λ n it below at. done.1 n it (omega (below, known.loop-i-test.is, known.len.range)) at)
+  where
+    at_same : {list : List Record} {i : ℕ} {x y : Record} → HasAt list i x → HasAt list i y → x ≡ y
+    at_same one other = cc only (sym one ∙ other)
+
+    twin_itself : {x y : Record} → x ≡ y → IsTwin x y
+    twin_itself {x} same = subst (IsTwin x) same (refl, refl, refl, (same_means x.owner x.owner).1 refl)
+
+

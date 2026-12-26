@@ -1,0 +1,254 @@
+//! The whole answer for a client, over aliases: D13 and D14.
+
+use crate::judged::Judged;
+use crate::records::{add_new, leads_to, size};
+use crate::world::World;
+use cache::{Label, Nature};
+use packet::{new_record, Name, Record};
+use std::marker::PhantomData;
+
+const CNAME: u16 = 5;
+const DNAME: u16 = 39;
+
+#[derive(Clone, Copy)]
+pub enum End {
+    Records,
+    MissingType,
+    MissingName,
+    /// A DNAME record gave a name that is too long.
+    TooLong,
+    Failure,
+}
+
+/// `answers` starts with the aliases that lead from the name to the rest. Without `checking_disabled`, `label` is only
+/// "secure" or "insecure", unless this is a failure.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Found<W: World> {
+    pub name: Name,
+    pub kind: u16,
+    pub checking_disabled: bool,
+    pub end: End,
+    pub label: Label,
+    pub answers: Vec<Record>,
+    pub authority: Vec<Record>,
+    world: PhantomData<W>,
+    ghost right: {
+        checking_disabled ≡ false → specs.IsEnd W-World.settings W-World.happens end label kind name answers authority
+    },
+}
+
+impl<W: World> Found<W> {
+    pub fn failure(name: Name, kind: u16, checking_disabled: bool) -> Found<W>
+        ensures { (result.name ≡ name) × (result.kind ≡ kind) × (result.checking_disabled ≡ checking_disabled) }
+    {
+        Found {
+            name,
+            kind,
+            checking_disabled,
+            end: End::Failure,
+            label: Label::Bogus,
+            answers: Vec::new(),
+            authority: Vec::new(),
+            world: PhantomData,
+        }
+    }
+}
+
+/// Whether a step is about the last name, and may be used for this client.
+fn fits<W: World>(path: &Path<W>, step: &Judged<W>) -> bool
+    ensures name { result ≡ true → step.now.name ≡ path.now.last }
+    ensures open { result ≡ true → path.now.checking_disabled ≡ false → step.now.nature ≢ specs.Nature.Failure → specs.is_open step.now.label }
+{
+    if step.name.bytes() != path.last.bytes() {
+        return false;
+    }
+    match (step.nature, step.label) {
+        (Nature::Failure, _) | (_, Label::Secure | Label::Insecure) => true,
+        _ => path.checking_disabled,
+    }
+}
+
+/// The weakest step decides.
+fn weaker(one: Label, other: Label) -> Label
+    ensures { result ≡ specs.weaker one other }
+{
+    match one {
+        Label::Secure => other,
+        _ => one,
+    }
+}
+
+/// The CNAME record that goes with a DNAME record (RFC 6672, section 3.1). A CNAME record needs no other.
+fn made_alias(name: &Name, target: &Name, records: &[Record]) -> Option<Record>
+    requires { specs.leads name.now records.now ≡ Some target.now }
+    ensures { (it : specs.Record) → result ≡ Some it → (it.owner ≡ name.now) × (it.kind ≡ 5) × (it.rdata ≡ target.now) }
+{
+    for record in records {
+        if record.kind == CNAME {
+            return None;
+        }
+        if record.kind == DNAME {
+            return new_record(name.copy(), CNAME, record.ttl, target.bytes());
+        }
+    }
+    None
+}
+
+/// The same for a question about CNAME records, whose answer is the alias itself.
+fn made_here(kind: u16, nature: Nature, name: &Name, records: &[Record]) -> Option<Record>
+    ensures {
+        (it : specs.Record) → result ≡ Some it
+        → (kind ≡ 5) × (nature ≡ specs.Nature.Records) × (it.owner ≡ name.now) × (it.kind ≡ 5)
+          × (specs.leads name.now records.now ≡ Some it.rdata)
+    }
+{
+    if kind != CNAME {
+        return None;
+    }
+    let Nature::Records = nature else {
+        return None;
+    };
+    let target = leads_to(name, records)?;
+    made_alias(name, &target, records)
+}
+
+/// The aliases so far.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Path<W: World> {
+    name: Name,
+    kind: u16,
+    checking_disabled: bool,
+    /// Where they lead.
+    last: Name,
+    label: Label,
+    answers: Vec<Record>,
+    authority: Vec<Record>,
+    world: PhantomData<W>,
+    ghost right: {
+        checking_disabled ≡ false → specs.IsPath W-World.settings W-World.happens label name last answers authority
+    },
+}
+
+impl<W: World> Path<W> {
+    pub fn new(name: Name, kind: u16, checking_disabled: bool) -> Path<W>
+        ensures { (result.name ≡ name) × (result.kind ≡ kind) × (result.checking_disabled ≡ checking_disabled) }
+    {
+        let last = name.copy();
+        Path {
+            name,
+            kind,
+            checking_disabled,
+            last,
+            label: Label::Secure,
+            answers: Vec::new(),
+            authority: Vec::new(),
+            world: PhantomData,
+        }
+    }
+
+    pub fn last(&self) -> &Name {
+        &self.last
+    }
+
+    /// At least so many bytes in a message.
+    pub fn size(&self) -> usize {
+        size(&self.answers).saturating_add(size(&self.authority))
+    }
+
+    /// Goes on with the target of an alias. `None` if this isn't one for the last name.
+    pub fn follow(self, step: Judged<W>) -> Option<Path<W>>
+        ensures {
+            (it : _) → result ≡ Some it
+            → (it.name ≡ self.name) × (it.kind ≡ self.kind) × (it.checking_disabled ≡ self.checking_disabled)
+        }
+    {
+        if step.kind != CNAME || !fits(&self, &step) {
+            return None;
+        }
+        let Nature::Records = step.nature else {
+            return None;
+        };
+        let target = leads_to(&self.last, &step.answers)?;
+        let made = made_alias(&self.last, &target, &step.answers);
+        let mut answers = self.answers;
+        add_new(step.answers, &mut answers);
+        if let Some(record) = made {
+            answers.push(record);
+        }
+        let mut authority = self.authority;
+        add_new(step.authority, &mut authority);
+        Some(Path {
+            name: self.name,
+            kind: self.kind,
+            checking_disabled: self.checking_disabled,
+            last: target,
+            label: weaker(self.label, step.label),
+            answers,
+            authority,
+            world: PhantomData,
+        })
+    }
+
+    /// The answer, with what is known of the last name.
+    pub fn finish(self, step: Judged<W>) -> Found<W>
+        ensures {
+            (result.name ≡ self.name) × (result.kind ≡ self.kind) × (result.checking_disabled ≡ self.checking_disabled)
+        }
+    {
+        let end = match step.nature {
+            Nature::Records => End::Records,
+            Nature::MissingType => End::MissingType,
+            Nature::MissingName => End::MissingName,
+            Nature::Failure => End::Failure,
+        };
+        if step.kind != self.kind || !fits(&self, &step) {
+            return Found::failure(self.name, self.kind, self.checking_disabled);
+        }
+        self.end(step, end)
+    }
+
+    /// The answer if a DNAME record gives a name that is too long.
+    pub fn finish_long(self, step: Judged<W>) -> Found<W>
+        ensures {
+            (result.name ≡ self.name) × (result.kind ≡ self.kind) × (result.checking_disabled ≡ self.checking_disabled)
+        }
+    {
+        let Nature::Records = step.nature else {
+            return Found::failure(self.name, self.kind, self.checking_disabled);
+        };
+        if step.kind != CNAME || !fits(&self, &step) || leads_to(&self.last, &step.answers).is_some() {
+            return Found::failure(self.name, self.kind, self.checking_disabled);
+        }
+        self.end(step, End::TooLong)
+    }
+
+    fn end(self, step: Judged<W>, end: End) -> Found<W>
+        requires name { step.name ≡ self.last }
+        requires open { self.checking_disabled ≡ false → end ≢ types.path-End.Failure → specs.is_open step.label }
+        requires end { specs.Ends end self.kind step.kind step.nature }
+        ensures {
+            (result.name ≡ self.name) × (result.kind ≡ self.kind) × (result.checking_disabled ≡ self.checking_disabled)
+        }
+    {
+        let made = made_here(self.kind, step.nature, &self.last, &step.answers);
+        let mut answers = self.answers;
+        add_new(step.answers, &mut answers);
+        if let Some(record) = made {
+            answers.push(record);
+        }
+        let mut authority = self.authority;
+        add_new(step.authority, &mut authority);
+        Found {
+            name: self.name,
+            kind: self.kind,
+            checking_disabled: self.checking_disabled,
+            end,
+            label: weaker(self.label, step.label),
+            answers,
+            authority,
+            world: PhantomData,
+        }
+    }
+}

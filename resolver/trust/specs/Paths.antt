@@ -1,0 +1,81 @@
+-- Whole answers, over aliases: D13 and D14.
+
+from Prim.Native.Nat use ℕ
+from Rattle.cache.types use Insecure, Secure, item-Label as Label, item-Nature as Nature
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.specs.Messages use Record
+from Rattle.trust.types use Failure, MissingName, MissingType, Records, TooLong, path-End as End
+from Rattle.trust.specs.Records use AreAmong, leads
+from Rattle.trust.specs.Right use AreSecured, IsRight, IsSecured
+from std.List use List
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub is_open : Label → Type 0
+is_open Secure = Unit
+is_open Insecure = Unit
+is_open _ = ⊥
+
+-- D14: the weakest step decides.
+abbrev pub weaker : (one other : Label) → Label
+weaker Secure other = other
+weaker one _ = one
+
+abbrev pub Ends : End → (kind its_kind : ℕ) → Nature → Type 0
+Ends Failure _ _ _ = Unit
+Ends Records kind its_kind nature = (its_kind ≡ kind) × (nature ≡ Nature.Records)
+Ends MissingType kind its_kind nature = (its_kind ≡ kind) × (nature ≡ Nature.MissingType)
+Ends MissingName kind its_kind nature = (its_kind ≡ kind) × (nature ≡ Nature.MissingName)
+Ends TooLong _ its_kind nature = (its_kind ≡ 5) × (nature ≡ Nature.Records)
+
+mod _ (settings : Settings) (Happened : ℕ → Type 0) where
+  -- Aliases lead from one name to the other, each secure or insecure, and all their records are among the answers.
+  pub data Leads (answers : List Record) : Label → (from to : List ℕ) → Type 0 where
+    stays : {name : List ℕ} → Leads answers Secure name name
+    follows : {before label : Label} {from middle to : List ℕ} (records authority : List Record)
+        → Leads answers before from middle
+        → IsRight settings Happened label Nature.Records middle 5 records authority → is_open label
+        → AreAmong records answers → leads middle records ≡ some to
+        → Leads answers (weaker before label) from to
+
+  -- A CNAME record that belongs to a DNAME record is made here, and is as secure as that one (D13).
+  abbrev pub IsMade : Record → Type 0
+  IsMade it =
+      (it.kind ≡ 5)
+      × (records authority : List Record) × IsRight settings Happened Secure Nature.Records it.owner 5 records authority
+      × (leads it.owner records ≡ some it.rdata)
+
+  abbrev pub AreVouched : (answers : List Record) → Type 0
+  AreVouched answers =
+      (i : ℕ) (it : Record) → HasAt answers i it → it.kind ≢ 46 → IsSecured settings Happened it ⊎ IsMade it
+
+  -- What an answer that isn't a failure promises to a client that didn't set the CD flag. It rests on the data `records`
+  -- for the name `last`, to which the aliases lead. If the data is an alias that gives a name that is too long, `its_kind`
+  -- is 5.
+  pub record IsAnswer (label : Label) (nature : Nature) (its_kind : ℕ) (name : List ℕ) (answers authority : List Record)
+      : Type 0 where
+    pub last : List ℕ
+    pub before : Label
+    pub after : Label
+    pub records : List Record
+    pub proofs : List Record
+    pub way : Leads answers before name last
+    pub right : IsRight settings Happened after nature last its_kind records proofs
+    pub fair : is_open after
+    pub weakest : label ≡ weaker before after
+    pub whole : AreAmong records answers
+    pub secured : label ≡ Secure → AreVouched answers × AreSecured settings Happened authority
+
+  -- The aliases so far.
+  abbrev pub IsPath : Label → (name last : List ℕ) (answers authority : List Record) → Type 0
+  IsPath label name last answers authority =
+      Leads answers label name last × (label ≡ Secure → AreVouched answers × AreSecured settings Happened authority)
+
+  -- A failure promises nothing.
+  abbrev pub IsEnd : End → Label → (kind : ℕ) (name : List ℕ) (answers authority : List Record) → Type 0
+  IsEnd Failure _ _ _ _ _ = Unit
+  IsEnd end label kind name answers authority =
+      (nature : Nature) × (its_kind : ℕ) × Ends end kind its_kind nature
+      × IsAnswer label nature its_kind name answers authority

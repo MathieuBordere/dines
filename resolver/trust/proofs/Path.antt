@@ -1,0 +1,232 @@
+-- Whole answers, over aliases.
+from RattleGenerated.Prelude use ThisTarget
+mod Path {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.trust.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ
+from Rattle.cache.types use Bogus, Insecure, Secure, Unchecked, item-Label as Label, item-Nature as Nature
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Messages use Record
+from Rattle.trust.crate.proofs.Lists use at_first, each_pushed, same_text
+from Rattle.trust.specs.Paths use AreVouched, Ends, IsAnswer, IsEnd, IsMade, Leads, follows, stays, weaker
+from Rattle.trust.specs.Records use AreAmong, Grows, leads
+from Rattle.trust.specs.Right use AreSecured, IsRight, IsSecured
+from Rattle.trust.types use Failure, MissingName, MissingType, Records, TooLong, path-End as End
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
+
+-- What was there stays there.
+abbrev Stays : (before after : List Record) → Type 0
+Stays before after = (i : ℕ) (it : Record) → HasAt before i it → HasAt after i it
+
+among_more : {part before after : List Record} → Stays before after → AreAmong part before → AreAmong part after
+among_more more among i it below at = let (j, twin, there, same) = among i it below at in (j, twin, more j twin there, same)
+
+added : {before added_records after : List Record} → Grows before added_records after → Stays before after
+added (stays_there, _) = stays_there
+
+one_more : {before after : List Record} {last : Record} → after ≡ before ++ [ last ] → Stays before after
+one_more {before} {last = last} is i it at = subst (λ l. HasAt l i it) (sym is) (at_first before [ last ] i it at)
+
+weakest : (one other : Label) → weaker one other ≡ Secure → (one ≡ Secure) × (other ≡ Secure)
+weakest Secure other is = (refl, is)
+weakest Insecure _ is = absurd (cc only is)
+weakest Unchecked _ is = absurd (cc only is)
+weakest Bogus _ is = absurd (cc only is)
+
+not_failed : (end : End) {kind its_kind : ℕ} {nature : Nature} → end ≢ Failure → Ends end kind its_kind nature
+    → nature ≢ Nature.Failure
+not_failed Failure isnt _ _ = isnt refl
+not_failed Records _ (_, is) failed = absurd (cc only (is, failed))
+not_failed MissingType _ (_, is) failed = absurd (cc only (is, failed))
+not_failed MissingName _ (_, is) failed = absurd (cc only (is, failed))
+not_failed TooLong _ (_, is) failed = absurd (cc only (is, failed))
+
+-- An alias is only made for data that is an alias itself.
+is_alias : (end : End) {kind its_kind : ℕ} {nature : Nature} → end ≢ Failure → kind ≡ 5 → nature ≡ Nature.Records
+    → Ends end kind its_kind nature → its_kind ≡ 5
+is_alias Failure isnt _ _ _ = absurd (isnt refl)
+is_alias Records _ is _ (same, _) = same ∙ is
+is_alias MissingType _ _ is (_, other) = absurd (cc only (is, other))
+is_alias MissingName _ _ is (_, other) = absurd (cc only (is, other))
+is_alias TooLong _ _ _ (same, _) = same
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} where
+  leads_more : {before after : List Record} {label : Label} {from to : List ℕ} → Stays before after
+      → Leads settings Happened before label from to → Leads settings Happened after label from to
+  leads_more _ stays = stays
+  leads_more more (follows records authority way right fair among target) =
+      follows records authority (leads_more more way) right fair (among_more more among) target
+
+  secured_of : (nature : Nature) {name : List ℕ} {kind : ℕ} {answers authority : List Record} → nature ≢ Nature.Failure
+      → IsRight settings Happened Secure nature name kind answers authority
+      → AreSecured settings Happened answers × AreSecured settings Happened authority
+  secured_of Nature.Records _ (_, answers, authority, _) = (answers, authority)
+  secured_of Nature.MissingType _ (_, answers, authority, _) = (answers, authority)
+  secured_of Nature.MissingName _ (_, answers, authority, _) = (answers, authority)
+  secured_of Nature.Failure isnt _ = absurd (isnt refl)
+
+  -- Both parts were vouched for, so what they give together is, too.
+  vouched_more : {before added after : List Record} → Grows before added after → AreVouched settings Happened before
+      → AreSecured settings Happened added → AreVouched settings Happened after
+  vouched_more (_, sources) old new i it at isnt = elim (sources i it at) [
+      | inl (j, there) ↦ old j it there isnt
+      | inr (j, there) ↦ inl (new j it there isnt)
+    ]
+
+  secured_more : {before added after : List Record} → Grows before added after → AreSecured settings Happened before
+      → AreSecured settings Happened added → AreSecured settings Happened after
+  secured_more (_, sources) old new i it at isnt = elim (sources i it at) [
+      | inl (j, there) ↦ old j it there isnt
+      | inr (j, there) ↦ new j it there isnt
+    ]
+
+  -- With the CNAME record that belongs to a DNAME record.
+  vouched_made : {before after : List Record} {last : Record} → after ≡ before ++ [ last ]
+      → AreVouched settings Happened before → IsMade settings Happened last → AreVouched settings Happened after
+  vouched_made is all made =
+      each_pushed (λ it. it.kind ≢ 46 → IsSecured settings Happened it ⊎ IsMade settings Happened it) is all (λ _. inr made)
+
+  is_ending : (end : End) {label : Label} {nature : Nature} {kind its_kind : ℕ} {name : List ℕ}
+      {answers authority : List Record} → Ends end kind its_kind nature
+      → (end ≢ Failure → IsAnswer settings Happened label nature its_kind name answers authority)
+      → IsEnd settings Happened end label kind name answers authority
+  is_ending Failure _ _ = tt
+  is_ending Records {nature = nature} {its_kind = its_kind} ends answer =
+      (nature, its_kind, ends, answer λ is. absurd (cc only is))
+  is_ending MissingType {nature = nature} {its_kind = its_kind} ends answer =
+      (nature, its_kind, ends, answer λ is. absurd (cc only is))
+  is_ending MissingName {nature = nature} {its_kind = its_kind} ends answer =
+      (nature, its_kind, ends, answer λ is. absurd (cc only is))
+  is_ending TooLong {nature = nature} {its_kind = its_kind} ends answer =
+      (nature, its_kind, ends, answer λ is. absurd (cc only is))
+
+  -- The answers that go on with these: the same, or with an alias that was made.
+  abbrev Ended : (secure : Type 0) (before after : List Record) → Type 0
+  Ended secure before after =
+      (after ≡ before) ⊎ ((last : Record) × (after ≡ before ++ [ last ]) × (secure → IsMade settings Happened last))
+
+  ended_stays : {secure : Type 0} {before after : List Record} → Ended secure before after → Stays before after
+  ended_stays (inl is) i it at = subst (λ l. HasAt l i it) (sym is) at
+  ended_stays (inr (_, is, _)) i it at = one_more is i it at
+
+  made_right : {last : List ℕ} {it : Record} {label : Label} {records authority : List Record} → it.owner ≡ last
+      → it.kind ≡ 5 → leads last records ≡ some it.rdata
+      → IsRight settings Happened label Nature.Records last 5 records authority → label ≡ Secure
+      → IsMade settings Happened it
+  made_right {records = records} {authority = authority} owner kind target right is =
+      (kind, records, authority,
+        transport (λ i. IsRight settings Happened (is i) Nature.Records (sym owner i) 5 records authority) right,
+        subst (λ n. leads n records ≡ _) (sym owner) target)
+
+  both_secured : {label step_label : Label} (nature : Nature) {name : List ℕ} {kind : ℕ}
+      {answers step_answers between after authority step_authority all_authority : List Record}
+      → Grows answers step_answers between → Ended (step_label ≡ Secure) between after
+      → Grows authority step_authority all_authority
+      → (label ≡ Secure → AreVouched settings Happened answers × AreSecured settings Happened authority)
+      → nature ≢ Nature.Failure → IsRight settings Happened step_label nature name kind step_answers step_authority
+      → weaker label step_label ≡ Secure
+      → AreVouched settings Happened after × AreSecured settings Happened all_authority
+  both_secured {label} {step_label} nature {name} {kind} {step_answers = step_answers} {step_authority = step_authority}
+      grows ended proofs_grow old isnt right is =
+      let (first, second) = weakest label step_label is in
+      let (vouched, secured) = old first in
+      let (new, new_proofs) = secured_of nature isnt
+        (subst (λ l. IsRight settings Happened l nature name kind step_answers step_authority) second right) in
+      let between_vouched = vouched_more grows vouched new in
+      (elim ended [
+        | inl same ↦ subst (AreVouched settings Happened) (sym same) between_vouched
+        | inr (_, more, made) ↦ vouched_made more between_vouched (made second)
+      ], secured_more proofs_grow secured new_proofs)
+
+pub path-fits-returns-clause-name : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.path-fits-returns-clause-name-goal
+path-fits-returns-clause-name W known _ =
+    same_text known.bytes.ensures.same known.bytes-2.ensures.same known.eq.ensures.value known.if-not-eq.is
+
+pub path-impl-Path-W-new-invariant_of-result : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.path-impl-Path-W-new-invariant_of-result-goal
+path-impl-Path-W-new-invariant_of-result W known = record {
+  right = λ _.
+    (subst (Leads W.W-World.settings W.W-World.happens known.new.result Secure known.args.name) (sym known.copy-last.ensures.value) stays,
+      λ _. ((λ i it at. absurd (cc only (at, known.new.ensures.value))), (λ i it at. absurd (cc only (at, known.new-2.ensures.value)))));
+}
+
+pub path-impl-Path-W-follow-invariant_of-result : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.path-impl-Path-W-follow-invariant_of-result-goal
+path-impl-Path-W-follow-invariant_of-result W known = record {
+  right = λ checks.
+    let settings = W.W-World.settings in
+    let Happened = W.W-World.happens in
+    let step = known.args.step in
+    let (way, old) = known.ranges.self-invariant.right checks in
+    let nature = known.in-Records.is in
+    let kind = known.if-kind-ne5.is in
+    let named = known.fits.ensures.name known.if-not-fits.is in
+    let fair = known.fits.ensures.open known.if-not-fits.is checks (λ failed. absurd (cc only (nature, failed))) in
+    let right : IsRight settings Happened step.label Nature.Records known.args.self.last 5 step.answers step.authority =
+      transport (λ i. IsRight settings Happened step.label (nature i) (named i) (kind i) step.answers step.authority)
+        known.ranges.step-invariant.right in
+    let target : leads known.args.self.last step.answers ≡ some known.in_ok-target.field-0 =
+      ap (leads known.args.self.last) (sym known.deref.ensures.value) ∙ sym known.leads_to-target.ensures.value
+      ∙ known.in_ok-target.is in
+    let ended : Ended {settings = settings} {Happened = Happened} (step.label ≡ Secure) known.borrow-add_new.new known.after-match-made.answers =
+      elim known.after-match-made.branch [
+        | inl way_on ↦
+            let (owner, its_kind, rdata) = known.made_alias-made.ensures.value way_on.in-Some.field-0 way_on.in-Some.is in
+            inr (way_on.in-Some.field-0, way_on.answers-is ∙ way_on.push.ensures.value,
+              made_right {it = way_on.in-Some.field-0} owner its_kind (target ∙ ap some (sym rdata)) right)
+        | inr way_on ↦ inl way_on.answers-is
+      ] in
+    let stay : Stays known.args.self.answers known.after-match-made.answers =
+      λ i it at. ended_stays ended i it (added known.add_new.ensures.grows i it at) in
+        (subst (λ l. Leads settings Happened known.after-match-made.answers l known.args.self.name known.in_ok-target.field-0)
+            (sym known.weaker.ensures.value)
+            (follows step.answers step.authority (leads_more stay way) right fair
+              (among_more (ended_stays ended) known.add_new.ensures.whole) target),
+          λ is. both_secured Nature.Records known.add_new.ensures.grows ended known.add_new-2.ensures.grows old
+            (λ never. absurd (cc only never)) right (sym known.weaker.ensures.value ∙ is));
+}
+
+pub path-impl-Path-W-end-invariant_of-result : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.path-impl-Path-W-end-invariant_of-result-goal
+path-impl-Path-W-end-invariant_of-result W known = 
+    let settings = W.W-World.settings in
+    let Happened = W.W-World.happens in
+    let step = known.args.step in
+    let named = known.requires.name in
+    let right : IsRight settings Happened step.label step.nature known.args.self.last step.kind step.answers step.authority =
+      subst (λ n. IsRight settings Happened step.label step.nature n step.kind step.answers step.authority) named
+        known.ranges.step-invariant.right in
+    record {
+      right = λ checks. is_ending known.args.end known.requires.end λ isnt.
+        let (way, old) = known.ranges.self-invariant.right checks in
+        let ended : Ended {settings = settings} {Happened = Happened} (step.label ≡ Secure) known.borrow-add_new.new known.after-match-made.answers =
+          elim known.after-match-made.branch [
+            | inl way_on ↦
+                let (kind, nature, owner, its_kind, target) =
+                  known.made_here-made.ensures.value way_on.in-Some.field-0 way_on.in-Some.is in
+                let its = is_alias known.args.end isnt kind nature known.requires.end in
+                inr (way_on.in-Some.field-0, way_on.answers-is ∙ way_on.push.ensures.value,
+                  made_right {it = way_on.in-Some.field-0} owner its_kind (ap (leads known.args.self.last) (sym known.deref.ensures.value) ∙ target)
+                    (transport (λ i. IsRight settings Happened step.label (nature i) known.args.self.last (its i) step.answers
+                      step.authority) right))
+            | inr way_on ↦ inl way_on.answers-is
+          ] in
+        let stay : Stays known.args.self.answers known.after-match-made.answers =
+          λ i it at. ended_stays ended i it (added known.add_new.ensures.grows i it at) in
+        record {
+          last = known.args.self.last;
+          before = known.args.self.label;
+          after = step.label;
+          records = step.answers;
+          proofs = step.authority;
+          way = leads_more stay way;
+          right = right;
+          fair = known.requires.open checks isnt;
+          weakest = known.weaker.ensures.value;
+          whole = among_more (ended_stays ended) known.add_new.ensures.whole;
+          secured = λ is. both_secured step.nature known.add_new.ensures.grows ended known.add_new-2.ensures.grows old
+            (not_failed known.args.end isnt known.requires.end) right (sym known.weaker.ensures.value ∙ is);
+        };
+    }

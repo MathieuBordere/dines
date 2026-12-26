@@ -1,0 +1,112 @@
+//! The only way into the cache. So everything in it has a label that can be trusted.
+
+use crate::judged::Judged;
+use crate::records::copies;
+use crate::world::World;
+use crate::zone::Cut;
+use cache::{Cache, Item, Label, Nature};
+use packet::{new_record, Name, Record};
+use std::marker::PhantomData;
+
+const NS: u16 = 2;
+const DS: u16 = 43;
+
+/// The sort of note that a delegation is unsigned. Its first record has the delegation as owner.
+const CUT: u16 = 100;
+/// Seconds. No proof that something is missing is remembered longer (C3).
+const CUT_LIFE: u32 = 10_800;
+
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Vault<W: World> {
+    cache: Cache,
+    world: PhantomData<W>,
+    ghost right: { specs.AreEntriesRight W-World.settings W-World.happens cache },
+}
+
+// `now` is always the moment at which the question arrived.
+impl<W: World> Vault<W> {
+    /// Uses `size` bytes, but at most 4 GB.
+    pub fn new(size: usize) -> Vault<W> {
+        Vault { cache: Cache::new(size), world: PhantomData }
+    }
+
+    /// Remembers it, unless there is better data.
+    pub fn add(&mut self, now: u64, data: &Judged<W>) {
+        if let Nature::Failure = data.nature {
+            return;
+        }
+        if let Nature::MissingName = data.nature {
+            // The entry goes for all types, but DS records have another zone.
+            if data.kind == DS {
+                return;
+            }
+        }
+        self.cache.add(now, data.label, data.nature, data.kind, &data.name, copies(&data.answers), copies(&data.authority));
+    }
+
+    /// Remembers that no answer could be found.
+    pub fn add_failure(&mut self, now: u64, kind: u16, name: &Name, seconds: u32) {
+        self.cache.add_failure(now, kind, name, seconds);
+    }
+
+    /// What is known. Without `checking_disabled`, data that isn't secure or insecure is a failure.
+    pub fn answer(&self, now: u64, kind: u16, name: &Name, checking_disabled: bool) -> Option<Judged<W>>
+        ensures about { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+        ensures open { (it : _) → result ≡ Some it → checking_disabled ≡ false → it.nature ≡ specs.Nature.Failure ⊎ specs.is_open it.label }
+    {
+        let Item { arrived: _, lifetime: _, label, nature, answers, authority } = self.cache.answer(now, kind, name, checking_disabled)?;
+        if let Nature::MissingName = nature {
+            if kind == DS {
+                return None;
+            }
+        }
+        Some(Judged::new(name.copy(), kind, label, nature, answers, authority))
+    }
+
+    /// Remembers an unsigned delegation, for as long as the proofs live that showed it.
+    pub fn add_cut(&mut self, now: u64, cut: &Cut<W>, proofs: &[Record]) {
+        let Some(mark) = new_record(cut.name.copy(), NS, CUT_LIFE, &[0]) else {
+            return;
+        };
+        let mut all = Vec::new();
+        all.push(mark);
+        for i in 0..proofs.len() {
+            all.push(proofs[i].copy());
+        }
+        self.cache.add_note(now, CUT, &cut.name, all);
+    }
+
+    pub fn cut(&self, now: u64, name: &Name) -> Option<Cut<W>> {
+        let item = self.cache.note(now, CUT, name)?;
+        Some(Cut::new(item.answers.first()?.owner.copy()))
+    }
+
+    // What follows only serves to find servers and to ask less. Nobody relies on it.
+
+    pub fn add_referral(&mut self, now: u64, zone: &Name, servers: Vec<Record>, addresses: Vec<Record>) {
+        self.cache.add_referral(now, zone, servers, addresses);
+    }
+
+    pub fn referral(&self, now: u64, name: &Name) -> Option<(usize, Item)> {
+        self.cache.referral(now, name)
+    }
+
+    pub fn add_note(&mut self, now: u64, sort: u16, name: &Name, records: Vec<Record>) {
+        if sort != CUT {
+            self.cache.add_note(now, sort, name, records);
+        }
+    }
+
+    pub fn note(&self, now: u64, sort: u16, name: &Name) -> Option<Item> {
+        self.cache.note(now, sort, name)
+    }
+
+    pub fn add_proof(&mut self, now: u64, zone: &Name, kind: u16, owner: &Name, records: Vec<Record>) {
+        self.cache.add_proof(now, zone, kind, owner, records);
+    }
+
+    pub fn proof(&self, now: u64, zone: &Name, kind: u16, name: &Name) -> Option<Item> {
+        self.cache.proof(now, zone, kind, name)
+    }
+}

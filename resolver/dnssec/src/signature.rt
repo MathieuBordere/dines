@@ -201,7 +201,7 @@ fn key_tag(key: &[u8]) -> u16
 
 /// What D1 asks of a signature without looking at keys. The zone only has to be at or above the set, which is enough for
 /// proofs. For all other data, the caller has to check that the zone may speak for it.
-fn is_about(settings: &Settings, now: u64, zone: &[u8], first: &Record, signature: &Record) -> bool
+pub fn is_about(settings: &Settings, now: u64, zone: &[u8], first: &Record, signature: &Record) -> bool
     ensures { result ≡ specs.is_about settings.now now zone.now first.now signature.now }
 {
     signature.kind == RRSIG

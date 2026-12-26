@@ -1,0 +1,105 @@
+//! Lists of records.
+
+use packet::{is_same, moved, whole_name, Name, Record};
+
+const CNAME: u16 = 5;
+const DNAME: u16 = 39;
+
+/// Each record is compared with so many others, which bounds the work for a reply with thousands of them.
+const MOST_COMPARED: usize = 256;
+
+pub fn copies(records: &[Record]) -> Vec<Record>
+    ensures { result ≡ records.now }
+{
+    let mut out = Vec::new();
+    for record in records {
+        out.push(record.copy());
+    }
+    out
+}
+
+/// The same records with TTL 0. All that is judged has this form.
+pub fn bare(records: &[Record]) -> Vec<Record>
+    ensures { result ≡ specs.bare records.now }
+{
+    let mut out = Vec::new();
+    for record in records {
+        let mut copy = record.copy();
+        copy.ttl = 0;
+        out.push(copy);
+    }
+    out
+}
+
+/// The records of this type.
+pub fn only(kind: u16, records: &[Record]) -> Vec<Record>
+    ensures { result ≡ specs.only kind records.now }
+{
+    let mut out = Vec::new();
+    for record in records {
+        if record.kind == kind {
+            out.push(record.copy());
+        }
+    }
+    out
+}
+
+/// Where an alias leads: with a CNAME record of the name, or a DNAME record above it.
+pub fn leads_to(name: &Name, records: &[Record]) -> Option<Name>
+    ensures { result ≡ specs.leads name.now records.now }
+{
+    for record in records {
+        if record.kind == CNAME {
+            return whole_name(&record.rdata);
+        }
+        if record.kind == DNAME {
+            return moved(name.bytes(), record.owner.bytes(), &record.rdata);
+        }
+    }
+    None
+}
+
+/// Adds the records that aren't there yet (RFC 2181, section 5). After the first 256, others may come twice.
+pub fn add_new(records: Vec<Record>, out: &mut Vec<Record>)
+    ensures grows { specs.Grows out.old records out.new }
+    ensures whole { specs.AreAmong records out.new }
+{
+    for i in 0..records.len() {
+        if !is_there(&records[i], out) {
+            out.push(records[i].copy());
+        }
+    }
+}
+
+fn is_there(record: &Record, records: &[Record]) -> bool
+    ensures {
+        result ≡ true
+        → (j : ℕ) × (twin : specs.Record) × specs.HasAt records.now j twin × specs.IsTwin twin record.now
+    }
+{
+    for i in 0..records.len().min(MOST_COMPARED) {
+        if is_twin(&records[i], record) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether two records only differ in their TTL.
+fn is_twin(one: &Record, other: &Record) -> bool
+    ensures { result ≡ true → specs.IsTwin one.now other.now }
+{
+    one.kind == other.kind
+        && one.class == other.class
+        && one.rdata.as_slice() == other.rdata.as_slice()
+        && is_same(one.owner.bytes(), other.owner.bytes())
+}
+
+/// The least that these need in a message, where a compressed name has 2 bytes and the other fields have 10.
+pub fn size(records: &[Record]) -> usize {
+    let mut size: usize = 0;
+    for record in records {
+        size = size.saturating_add(record.rdata.len()).saturating_add(12);
+    }
+    size
+}

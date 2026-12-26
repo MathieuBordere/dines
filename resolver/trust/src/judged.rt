@@ -1,0 +1,86 @@
+//! What is known of a name and a type.
+
+use crate::records::copies;
+use crate::world::World;
+use cache::{Item, Label, Nature};
+use packet::{Name, Record};
+use resolve::special;
+use std::marker::PhantomData;
+
+/// `answers` has the records with their signatures. If they are an alias, `kind` is CNAME, and they may be a DNAME record
+/// above the name. `authority` has the proofs, and an SOA record if something is missing.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Judged<W: World> {
+    pub name: Name,
+    pub kind: u16,
+    pub label: Label,
+    pub nature: Nature,
+    pub answers: Vec<Record>,
+    pub authority: Vec<Record>,
+    world: PhantomData<W>,
+    ghost right: { specs.IsRight W-World.settings W-World.happens label nature name kind answers authority },
+}
+
+impl<W: World> Judged<W> {
+    pub(crate) fn new(
+        name: Name,
+        kind: u16,
+        label: Label,
+        nature: Nature,
+        answers: Vec<Record>,
+        authority: Vec<Record>,
+    ) -> Judged<W>
+        requires { specs.IsRight W-World.settings W-World.happens label nature name kind answers authority }
+        ensures about { (result.name ≡ name) × (result.kind ≡ kind) }
+        ensures what { (result.label ≡ label) × (result.nature ≡ nature) × (result.answers ≡ answers) × (result.authority ≡ authority) }
+    {
+        Judged { name, kind, label, nature, answers, authority, world: PhantomData }
+    }
+
+    /// Data that nobody checked, for clients that want that, or to find servers.
+    pub fn unchecked(name: Name, kind: u16, nature: Nature, answers: Vec<Record>, authority: Vec<Record>) -> Judged<W>
+        ensures about { (result.name ≡ name) × (result.kind ≡ kind) }
+    {
+        Judged::new(name, kind, Label::Unchecked, nature, answers, authority)
+    }
+
+    /// Data that has to be secure, but isn't.
+    pub fn bogus(name: Name, kind: u16, nature: Nature, answers: Vec<Record>, authority: Vec<Record>) -> Judged<W>
+        ensures about { (result.name ≡ name) × (result.kind ≡ kind) }
+    {
+        Judged::new(name, kind, Label::Bogus, nature, answers, authority)
+    }
+
+    /// An answer for a name that never leaves the computer, or `None` for all others.
+    pub fn local(name: Name, kind: u16, nature: Nature, answers: Vec<Record>) -> Option<Judged<W>>
+        ensures { (it : _) → result ≡ Some it → (it.name ≡ name) × (it.kind ≡ kind) }
+    {
+        if special(name.bytes()).is_none() {
+            return None;
+        }
+        Some(Judged::new(name, kind, Label::Insecure, nature, answers, Vec::new()))
+    }
+
+    pub fn copy(&self) -> Judged<W>
+        ensures { result ≡ self.now }
+    {
+        Judged::new(
+            self.name.copy(),
+            self.kind,
+            self.label,
+            self.nature,
+            copies(&self.answers),
+            copies(&self.authority),
+        )
+    }
+
+    /// The same data as the cache would give it back at once.
+    pub fn fresh(self, now: u64) -> Judged<W>
+        ensures about { (result.name ≡ self.name) × (result.kind ≡ self.kind) × (result.label ≡ self.label) × (result.nature ≡ self.nature) }
+    {
+        let Judged { name, kind, label, nature, answers, authority, world: _ } = self;
+        let Item { arrived: _, lifetime: _, label, nature, answers, authority } = cache::fresh(now, label, nature, answers, authority);
+        Judged::new(name, kind, label, nature, answers, authority)
+    }
+}

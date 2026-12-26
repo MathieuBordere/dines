@@ -1,0 +1,78 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Signatures use is_about
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Messages use Record
+from Rattle.trust.crate.given use
+    judge-belongs-given, judge-signed-given, judge-vouched-given, records-add_new-given, records-bare-given,
+    records-copies-given, records-leads_to-given, records-only-given, vault-impl-Vault-W-add_cut-given
+from Rattle.trust.specs.Records use AreIn, AreOf, Grows, bare, leads, only
+from Rattle.trust.specs.Right use AreSecured, Keeps
+from std.Bool use false
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub records-copies {𝓁} : records-copies-given {𝓁, _}
+records-copies = record { loop-record = λ now. now.args.records.now ≡ now.out ++ now.record-iterator }
+
+abbrev pub records-bare {𝓁} : records-bare-given {𝓁, _}
+records-bare = record { loop-record = λ now. bare now.args.records.now ≡ now.out ++ bare now.record-iterator }
+
+abbrev pub records-only {𝓁} : records-only-given {𝓁, _}
+records-only = record {
+  loop-record = λ now. only now.args.kind now.args.records.now ≡ now.out ++ only now.args.kind now.record-iterator;
+}
+
+abbrev pub records-leads_to {𝓁} : records-leads_to-given {𝓁, _}
+records-leads_to = record {
+  loop-record = λ now. leads now.args.name.now now.args.records.now ≡ leads now.args.name.now now.record-iterator;
+}
+
+abbrev pub records-add_new {𝓁} : records-add_new-given {𝓁, _}
+records-add_new = record {
+  loop-i = λ now.
+      Grows now.args.out.old now.args.records now.out.old
+      × AreIn now.i now.args.records now.out.old;
+}
+
+abbrev pub judge-belongs {𝓁} : judge-belongs-given {𝓁, _}
+judge-belongs = record {
+  loop-i = λ now.
+      (n : ℕ) (it : Record) → n < now.i → HasAt now.args.records.now n it
+      → is_about now.args.settings.now now.args.now now.args.zone.now it now.args.signature.now ≡ false;
+}
+
+-- What was kept, and what is still to come, has all signatures that matter.
+abbrev pub judge-signed {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (generics : _)
+    → judge-signed-given {𝓁, _} generics
+judge-signed generics = record {
+  loop-record = λ now.
+      let kind = now.args.kind in
+      let all = bare now.args.records.now in
+      (only kind all ≡ only kind (bare now.out) ++ only kind (bare now.record-iterator))
+      × AreOf kind now.out
+      × ((first : Record) → HasAt (only kind all) 0 first
+        → Keeps now.args.settings.now now.args.now now.args.zone.now.name first all (bare now.out ++ bare now.record-iterator));
+}
+
+abbrev pub judge-vouched {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (generics : _)
+    → judge-vouched-given {𝓁, _} generics
+judge-vouched generics = record {
+  loop-record = λ now.
+      let settings = generics.W-World.settings in
+      AreSecured settings generics.W-World.happens now.out
+      × ((i : ℕ) (source : Record) → HasAt now.args.sources.now i source
+        → Keeps settings now.args.arrival.now.now now.args.zone.now.name source (bare now.args.given.now)
+          (bare now.out ++ bare now.record-iterator));
+}
+
+-- The mark stays first.
+abbrev pub vault-impl-Vault-W-add_cut {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → (generics : _) → vault-impl-Vault-W-add_cut-given {𝓁, _} generics
+vault-impl-Vault-W-add_cut generics = record {
+  loop-i = λ now. (first : Record) × HasAt now.all 0 first × (first.owner ≡ now.args.cut.now.name);
+}

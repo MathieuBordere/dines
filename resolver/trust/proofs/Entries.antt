@@ -1,0 +1,456 @@
+-- What is said of a name also goes for it in another case, with other TTLs, and if it is missing, for all types but DS.
+from RattleGenerated.Prelude use ThisTarget
+mod Entries ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Cache use FindsBest, Puts, aged, answer_keys, is_open, shown, with_ttl
+from Rattle.cache.specs.Items use Item
+from Rattle.cache.specs.Keys use entry_key, note_key, plain, proof_key, referral_key
+from Rattle.cache.specs.Lemmas.Added use added_too, no_proof, other_space, same_key
+from Rattle.cache.specs.Store use Memory
+from Rattle.cache.types use
+    Bogus, Failure, Insecure, MissingName, MissingType, Records, Secure, Unchecked, item-Label as Label, item-Nature as Nature
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.crypto.specs.Checks use standard
+from Rattle.dnssec.specs.Judge use
+    IsInsecure, NameMissing, SetHolds, Suits, TypeMissing, exempt, found, matters, missing_name, missing_type,
+    open_name, unknown, unsigned
+from Rattle.dnssec.specs.Settings use any, closer, closest, is_anchor, is_exempt, is_over, larger, may_speak
+from Rattle.dnssec.types use Holds, arc-Proof as Proof, proofs-Proofs as Proofs, settings-Settings as Settings
+from Rattle.packet.specs.Lemmas.Above use same_means
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from Rattle.packet.specs.Tree use is_same, is_within, labels
+from Rattle.trust.crate.proofs.Lists use bare_at, from_bare, nat_eq
+from Rattle.trust.specs.Entries use AreEntriesRight, IsCutNote, IsEntryRight, cut_sort
+from Rattle.trust.specs.Records use bare, only, without_ttl
+from Rattle.trust.specs.Right use
+    Answers, AreKeys, AreSecured, InsecureData, IsCut, IsLocal, IsRight, SecureData, Unsecured, claimed
+from native.Bool use eqb-eq-false_iff
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
+
+pub same_names : (one other third : List ℕ) → is_same one other ≡ true → is_same other third ≡ true
+    → is_same one third ≡ true
+same_names one other third first second =
+    (same_means one third).1 ((same_means one other).0 first ∙ (same_means other third).0 second)
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} where
+  -- ---- The name in another case
+
+  answers_case : {name other : List ℕ} {kind : ℕ} {owner : List ℕ} {its_kind : ℕ} → is_same name other ≡ true
+      → Answers name kind owner its_kind → Answers other kind owner its_kind
+  answers_case {name} {other} {owner = owner} same (inl (named, is)) = inl (same_names owner name other named same, is)
+  answers_case {name} {other} same (inr (alias, its, it, named, inside, below)) =
+      inr (alias, its, it, same_names it name other named same, inside, below)
+
+  secure_case : (nature : Nature) {name other : List ℕ} {kind : ℕ} {answers authority : List Record}
+      → is_same name other ≡ true → SecureData settings Happened nature name kind answers authority
+      → SecureData settings Happened nature other kind answers authority
+  secure_case _ same ((owner, its_kind, answered, its, suits, backed), secured, vouched, keys) =
+      ((owner, its_kind, answers_case same answered, its, suits, backed), secured, vouched, keys)
+
+  insecure_case : (nature : Nature) {name other : List ℕ} {kind : ℕ} {answers : List Record}
+      → is_same name other ≡ true → InsecureData settings Happened nature name kind answers
+      → InsecureData settings Happened nature other kind answers
+  insecure_case _ {name} {other} same (inl (it, named, special)) = inl (it, same_names it name other named same, special)
+  insecure_case _ same (inr (owner, its_kind, answered, its, why)) = inr (owner, its_kind, answers_case same answered, its, why)
+
+  pub right_case : (label : Label) (nature : Nature) {name other : List ℕ} {kind : ℕ} {answers authority : List Record}
+      → is_same name other ≡ true → IsRight settings Happened label nature name kind answers authority
+      → IsRight settings Happened label nature other kind answers authority
+  right_case Secure Records same right = secure_case Records same right
+  right_case Secure MissingType same right = secure_case MissingType same right
+  right_case Secure MissingName same right = secure_case MissingName same right
+  right_case Insecure Records same right = insecure_case Records same right
+  right_case Insecure MissingType {answers = answers} same right = insecure_case MissingType {answers = answers} same right
+  right_case Insecure MissingName {answers = answers} same right = insecure_case MissingName {answers = answers} same right
+  right_case Unchecked Records _ _ = tt
+  right_case Unchecked MissingType _ _ = tt
+  right_case Unchecked MissingName _ _ = tt
+  right_case Bogus Records _ _ = tt
+  right_case Bogus MissingType _ _ = tt
+  right_case Bogus MissingName _ _ = tt
+  right_case Secure Failure _ _ = tt
+  right_case Insecure Failure _ _ = tt
+  right_case Unchecked Failure _ _ = tt
+  right_case Bogus Failure _ _ = tt
+
+  pub local_right : (nature : Nature) {name : List ℕ} {kind : ℕ} {answers authority : List Record}
+      → IsLocal settings Happened name → IsRight settings Happened Insecure nature name kind answers authority
+  local_right Records local = inl local
+  local_right MissingType local = inl local
+  local_right MissingName local = inl local
+  local_right Failure _ = tt
+
+  -- ---- Other TTLs
+
+  secured_ttl : {before after : List Record} → bare before ≡ bare after → AreSecured settings Happened before
+      → AreSecured settings Happened after
+  secured_ttl {before} {after} same secured i it at isnt =
+      let there = subst (λ l. HasAt l i (without_ttl it)) (sym same) (bare_at after i it at) in
+      let (one, here, is) = from_bare before i (without_ttl it) there in
+      let (set, n, inside, secure) = secured i one here (λ kind. isnt (ap (λ r. r.kind) is ∙ kind)) in
+      (set, n, subst (HasAt set n) (sym is) inside, secure)
+
+  claim_ttl : (nature : Nature) (kind : ℕ) {before after : List Record} → bare before ≡ bare after
+      → claimed nature kind before ≡ claimed nature kind after
+  claim_ttl Records kind same = ap (λ l. found (only kind l)) same
+  claim_ttl MissingType _ _ = refl
+  claim_ttl MissingName _ _ = refl
+  claim_ttl Failure kind same = ap (λ l. found (only kind l)) same
+
+  secure_ttl : (nature : Nature) {name : List ℕ} {kind : ℕ} {answers authority new_answers new_authority : List Record}
+      → bare answers ≡ bare new_answers → bare authority ≡ bare new_authority
+      → SecureData settings Happened nature name kind answers authority
+      → SecureData settings Happened nature name kind new_answers new_authority
+  secure_ttl nature same same_authority ((owner, its_kind, answered, its, suits, backed), secured, vouched, keys) =
+      let claim = claim_ttl nature its_kind same in
+      ((owner, its_kind, answered, its, subst (λ c. Suits c owner its_kind) claim suits, record {
+          now = backed.now;
+          keys = backed.keys;
+          proofs = backed.proofs;
+          records = backed.records;
+          chain = backed.chain;
+          happened = backed.happened;
+          hold = backed.hold;
+          kept = λ i it at is. subst (λ l. (j : ℕ) × HasAt l j it) same_authority (backed.kept i it at is);
+          verdict = transport (λ i. elim (claim i) [
+              | found set ↦ (n : ℕ) × SetHolds standard settings backed.now backed.keys backed.proofs set (same i) n Holds
+              | missing_name ↦ NameMissing standard settings backed.proofs owner its_kind Holds
+              | missing_type ↦ TypeMissing standard settings backed.proofs owner its_kind Holds
+            ]) backed.verdict;
+        }),
+        secured_ttl same secured, secured_ttl same_authority vouched,
+        λ is kind_is. subst (λ l. AreKeys settings Happened (only 48 l)) same (keys is kind_is))
+
+  pub right_ttl : (label : Label) (nature : Nature) {name : List ℕ} {kind : ℕ}
+      {answers authority new_answers new_authority : List Record}
+      → bare answers ≡ bare new_answers → bare authority ≡ bare new_authority
+      → IsRight settings Happened label nature name kind answers authority
+      → IsRight settings Happened label nature name kind new_answers new_authority
+  right_ttl Secure Records same other right = secure_ttl Records same other right
+  right_ttl Secure MissingType same other right = secure_ttl MissingType same other right
+  right_ttl Secure MissingName same other right = secure_ttl MissingName same other right
+  right_ttl Insecure Records {name} {kind} same _ right = elim right [
+        | inl local ↦ inl local
+        | inr (owner, its_kind, answered, its, why) ↦ inr (owner, its_kind, answered, its,
+            subst (λ l. Unsecured settings Happened (found (only its_kind l)) owner its_kind) same why)
+      ]
+  right_ttl Insecure MissingType _ _ right = right
+  right_ttl Insecure MissingName _ _ right = right
+  right_ttl Unchecked Records _ _ _ = tt
+  right_ttl Unchecked MissingType _ _ _ = tt
+  right_ttl Unchecked MissingName _ _ _ = tt
+  right_ttl Bogus Records _ _ _ = tt
+  right_ttl Bogus MissingType _ _ _ = tt
+  right_ttl Bogus MissingName _ _ _ = tt
+  right_ttl Secure Failure _ _ _ = tt
+  right_ttl Insecure Failure _ _ _ = tt
+  right_ttl Unchecked Failure _ _ _ = tt
+  right_ttl Bogus Failure _ _ _ = tt
+
+pub bare_ttl : (ttl : ℕ) (records : List Record) → bare records ≡ bare (with_ttl ttl records)
+bare_ttl _ [] = refl
+bare_ttl ttl (first ∷ others) = ap (λ rest. without_ttl first ∷ rest) (bare_ttl ttl others)
+
+-- ---- All types but DS (43)
+
+mod _ {one other : ℕ} (isnt : one ≢ 43) (other_isnt : other ≢ 43) where
+  over_both : (zone name : List ℕ) → is_over zone name one ≡ is_over zone name other
+  over_both zone name =
+      let no : (one == 43) ≡ (other == 43) = (eqb-eq-false_iff one 43).1 isnt ∙ sym ((eqb-eq-false_iff other 43).1 other_isnt) in
+      λ i. is_within name zone && (not (no i) || length name == 1 || not (is_same name zone))
+
+  mod _ (settings : Settings) (name : List ℕ) where
+    any_both : (zones : List (List ℕ)) → any (λ zone. is_over zone name one) zones ≡ any (λ zone. is_over zone name other) zones
+    any_both [] = refl
+    any_both (first ∷ others) = λ i. over_both first name i || any_both others i
+
+    closer_both : (it : Record) (best : Option ℕ) → closer settings name one it best ≡ closer settings name other it best
+    closer_both it best = λ i.
+        if is_anchor settings it then (if over_both it.owner name i then some (larger (labels it.owner) best) else best)
+        else best
+
+    closest_both : (anchors : List Record) (best : Option ℕ)
+        → closest settings name one anchors best ≡ closest settings name other anchors best
+    closest_both [] _ = refl
+    closest_both (first ∷ others) best =
+        ap (closest settings name one others) (closer_both first best) ∙ closest_both others (closer settings name other first best)
+
+    exempt_both : is_exempt settings name one ≡ is_exempt settings name other
+    exempt_both = λ i.
+        any_both settings.insecure i || elim (closest_both settings.anchors none i) [ none ↦ true | some _ ↦ false ]
+
+    speaks_both : (zone : List ℕ) → may_speak settings zone name one ≡ may_speak settings zone name other
+    speaks_both zone = λ i.
+        over_both zone name i && not (exempt_both i)
+        && elim (closest_both settings.anchors none i) [ none ↦ false | some count ↦ count ≤? labels zone ]
+
+    matters_both : (delegation : List ℕ) → matters settings delegation name one ≡ matters settings delegation name other
+    unfolding matters
+    matters_both delegation = λ i.
+        over_both delegation name i
+        && elim (closest_both settings.anchors none i) [ none ↦ false | some count ↦ count <? labels delegation ]
+
+  mod _ {settings : Settings} {Happened : ℕ → Type 0} where
+    name_both : {proofs : Proofs} {name : List ℕ} {proof : Proof} → NameMissing standard settings proofs name one proof
+        → NameMissing standard settings proofs name other proof
+    name_both {proofs} {name} (speaks, denied) = (sym (speaks_both settings name proofs.zone) ∙ speaks, denied)
+
+    insecure_both : {name : List ℕ} → IsInsecure standard settings Happened missing_name name one
+        → IsInsecure standard settings Happened missing_name name other
+    insecure_both {name} (exempt suits is) = exempt suits (sym (exempt_both settings name) ∙ is)
+    insecure_both {name} (unsigned now keys proofs delegation suits evidence (below, speaks, denied)) =
+        unsigned now keys proofs delegation suits evidence (sym (matters_both settings name delegation) ∙ below, speaks, denied)
+    insecure_both {name} (unknown (first ∷ others) suits secure (its_kind, below, none_known)) =
+        unknown (first ∷ others) suits secure (its_kind, sym (matters_both settings name first.owner) ∙ below, none_known)
+    insecure_both (unknown [] _ _ never) = absurd never
+    insecure_both (open_name now keys proofs evidence missing) = open_name now keys proofs evidence (name_both missing)
+
+    answers_both : {name owner : List ℕ} {its_kind : ℕ} → Answers name one owner its_kind → its_kind ≡ one
+        → Answers name other owner other
+    answers_both (inl (named, _)) _ = inl (named, refl)
+    answers_both (inr (alias, its, _, _, _, _)) same = absurd (omega (alias, its, same))
+
+    -- If a name doesn't exist, it has no type at all.
+    pub missing_both : (label : Label) {name : List ℕ} {answers authority : List Record}
+        → IsRight settings Happened label MissingName name one answers authority
+        → IsRight settings Happened label MissingName name other answers authority
+    missing_both Secure ((owner, its_kind, answered, its, suits, backed), secured, vouched, _) =
+        let same = its (λ is. absurd (cc only is)) in
+        ((owner, other, answers_both answered same, (λ _. refl), tt, record {
+            now = backed.now;
+            keys = backed.keys;
+            proofs = backed.proofs;
+            records = backed.records;
+            chain = backed.chain;
+            happened = backed.happened;
+            hold = backed.hold;
+            kept = backed.kept;
+            verdict = name_both (subst (λ k. NameMissing standard settings backed.proofs owner k Holds) same backed.verdict);
+          }), secured, vouched, λ is. absurd (cc only is))
+    missing_both Insecure (inl local) = inl local
+    missing_both Insecure (inr (owner, its_kind, answered, its, (it, named, why))) =
+        let same = its (λ is. absurd (cc only is)) in
+        inr (owner, other, answers_both answered same, (λ _. refl), (it, named,
+          insecure_both (subst (IsInsecure standard settings Happened missing_name it) same why)))
+    missing_both Unchecked _ = tt
+    missing_both Bogus _ = tt
+
+-- ---- What was added
+
+pub puts_right : {settings : Settings} {Happened : ℕ → Type 0} {before after : Memory} {key : List ℕ} {it : Item}
+    {result : Bool} → AreEntriesRight settings Happened before → Puts before after key it result
+    → IsEntryRight settings Happened key it → AreEntriesRight settings Happened after
+puts_right {settings} {Happened} all puts fits = added_too (IsEntryRight settings Happened) puts fits all
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} {it : Item} where
+  -- Nothing is claimed about notes (6) of another sort, and about referrals (4).
+  pub other_right : {space sort : ℕ} {about : List ℕ} → 4 ≤ space → (space ≡ 6 → sort ≢ cut_sort) → sort < 65536
+      → IsEntryRight settings Happened (plain space sort about) it
+  unfolding note_key
+  other_right {space} {sort} {about} far isnt small = record {
+    answer = λ name kind _ same. absurd (other_space {space = space} {other = 0} (λ is. omega (far, is)) same);
+    missing = λ name _ _ same. absurd (other_space {space = space} {other = 1} (λ is. omega (far, is)) same);
+    unchecked = λ name kind _ same. absurd (other_space {space = space} {other = 2} (λ is. omega (far, is)) same);
+    failure = λ name kind _ same. absurd (other_space {space = space} {other = 3} (λ is. omega (far, is)) same);
+    cut = λ name same.
+      let (is, sorts, _) = same_key space 6 sort cut_sort about name small omega same in absurd (isnt is sorts);
+  }
+
+  pub referral_right : {zone : List ℕ} → IsEntryRight settings Happened (referral_key zone) it
+  unfolding referral_key
+  referral_right = other_right {space = 4} omega (λ is. absurd (omega is)) omega
+
+  pub note_right : {sort : ℕ} {about : List ℕ} → sort < 65536 → sort ≢ 100
+      → IsEntryRight settings Happened (note_key sort about) it
+  unfolding note_key
+  note_right small isnt = other_right {space = 6} omega (λ _. isnt) small
+
+  pub proof_right : {zone owner : List ℕ} {kind : ℕ} → IsEntryRight settings Happened (proof_key zone kind owner) it
+  unfolding note_key
+  proof_right {zone} {owner} {kind} = record {
+    answer = λ name other _ same. absurd (no_proof {space = 0} zone owner kind omega (sym same));
+    missing = λ name _ _ same. absurd (no_proof {space = 1} zone owner kind omega (sym same));
+    unchecked = λ name other _ same. absurd (no_proof {space = 2} zone owner kind omega (sym same));
+    failure = λ name other _ same. absurd (no_proof {space = 3} zone owner kind omega (sym same));
+    cut = λ name same. absurd (no_proof {space = 6} zone owner kind omega (sym same));
+  }
+
+  pub cut_right : {about : List ℕ} → IsCutNote settings Happened it.answers
+      → IsEntryRight settings Happened (note_key cut_sort about) it
+  unfolding note_key
+  cut_right {about} right = record {
+    answer = λ name kind _ same. absurd (other_space {space = 6} {other = 0} omega same);
+    missing = λ name _ _ same. absurd (other_space {space = 6} {other = 1} omega same);
+    unchecked = λ name kind _ same. absurd (other_space {space = 6} {other = 2} omega same);
+    failure = λ name kind _ same. absurd (other_space {space = 6} {other = 3} omega same);
+    cut = λ _ _. right;
+  }
+
+  mod _ {name : List ℕ} {kind : ℕ} (small : kind < 65536) where
+    at_answer : IsRight settings Happened it.label it.nature name kind it.answers it.authority
+        → IsEntryRight settings Happened (plain 0 kind name) it
+    unfolding note_key
+    at_answer right = record {
+      answer = λ other its_kind its_small same.
+        let (_, kinds, names) = same_key 0 0 kind its_kind name other small its_small same in
+        subst (λ k. IsRight settings Happened it.label it.nature other k it.answers it.authority) kinds
+          (right_case it.label it.nature ((same_means name other).1 names) right);
+      missing = λ other _ _ same. absurd (other_space {space = 0} {other = 1} omega same);
+      unchecked = λ other _ _ same. absurd (other_space {space = 0} {other = 2} omega same);
+      failure = λ other _ _ same. absurd (other_space {space = 0} {other = 3} omega same);
+      cut = λ other same. absurd (other_space {space = 0} {other = 6} omega same);
+    }
+
+    at_missing : it.nature ≡ MissingName → kind ≢ 43
+        → IsRight settings Happened it.label it.nature name kind it.answers it.authority
+        → IsEntryRight settings Happened (plain 1 0 name) it
+    unfolding note_key
+    at_missing is isnt right = record {
+      answer = λ other _ _ same. absurd (other_space {space = 1} {other = 0} omega same);
+      missing = λ other its_kind its_isnt same.
+        let (_, _, names) = same_key 1 1 0 0 name other omega omega same in
+        let here = subst (λ n. IsRight settings Happened it.label n name kind it.answers it.authority) is right in
+        (is, subst (λ n. IsRight settings Happened it.label n other its_kind it.answers it.authority) (sym is)
+          (missing_both isnt its_isnt it.label (right_case it.label MissingName ((same_means name other).1 names) here)));
+      unchecked = λ other _ _ same. absurd (other_space {space = 1} {other = 2} omega same);
+      failure = λ other _ _ same. absurd (other_space {space = 1} {other = 3} omega same);
+      cut = λ other same. absurd (other_space {space = 1} {other = 6} omega same);
+    }
+
+    at_unchecked : it.label ≡ Unchecked → IsEntryRight settings Happened (plain 2 kind name) it
+    unfolding note_key
+    at_unchecked is = record {
+      answer = λ other _ _ same. absurd (other_space {space = 2} {other = 0} omega same);
+      missing = λ other _ _ same. absurd (other_space {space = 2} {other = 1} omega same);
+      unchecked = λ _ _ _ _. is;
+      failure = λ other _ _ same. absurd (other_space {space = 2} {other = 3} omega same);
+      cut = λ other same. absurd (other_space {space = 2} {other = 6} omega same);
+    }
+
+    at_failure : it.nature ≡ Failure → IsEntryRight settings Happened (plain 3 kind name) it
+    unfolding note_key
+    at_failure is = record {
+      answer = λ other _ _ same. absurd (other_space {space = 3} {other = 0} omega same);
+      missing = λ other _ _ same. absurd (other_space {space = 3} {other = 1} omega same);
+      unchecked = λ other _ _ same. absurd (other_space {space = 3} {other = 2} omega same);
+      failure = λ _ _ _ _. is;
+      cut = λ other same. absurd (other_space {space = 3} {other = 6} omega same);
+    }
+
+    -- What the judge says goes in the right place.
+    pub entry_right : (label : Label) (nature : Nature) → it.label ≡ label → it.nature ≡ nature
+        → (nature ≡ MissingName → kind ≢ 43)
+        → IsRight settings Happened it.label it.nature name kind it.answers it.authority
+        → IsEntryRight settings Happened (entry_key label nature kind name) it
+    unfolding entry_key if◌then◌else◌
+    entry_right Secure Records _ _ _ right = at_answer right
+    entry_right Secure MissingType _ _ _ right = at_answer right
+    entry_right Secure MissingName _ is isnt right = at_missing is (isnt refl) right
+    entry_right Secure Failure _ is _ _ = at_failure is
+    entry_right Insecure Records _ _ _ right = at_answer right
+    entry_right Insecure MissingType _ _ _ right = at_answer right
+    entry_right Insecure MissingName _ is isnt right = at_missing is (isnt refl) right
+    entry_right Insecure Failure _ is _ _ = at_failure is
+    entry_right Unchecked Records is _ _ _ = at_unchecked is
+    entry_right Unchecked MissingType is _ _ _ = at_unchecked is
+    entry_right Unchecked MissingName is _ _ _ = at_unchecked is
+    entry_right Unchecked Failure _ is _ _ = at_failure is
+    entry_right Bogus Records _ _ _ right = at_answer right
+    entry_right Bogus MissingType _ _ _ right = at_answer right
+    entry_right Bogus MissingName _ _ _ right = at_answer right
+    entry_right Bogus Failure _ is _ _ = at_failure is
+
+-- ---- What is found
+
+mod _ {settings : Settings} {Happened : ℕ → Type 0} {memory : Memory} (all : AreEntriesRight settings Happened memory)
+    {now kind : ℕ} (small : kind < 65536) {name : List ℕ} where
+  unchecked_right : (label : Label) (nature : Nature) {answers authority : List Record} → label ≡ Unchecked
+      → IsRight settings Happened label nature name kind answers authority
+  unchecked_right Unchecked Records _ = tt
+  unchecked_right Unchecked MissingType _ = tt
+  unchecked_right Unchecked MissingName _ = tt
+  unchecked_right Unchecked Failure _ = tt
+  unchecked_right Secure _ is = absurd (cc only is)
+  unchecked_right Insecure _ is = absurd (cc only is)
+  unchecked_right Bogus _ is = absurd (cc only is)
+
+  failure_right : (label : Label) (nature : Nature) {answers authority : List Record} → nature ≡ Failure
+      → IsRight settings Happened label nature name kind answers authority
+  failure_right Secure Failure _ = tt
+  failure_right Insecure Failure _ = tt
+  failure_right Unchecked Failure _ = tt
+  failure_right Bogus Failure _ = tt
+  failure_right _ Records is = absurd (cc only is)
+  failure_right _ MissingType is = absurd (cc only is)
+  failure_right _ MissingName is = absurd (cc only is)
+
+  by_missing : {key : List ℕ} (it : Item) → (it.nature ≡ MissingName → kind ≢ 43) → IsEntryRight settings Happened key it
+      → plain 1 0 name ≡ key → IsRight settings Happened it.label it.nature name kind it.answers it.authority
+  by_missing it isnt right same =
+      elim (nat_eq kind 43) [
+        | inl is ↦ absurd (isnt (right.missing name 1 omega (sym same)).0 is)
+        | inr other ↦ (right.missing name kind other (sym same)).1
+      ]
+
+  held_right : (checking_disabled : Bool) (n : ℕ) (key : List ℕ) → HasAt (answer_keys checking_disabled kind name) n key
+      → (it : Item) → (it.nature ≡ MissingName → kind ≢ 43) → IsEntryRight settings Happened key it
+      → IsRight settings Happened it.label it.nature name kind it.answers it.authority
+  held_right true zero _ at _ _ right = right.answer name kind small (sym (cc only at))
+  held_right true (suc zero) _ at it isnt right = by_missing it isnt right (cc only at)
+  held_right true (suc (suc zero)) _ at it _ right =
+      unchecked_right it.label it.nature (right.unchecked name kind small (sym (cc only at)))
+  held_right true (suc (suc (suc zero))) _ at it _ right =
+      failure_right it.label it.nature (right.failure name kind small (sym (cc only at)))
+  held_right true (suc (suc (suc (suc _)))) _ at _ _ _ = absurd (cc only at)
+  held_right false zero _ at _ _ right = right.answer name kind small (sym (cc only at))
+  held_right false (suc zero) _ at it isnt right = by_missing it isnt right (cc only at)
+  held_right false (suc (suc zero)) _ at it _ right =
+      failure_right it.label it.nature (right.failure name kind small (sym (cc only at)))
+  held_right false (suc (suc (suc _))) _ at _ _ _ = absurd (cc only at)
+
+  still_right : (it : Item) → IsRight settings Happened it.label it.nature name kind it.answers it.authority
+      → IsRight settings Happened it.label it.nature name kind (aged now it).answers (aged now it).authority
+  still_right it = right_ttl it.label it.nature (bare_ttl _ it.answers) (bare_ttl _ it.authority)
+
+  by_open : (opens : Bool) (it : Item)
+      → let given : Item = elim opens [
+          | true ↦ aged now it
+          | false ↦ record it { nature = Failure; answers = []; authority = []; }
+        ] in
+        ((given.nature ≡ it.nature) → IsRight settings Happened it.label it.nature name kind it.answers it.authority)
+      → IsRight settings Happened given.label given.nature name kind given.answers given.authority
+  by_open true it right = still_right it (right refl)
+  by_open false it _ = failure_right it.label Failure {answers = []} {authority = []} refl
+
+  shown_right : (checking_disabled : Bool) (it : Item)
+      → (((shown checking_disabled now it).nature ≡ it.nature)
+        → IsRight settings Happened it.label it.nature name kind it.answers it.authority)
+      → let given = shown checking_disabled now it in
+        IsRight settings Happened given.label given.nature name kind given.answers given.authority
+  shown_right true it right = still_right it (right refl)
+  shown_right false it right = by_open (is_open it.label) it right
+
+  pub answer_right : (checking_disabled : Bool) {n : ℕ} {it given : Item}
+      → FindsBest memory now (answer_keys checking_disabled kind name) n it → given ≡ shown checking_disabled now it
+      → (given.nature ≡ MissingName → kind ≢ 43)
+      → IsRight settings Happened given.label given.nature name kind given.answers given.authority
+  answer_right checking_disabled {n} {it} {given} (key, at, ((m, value, newest, means), _), _) same isnt =
+      let nature = ap (λ g. g.nature) same in
+      transport (λ i. IsRight settings Happened (sym same i).label (sym same i).nature name kind (sym same i).answers
+          (sym same i).authority)
+        (shown_right checking_disabled it λ kept.
+          held_right checking_disabled n key at it (λ missing. isnt (nature ∙ kept ∙ missing))
+            (all m (record { key = key; value = value; }) newest.0 it means))
+
+pub cut_note : {settings : Settings} {Happened : ℕ → Type 0} {name : List ℕ} {first : Record} (records : List Record)
+    → HasAt records 0 first → first.owner ≡ name → IsCut settings Happened name → IsCutNote settings Happened records
+cut_note [] at _ _ = absurd (cc only at)
+cut_note {settings} {Happened} {first = first} (one ∷ _) at named cut =
+    let same : one ≡ first = cc only at in subst (IsCut settings Happened) (sym (ap (λ r. r.owner) same ∙ named)) cut

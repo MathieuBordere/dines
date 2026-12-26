@@ -1,0 +1,246 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.packet.specs.Tree use moved
+from Rattle.trust.specs.Records use bare, leads, only, without_ttl
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use get_elem?
+from std.Bool use Bool, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  abbrev pub Each : (P : A → Type 0) → List A → Type 0
+  Each P list = (n : ℕ) (x : A) → HasAt list n x → P x
+
+  pub each_more : (P : A → Type 0) (list : List A) (last : A) → Each P list → P last → Each P (list ++ [ last ])
+  each_more P [] last _ one zero x at = let same : last ≡ x = cc only at in subst P same one
+  each_more _ [] _ _ _ (suc _) _ at = absurd (cc only at)
+  each_more _ (_ ∷ _) _ all _ zero x at = all zero x at
+  each_more P (_ ∷ others) last all one (suc n) x at =
+      each_more P others last (λ m y there. all (suc m) y there) one n x at
+
+  -- After a push.
+  pub each_pushed : (P : A → Type 0) {before after : List A} {last : A} → after ≡ before ++ [ last ] → Each P before
+      → P last → Each P after
+  each_pushed P {before} {last} is all one = subst (Each P) (sym is) (each_more P before last all one)
+
+  -- It is somewhere in the list.
+  abbrev pub Has : List A → A → Type 0
+  Has list x = (n : ℕ) × HasAt list n x
+
+  pub at_first : (one other : List A) (n : ℕ) (x : A) → HasAt one n x → HasAt (one ++ other) n x
+  at_first [] _ _ _ at = absurd (cc only at)
+  at_first (_ ∷ _) _ zero _ at = at
+  at_first (_ ∷ one) other (suc n) x at = at_first one other n x at
+
+  pub in_first : (one other : List A) (x : A) → Has one x → Has (one ++ other) x
+  in_first one other x (n, at) = (n, at_first one other n x at)
+
+  pub in_last : (one other : List A) (x : A) → Has other x → Has (one ++ other) x
+  in_last [] _ _ there = there
+  in_last (_ ∷ one) other x there = let (n, at) = in_last one other x there in (suc n, at)
+
+  pub in_either : (one other : List A) (n : ℕ) (x : A) → HasAt (one ++ other) n x → Has one x ⊎ Has other x
+  in_either [] _ n _ at = inr (n, at)
+  in_either (_ ∷ _) _ zero _ at = inl (0, at)
+  in_either (_ ∷ one) other (suc n) x at = elim (in_either one other n x at) [
+      | inl (m, there) ↦ inl (suc m, there)
+      | inr there ↦ inr there
+    ]
+
+  pub in_others : (one : List A) (x : A) (others : List A) (y : A) → Has (one ++ x ∷ others) y
+      → (x ≡ y) ⊎ Has (one ++ others) y
+  in_others [] _ _ _ (zero, at) = inl (cc only at)
+  in_others [] _ _ _ (suc n, at) = inr (n, at)
+  in_others (_ ∷ _) _ _ _ (zero, at) = inr (0, at)
+  in_others (_ ∷ one) x others y (suc n, at) = elim (in_others one x others y (n, at)) [
+      | inl here ↦ inl here
+      | inr (m, there) ↦ inr (suc m, there)
+    ]
+
+  pub at_same : {list : List A} {n : ℕ} {x y : A} → HasAt list n x → HasAt list n y → x ≡ y
+  at_same one other = cc only (sym one ∙ other)
+
+  pub has_last : (one : List A) (x : A) → Has (one ++ [ x ]) x
+  has_last [] _ = (0, refl)
+  has_last (_ ∷ one) x = let (m, there) = has_last one x in (suc m, there)
+
+  pub starts_with : (list : List A) {x : A} → HasAt list 0 x → (others : List A) × (list ≡ x ∷ others)
+  starts_with [] at = absurd (cc only at)
+  starts_with (y ∷ others) {x} at = let same : y ≡ x = cc only at in (others, λ i. same i ∷ others)
+
+-- What a test of two slices says.
+pub same_text : {one other seen seen_other : List ℕ} {result : Bool} → seen ≡ one → seen_other ≡ other
+    → result ≡ list_eq (λ x y. is_eq (nat_cmp x y)) seen seen_other → result ≡ true → one ≡ other
+same_text is is_other test holds = sym is ∙ (same_bytes _ _).0 (sym test ∙ holds) ∙ is_other
+
+-- ---- Records with TTL 0
+
+pub bare_more : (one other : List Record) → bare (one ++ other) ≡ bare one ++ bare other
+bare_more [] _ = refl
+bare_more (first ∷ others) other = ap (λ rest. without_ttl first ∷ rest) (bare_more others other)
+
+pub bare_at : (records : List Record) (n : ℕ) (it : Record) → HasAt records n it → HasAt (bare records) n (without_ttl it)
+bare_at [] _ _ at = absurd (cc only at)
+bare_at (_ ∷ _) zero it at = ap (λ x. elim x [ none ↦ none | some y ↦ some (without_ttl y) ]) at
+bare_at (_ ∷ others) (suc n) it at = bare_at others n it at
+
+-- ---- Loops that go over a list, where `f` gives what is still to come
+
+mod _ {A B : Type 0} (f : List A → List B) {all : List B} {out new : List B} {left rest : List A} {next : A} {made : B} where
+  pub pushed : all ≡ out ++ f left → left ≡ next ∷ rest → f (next ∷ rest) ≡ made ∷ f rest → new ≡ out ++ [ made ]
+      → all ≡ new ++ f rest
+  pushed so_far is step added =
+      so_far ∙ ap (λ l. out ++ f l) is ∙ ap (λ l. out ++ l) step ∙ sym (append_assoc out [ made ] (f rest))
+      ∙ ap (λ l. l ++ f rest) (sym added)
+
+pub skipped : {A B : Type 0} (f : List A → List B) {all out new : List B} {left rest : List A} {next : A}
+    → all ≡ out ++ f left → left ≡ next ∷ rest → f (next ∷ rest) ≡ f rest → new ≡ out → all ≡ new ++ f rest
+skipped f {out = out} {rest = rest} so_far is step same =
+    so_far ∙ ap (λ l. out ++ f l) is ∙ ap (λ l. out ++ l) step ∙ ap (λ l. l ++ f rest) (sym same)
+
+pub finished : {A B : Type 0} (f : List A → List B) {all out : List B} {left : List A} → all ≡ out ++ f left → left ≡ []
+    → f [] ≡ [] → out ≡ all
+finished f {out = out} so_far none_left empty =
+    sym (append-nil out) ∙ ap (λ l. out ++ l) (sym empty) ∙ ap (λ l. out ++ f l) (sym none_left) ∙ sym so_far
+
+pub only_here : {kind : ℕ} {first : Record} {others : List Record} → first.kind ≡ kind
+    → only kind (first ∷ others) ≡ first ∷ only kind others
+unfolding if◌then◌else◌
+only_here {kind} {first} {others} is =
+    ap (λ b. if b then first ∷ only kind others else only kind others) ((eqb-eq-true_iff first.kind kind).1 is)
+
+pub only_later : {kind : ℕ} {first : Record} {others : List Record} → (first.kind ≡ kind → ⊥)
+    → only kind (first ∷ others) ≡ only kind others
+unfolding if◌then◌else◌
+only_later {kind} {first} {others} isnt =
+    ap (λ b. if b then first ∷ only kind others else only kind others) ((eqb-eq-false_iff first.kind kind).1 isnt)
+
+-- ---- Where an alias leads
+
+mod _ {name : List ℕ} {first : Record} {others all : List Record} (is : all ≡ first ∷ others) where
+  pub leads_by_cname : first.kind ≡ 5 → leads name all ≡ whole_name first.rdata
+  unfolding if◌then◌else◌
+  leads_by_cname kind =
+      ap (leads name) is
+      ∙ ap (λ b. if b then whole_name first.rdata else if first.kind == 39 then moved name first.owner first.rdata
+        else leads name others) ((eqb-eq-true_iff first.kind 5).1 kind)
+
+  pub leads_by_dname : first.kind ≡ 39 → leads name all ≡ moved name first.owner first.rdata
+  unfolding if◌then◌else◌
+  leads_by_dname kind =
+      ap (leads name) is
+      ∙ ap (λ b. if b then whole_name first.rdata else if first.kind == 39 then moved name first.owner first.rdata
+        else leads name others) ((eqb-eq-false_iff first.kind 5).1 (λ other. absurd (omega (kind, other))))
+      ∙ ap (λ b. if b then moved name first.owner first.rdata else leads name others)
+        ((eqb-eq-true_iff first.kind 39).1 kind)
+
+  pub leads_by_others : (first.kind ≡ 5 → ⊥) → (first.kind ≡ 39 → ⊥) → leads name all ≡ leads name others
+  unfolding if◌then◌else◌
+  leads_by_others cname dname =
+      ap (leads name) is
+      ∙ ap (λ b. if b then whole_name first.rdata else if first.kind == 39 then moved name first.owner first.rdata
+        else leads name others) ((eqb-eq-false_iff first.kind 5).1 cname)
+      ∙ ap (λ b. if b then moved name first.owner first.rdata else leads name others)
+        ((eqb-eq-false_iff first.kind 39).1 dname)
+
+pub bare_twice : (records : List Record) → bare (bare records) ≡ bare records
+bare_twice [] = refl
+bare_twice (first ∷ others) = ap (λ rest. without_ttl first ∷ rest) (bare_twice others)
+
+pub from_bare : (records : List Record) (n : ℕ) (it : Record) → HasAt (bare records) n it
+    → (one : Record) × HasAt records n one × (it ≡ without_ttl one)
+from_bare [] _ _ at = absurd (cc only at)
+from_bare (first ∷ _) zero it at = (first, refl, cc only (sym at))
+from_bare (_ ∷ others) (suc n) it at = from_bare others n it at
+
+pub nat_eq : (one other : ℕ) → (one ≡ other) ⊎ (one ≡ other → ⊥)
+nat_eq one other =
+    let which : (one < other) ⊎ (one ≡ other) ⊎ (other < one) = omega in
+    elim which [
+      | inl less ↦ inr λ same. absurd (omega (less, same))
+      | inr (inl same) ↦ inl same
+      | inr (inr more) ↦ inr λ same. absurd (omega (more, same))
+    ]
+
+-- What is in `only`
+pub in_only : (kind : ℕ) (records : List Record) (n : ℕ) (it : Record) → HasAt records n it → it.kind ≡ kind
+    → Has (only kind records) it
+in_only _ [] _ _ at _ = absurd (cc only at)
+in_only kind (first ∷ others) zero it at is =
+    let same : first ≡ it = cc only at in
+    (0, ap (λ l. get_elem? l 0) (only_here {others = others} (ap (λ r. r.kind) same ∙ is)) ∙ at)
+in_only kind (first ∷ others) (suc n) it at is =
+    let (m, there) = in_only kind others n it at is in
+    elim (nat_eq first.kind kind) [
+      | inl here ↦ (suc m, ap (λ l. get_elem? l (suc m)) (only_here here) ∙ there)
+      | inr other ↦ (m, ap (λ l. get_elem? l m) (only_later other) ∙ there)
+    ]
+
+pub from_only : (kind : ℕ) (records : List Record) (n : ℕ) (it : Record) → HasAt (only kind records) n it
+    → Has records it × (it.kind ≡ kind)
+from_only _ [] _ _ at = absurd (cc only at)
+from_only kind (first ∷ others) n it at =
+    let further : (m : ℕ) → HasAt (only kind others) m it → Has (first ∷ others) it × (it.kind ≡ kind) = λ m there.
+      let ((k, found), is) = from_only kind others m it there in ((suc k, found), is) in
+    elim (nat_eq first.kind kind) [
+      | inl here ↦ among n here further (sym (ap (λ l. get_elem? l n) (only_here {others = others} here)) ∙ at)
+      | inr other ↦ further n (sym (ap (λ l. get_elem? l n) (only_later {others = others} other)) ∙ at)
+    ]
+  where
+    among : (m : ℕ) → first.kind ≡ kind
+        → ((k : ℕ) → HasAt (only kind others) k it → Has (first ∷ others) it × (it.kind ≡ kind))
+        → HasAt (first ∷ only kind others) m it → Has (first ∷ others) it × (it.kind ≡ kind)
+    among zero here _ there =
+        let same : first ≡ it = cc only there in ((0, ap some same), sym (ap (λ r. r.kind) same) ∙ here)
+    among (suc m) _ further there = further m there
+
+pub only_more : (kind : ℕ) (one other : List Record) → only kind (one ++ other) ≡ only kind one ++ only kind other
+only_more _ [] _ = refl
+only_more kind (first ∷ others) other = elim (nat_eq first.kind kind) [
+      | inl here ↦
+          only_here here ∙ ap (λ l. first ∷ l) (only_more kind others other)
+          ∙ ap (λ l. l ++ only kind other) (sym (only_here {others = others} here))
+      | inr isnt ↦
+          only_later isnt ∙ only_more kind others other ∙ ap (λ l. l ++ only kind other) (sym (only_later {others = others} isnt))
+    ]
+
+-- ---- Loops that keep some of the records: those kept and those to come
+
+mod _ {out left rest : List Record} {next : Record} (is : left ≡ next ∷ rest) where
+  pub all_but_one : {it : Record} → Has (bare out ++ bare left) it → (without_ttl next ≡ it) ⊎ Has (bare out ++ bare rest) it
+  all_but_one {it} there = in_others (bare out) (without_ttl next) (bare rest) it (subst (λ l. Has (bare out ++ bare l) it) is there)
+
+  pub only_dropped : {kind : ℕ} {all : List Record} → all ≡ only kind (bare out) ++ only kind (bare left)
+      → (next.kind ≡ kind → ⊥) → all ≡ only kind (bare out) ++ only kind (bare rest)
+  only_dropped {kind} so_far isnt =
+      so_far ∙ ap (λ l. only kind (bare out) ++ only kind (bare l)) is
+      ∙ ap (λ l. only kind (bare out) ++ l) (only_later {first = without_ttl next} isnt)
+
+mod _ {out new left rest : List Record} {next : Record} (is : left ≡ next ∷ rest) where
+  pub both_same : new ≡ out ++ [ next ] → bare out ++ bare left ≡ bare new ++ bare rest
+  both_same added =
+      ap (λ l. bare out ++ bare l) is ∙ sym (append_assoc (bare out) [ without_ttl next ] (bare rest))
+      ∙ ap (λ l. l ++ bare rest) (sym (ap bare added ∙ bare_more out [ next ]))
+
+  pub only_kept : {kind : ℕ} {all : List Record} → all ≡ only kind (bare out) ++ only kind (bare left) → new ≡ out ++ [ next ]
+      → all ≡ only kind (bare new) ++ only kind (bare rest)
+  only_kept {kind} so_far added =
+      so_far ∙ sym (only_more kind (bare out) (bare left)) ∙ ap (only kind) (both_same added) ∙ only_more kind (bare new) (bare rest)
+
+-- Records that have TTL 0 already.
+pub bare_already : {records : List Record} → records ≡ bare records → (n : ℕ) (it : Record) → HasAt records n it
+    → without_ttl it ≡ it
+bare_already {records} is n it at =
+    let (one, _, same) = from_bare records n it (subst (λ l. HasAt l n it) is at) in
+    ap without_ttl same ∙ sym same

@@ -2,45 +2,68 @@ from RattleGenerated.Prelude use ThisTarget
 mod Gather {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
-from Prim.Native.Nat use ◌≤◌
+from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.crate.proofs.Lists use each_pushed, same_text, starts_with
-from Rattle.dnssec.specs.Chain use ArcHolds, ArcsHold, SpanHolds, SpansHold
+from Rattle.dnssec.specs.Chain use AreArcs, ArePlain, AreSpans, IsPlain
+from Rattle.dnssec.specs.Arcs use arc_of
 from Rattle.dnssec.specs.Signatures use IsSignedWhole
+from Rattle.dnssec.specs.Spans use span_of
+from Rattle.dnssec.types use arc-Arc as Arc, span-Span as Span
 from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Messages use Record
 from std.Bool use false, true
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, some
-from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub gather-spans_in-loop-i-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.gather-spans_in-loop-i-preserved-goal
-gather-spans_in-loop-i-preserved C known =
+pub gather-plain_in-loop-i-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.gather-plain_in-loop-i-preserved-goal
+gather-plain_in-loop-i-preserved C known = 
     let args = known.args in
     let (costs, all) = known.loop-i.invariant in
-    let after : known.borrow-span_at.new.checks ≤ args.checker.old.checks = omega (costs, known.span_at.ensures.costs) in
-    let P = SpanHolds C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.records.now in
-    elim known.after-match-span_at.branch [
+    let P : Record → Type 0 = λ it.
+        ((at : ℕ) × HasAt args.records.now at it)
+        × IsPlain C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.records.now it × (it.kind ≢ 46) in
+    elim known.after-if-is_usable.branch [
       | inl way ↦
-          (after, each_pushed P (way.out-is ∙ way.push.ensures.value) all
-            (known.span_at.ensures.right way.in-Some.field-0 way.in-Some.is))
+          (omega (costs, way.is_plain.ensures.costs, ap (λ c. c.checks) way.checker-is),
+            each_pushed P (way.out-is ∙ way.push.ensures.value) all
+              (subst P (sym way.copy.ensures.value)
+                ((_, known.element-records.is), way.is_plain.ensures.right way.if-is_plain.is _ known.element-records.is,
+                  known.is_usable.ensures.value way.if-is_usable.is)))
       | inr way ↦
-          (after, subst (SpansHold C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.records.now)
-            (sym way.out-is) all)
+          (elim way.not-then-is_usable.branch [
+            | inl free ↦ omega (costs, ap (λ c. c.checks) way.checker-is, ap (λ c. c.checks) free.checker-is)
+            | inr asked ↦
+                omega (costs, asked.is_plain.ensures.costs, ap (λ c. c.checks) way.checker-is,
+                  ap (λ c. c.checks) asked.checker-is)
+          ],
+            subst (ArePlain C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.records.now)
+              (sym way.out-is) all)
     ]
 
-pub gather-arcs_in-loop-i-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.gather-arcs_in-loop-i-preserved-goal
-gather-arcs_in-loop-i-preserved C known =
-    let args = known.args in
-    let (costs, all) = known.loop-i.invariant in
-    let after : known.borrow-arc_at.new.checks ≤ args.checker.old.checks = omega (costs, known.arc_at.ensures.costs) in
-    let P = ArcHolds C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.records.now in
+pub gather-spans_in-loop-i-preserved : needs.gather-spans_in-loop-i-preserved-goal
+gather-spans_in-loop-i-preserved known = 
+    let P : Span → Type 0 = λ span. (at : ℕ) × (it : _) × HasAt known.args.sources.now at it × (it.kind ≡ 47) × (span_of it ≡ some span) in
+    elim known.after-match-span_at.branch [
+      | inl way ↦
+          each_pushed P (way.out-is ∙ way.push.ensures.value) known.loop-i.invariant
+            (let (kind, made) = known.span_at.ensures.value way.in-Some.field-0 way.in-Some.is in
+              (_, _, known.element-sources.is, kind, made))
+      | inr way ↦ subst (AreSpans known.args.sources.now) (sym way.out-is) known.loop-i.invariant
+    ]
+
+pub gather-arcs_in-loop-i-preserved : needs.gather-arcs_in-loop-i-preserved-goal
+gather-arcs_in-loop-i-preserved known = 
+    let zone = known.args.zone.now in
+    let P : Arc → Type 0 = λ arc. (at : ℕ) × (it : _) × HasAt known.args.sources.now at it × (it.kind ≡ 50) × (arc_of zone it ≡ some arc) in
     elim known.after-match-arc_at.branch [
       | inl way ↦
-          (after, each_pushed P (way.out-is ∙ way.push.ensures.value) all
-            (known.arc_at.ensures.right way.in-Some.field-0 way.in-Some.is))
-      | inr way ↦
-          (after, subst (ArcsHold C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.records.now)
-            (sym way.out-is) all)
+          each_pushed P (way.out-is ∙ way.push.ensures.value) known.loop-i.invariant
+            (let (kind, made) = known.arc_at.ensures.value way.in-Some.field-0 way.in-Some.is in
+              (_, _, known.element-sources.is, kind, made))
+      | inr way ↦ subst (AreArcs zone known.args.sources.now) (sym way.out-is) known.loop-i.invariant
     ]
 
 pub gather-is_like-returns : needs.gather-is_like-returns-goal

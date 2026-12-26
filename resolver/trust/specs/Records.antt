@@ -1,0 +1,62 @@
+-- Records without what the rules D1 to D10 don't look at.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same, moved
+from native.List use length
+from std.Bool use true
+from std.List use List, [], map, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none
+from std.Path use ◌≡◌
+
+-- The TTL plays no part in D1 to D11: signatures have the original one (RFC 4034, section 3.1.4). So all claims are about
+-- records with TTL 0, and stay true while data ages.
+abbrev pub without_ttl : Record → Record
+without_ttl it = record it { ttl = 0; }
+
+abbrev pub bare : List Record → List Record
+bare = map without_ttl
+
+abbrev pub only : (kind : ℕ) → List Record → List Record
+only _ [] = []
+only kind (first ∷ others) = if first.kind == kind then first ∷ only kind others else only kind others
+
+-- Where an alias leads: with the first CNAME record (5), or the first DNAME record (39), whichever is there first.
+abbrev pub leads : (name : List ℕ) → List Record → Option (List ℕ)
+leads _ [] = none
+leads name (first ∷ others) =
+    if first.kind == 5 then whole_name first.rdata
+    else if first.kind == 39 then moved name first.owner first.rdata
+    else leads name others
+
+-- The same, apart from the TTL and the case of the owner.
+abbrev pub IsTwin : (one other : Record) → Type 0
+IsTwin one other =
+    (one.kind ≡ other.kind) × (one.class ≡ other.class) × (one.rdata ≡ other.rdata)
+    × (is_same one.owner other.owner ≡ true)
+
+-- Each of the first records has a twin among the others.
+abbrev pub AreIn : (first : ℕ) (part whole : List Record) → Type 0
+AreIn first part whole =
+    (i : ℕ) (it : Record) → i < first → HasAt part i it → (j : ℕ) × (twin : Record) × HasAt whole j twin × IsTwin twin it
+
+abbrev pub AreAmong : (part whole : List Record) → Type 0
+AreAmong part = AreIn (length part) part
+
+-- The answers of a list go before what is added, and what is added comes from the new records.
+abbrev pub Grows : (before added after : List Record) → Type 0
+Grows before added after =
+    ((i : ℕ) (it : Record) → HasAt before i it → HasAt after i it)
+    × ((i : ℕ) (it : Record) → HasAt after i it → ((j : ℕ) × HasAt before j it) ⊎ ((j : ℕ) × HasAt added j it))
+
+abbrev pub StartsWith : (owner : List ℕ) → List Record → Type 0
+StartsWith _ [] = ⊥
+StartsWith owner (first ∷ _) = first.owner ≡ owner
+
+-- All of this type, or signatures (46).
+abbrev pub AreOf : (kind : ℕ) → List Record → Type 0
+AreOf kind records = (i : ℕ) (it : Record) → HasAt records i it → it.kind ≢ 46 → it.kind ≡ kind

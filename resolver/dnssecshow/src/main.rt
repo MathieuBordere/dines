@@ -93,7 +93,7 @@ fn answer<'a>(input: &'a [u8], out: &mut Vec<u8>) -> Option<&'a [u8]> {
             let delegation = &asked.questions.get(2)?.owner;
             let set = &asked.answers;
             let keys = &asked.additional;
-            let proofs = gather::<Toy>(&mut checker, &settings, now, zone, keys, &asked.authority);
+            let (proofs, _) = gather::<Toy>(&mut checker, &settings, now, zone, keys, &asked.authority);
             let mut hashes = Hashes::<Toy>::new();
             let mut checker = Checker::new();
             match judge_set(&mut checker, &mut hashes, &settings, now, keys, &proofs, set, &asked.authority) {

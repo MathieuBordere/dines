@@ -17,10 +17,11 @@ mod signature;
 mod span;
 
 pub use arc::Proof;
-pub use chain::keys_hold;
+pub use chain::{has_anchor, keys_hold};
 pub use checker::{Checker, Crypto};
-pub use gather::gather;
+pub use gather::{gather, proofs_of};
 pub use hashes::Hashes;
-pub use judge::{is_unknown_below, is_unsigned_below, judge_name, judge_set, judge_type};
+pub use judge::{any_known, is_unknown_below, is_unsigned_below, judge_name, judge_set, judge_type, matters};
 pub use proofs::Proofs;
-pub use settings::Settings;
+pub use settings::{is_over, Settings};
+pub use signature::{is_expanded, is_about, is_set, may_sign, signed_by, signed_whole};

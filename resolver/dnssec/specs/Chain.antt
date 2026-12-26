@@ -15,7 +15,7 @@ from Rattle.packet.specs.Tree use is_same
 from native.List use drop
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -77,6 +77,11 @@ mod _ (does : Primitives) (settings : Settings) (now : ℕ) (zone : List ℕ) (k
   IsPlain it =
       (others : List Record) × (n : ℕ) × IsSignedWhole does settings now zone keys (it ∷ others) records n
 
+  -- The records that count as proofs. None of them is a signature.
+  abbrev pub ArePlain : (sources : List Record) → Type 0
+  ArePlain sources =
+      (n : ℕ) (it : Record) → HasAt sources n it → ((at : ℕ) × HasAt records at it) × IsPlain it × (it.kind ≢ 46)
+
   abbrev pub SpanHolds : Span → Type 0
   SpanHolds span =
       (it : Record) × (at : ℕ) × HasAt records at it × (it.kind ≡ 47) × (span_of it ≡ some span) × IsPlain it
@@ -96,6 +101,23 @@ mod _ (does : Primitives) (settings : Settings) (now : ℕ) (zone : List ℕ) (k
   ProofsHold proofs =
       (proofs.zone ≡ zone) × SpansHold proofs.spans × ArcsHold proofs.arcs
       × ((n : ℕ) (arc : Arc) → HasAt proofs.arcs n arc → (arc.salt ≡ proofs.salt) × (arc.rounds ≡ proofs.rounds))
+
+-- What the parts of `gather` do.
+abbrev pub AreSpans : (sources : List Record) → List Span → Type 0
+AreSpans sources spans =
+    (n : ℕ) (span : Span) → HasAt spans n span
+    → (at : ℕ) × (it : Record) × HasAt sources at it × (it.kind ≡ 47) × (span_of it ≡ some span)
+
+abbrev pub AreArcs : (zone : List ℕ) → (sources : List Record) → List Arc → Type 0
+AreArcs zone sources arcs =
+    (n : ℕ) (arc : Arc) → HasAt arcs n arc
+    → (at : ℕ) × (it : Record) × HasAt sources at it × (it.kind ≡ 50) × (arc_of zone it ≡ some arc)
+
+-- Proofs from these records.
+abbrev pub AreMade : (zone : List ℕ) → (sources : List Record) → Proofs → Type 0
+AreMade zone sources proofs =
+    (proofs.zone ≡ zone) × AreSpans sources proofs.spans × AreArcs zone sources proofs.arcs
+    × ((n : ℕ) (arc : Arc) → HasAt proofs.arcs n arc → (arc.salt ≡ proofs.salt) × (arc.rounds ≡ proofs.rounds))
 
 abbrev pub AreAlike : List Arc → Type 0
 AreAlike arcs =

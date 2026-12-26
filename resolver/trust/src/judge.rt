@@ -1,0 +1,492 @@
+//! Judges what a server said. Everything that gets the label "secure" or "insecure" gets it here.
+
+use crate::judged::Judged;
+use crate::records::{bare, only};
+use crate::world::{Arrival, Rules, World};
+use crate::zone::{Cut, Zone};
+use cache::{Label, Nature};
+use crypto::Standard;
+use dnssec::{
+    gather, has_anchor, is_about, is_set, judge_name, judge_set, judge_type, keys_hold, matters, Checker, Hashes, Proof,
+    Proofs, Settings,
+};
+use packet::{is_same, is_within, Name, Record};
+
+const CNAME: u16 = 5;
+const SOA: u16 = 6;
+const DNAME: u16 = 39;
+const DS: u16 = 43;
+const RRSIG: u16 = 46;
+const DNSKEY: u16 = 48;
+
+/// What a server said of a name and a type, without what doesn't belong there. `records` has the answer, and `proofs` the
+/// NSEC, NSEC3 and SOA records. Both have the signatures of those.
+#[derive(Drop)]
+pub struct Heard {
+    pub nature: Nature,
+    pub records: Vec<Record>,
+    pub proofs: Vec<Record>,
+}
+
+/// The checks that one question has (D16). There is one of these for each question.
+#[derive(Drop)]
+pub struct Budget {
+    checker: Checker,
+    hashes: Hashes<Standard>,
+}
+
+impl Budget {
+    pub fn new() -> Budget {
+        Budget { checker: Checker::new(), hashes: Hashes::new() }
+    }
+
+    /// Of the hashes that a question may use for NSEC3.
+    pub fn hashes(&mut self) -> &mut Hashes<Standard> {
+        &mut self.hashes
+    }
+}
+
+/// The owner and the type of what was said, or `None` if the records aren't an answer for this name and type.
+fn subject(name: &Name, kind: u16, heard: &Heard) -> Option<(Name, u16)>
+    ensures {
+        (it : List ℕ × ℕ) → result ≡ Some it
+        → specs.Answers name.now kind it.0 it.1 × (heard.now.nature ≢ specs.Nature.Records → it.1 ≡ kind)
+          × specs.Suits (specs.claimed heard.now.nature it.1 heard.now.records) it.0 it.1
+    }
+{
+    match heard.nature {
+        Nature::Records => {}
+        Nature::Failure => return None,
+        _ => return Some((name.copy(), kind)),
+    }
+    if kind == CNAME {
+        if let Some(owner) = owner_of(DNAME, &heard.records) {
+            if !is_within(name.bytes(), owner.bytes()) || is_same(name.bytes(), owner.bytes()) {
+                return None;
+            }
+            return Some((owner, DNAME));
+        }
+    }
+    let owner = owner_of(kind, &heard.records)?;
+    if !is_same(owner.bytes(), name.bytes()) {
+        return None;
+    }
+    Some((owner, kind))
+}
+
+/// The owner of the records of this type, if they are one set.
+fn owner_of(kind: u16, records: &[Record]) -> Option<Name>
+    ensures {
+        (owner : List ℕ) → result ≡ Some owner
+        → specs.Suits (specs.claimed specs.Nature.Records kind records.now) owner kind
+          × specs.StartsWith owner (specs.only kind (specs.bare records.now))
+    }
+{
+    let set = only(kind, &bare(records));
+    if !is_set(&set) {
+        return None;
+    }
+    Some(set.first()?.owner.copy())
+}
+
+/// The verdict that needs no server: the configuration says so, an unsigned delegation is known, or nobody signs such
+/// records (D11.1 to D11.3 and D11.5).
+pub fn judge_free<W: World>(rules: &Rules<W>, cuts: &[Cut<W>], name: &Name, kind: u16, heard: &Heard) -> Option<Judged<W>>
+    ensures { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+{
+    let (owner, its_kind) = subject(name, kind, heard)?;
+    let is_signature = match heard.nature {
+        Nature::Records => its_kind == RRSIG,
+        _ => false,
+    };
+    if !is_signature && !is_free(rules, cuts, &owner, its_kind) {
+        return None;
+    }
+    Some(insecure(name, kind, heard, &owner, its_kind))
+}
+
+/// Whether nothing for this name and type needs a signature.
+pub fn is_free<W: World>(rules: &Rules<W>, cuts: &[Cut<W>], name: &Name, kind: u16) -> bool
+    ensures { result ≡ true → specs.IsFree W-World.settings W-World.happens name.now kind }
+{
+    if rules.settings().is_exempt(name.bytes(), kind) {
+        return true;
+    }
+    for i in 0..cuts.len() {
+        if matters(rules.settings(), &cuts[i].name, name, kind) {
+            return true;
+        }
+    }
+    false
+}
+
+fn insecure<W: World>(name: &Name, kind: u16, heard: &Heard, owner: &Name, its_kind: u16) -> Judged<W>
+    requires about { specs.Answers name.now kind owner.now its_kind × (heard.now.nature ≢ specs.Nature.Records → its_kind ≡ kind) }
+    requires reason {
+        specs.Unsecured W-World.settings W-World.happens (specs.claimed heard.now.nature its_kind heard.now.records)
+          owner.now its_kind
+    }
+    ensures { (result.name ≡ name.now) × (result.kind ≡ kind) }
+{
+    Judged::new(
+        name.copy(),
+        kind,
+        Label::Insecure,
+        heard.nature,
+        crate::records::copies(&heard.records),
+        crate::records::copies(&heard.proofs),
+    )
+}
+
+/// Judges with the keys of a zone. If the claim is that a name has no DS records, it may also show that the name is an
+/// unsigned delegation (D11.2).
+pub fn judge_by<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: &Zone<W>,
+    name: &Name,
+    kind: u16,
+    heard: &Heard,
+) -> (Option<Judged<W>>, Option<Cut<W>>)
+    ensures { (it : _) → result.0 ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+{
+    let settings = rules.settings();
+    let records = bare(&heard.proofs);
+    let (proofs, sources) = gather::<Standard>(&mut budget.checker, settings, arrival.now(), &zone.name, &zone.keys, &records);
+    let cut = if kind == DS { unsigned(budget, rules, arrival, zone, &records, &proofs, name) } else { None };
+    let judged = match heard.nature {
+        Nature::Records => judge_records(budget, rules, arrival, zone, name, kind, heard, &records, &proofs, &sources),
+        _ => judge_missing(budget, rules, arrival, zone, name, kind, heard, &records, &proofs, &sources),
+    };
+    (judged, cut)
+}
+
+fn unsigned<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: &Zone<W>,
+    records: &[Record],
+    proofs: &Proofs,
+    name: &Name,
+) -> Option<Cut<W>>
+    requires { specs.Hold W-World.settings arrival.now.now zone.now.name zone.now.keys records.now proofs.now }
+{
+    if !rules.settings().may_speak(proofs.zone.bytes(), name.bytes(), DS) || !proofs.deny_keys(&mut budget.hashes, name) {
+        return None;
+    }
+    Some(Cut::new(name.copy()))
+}
+
+fn judge_missing<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: &Zone<W>,
+    name: &Name,
+    kind: u16,
+    heard: &Heard,
+    records: &[Record],
+    proofs: &Proofs,
+    sources: &[Record],
+) -> Option<Judged<W>>
+    requires bare { records.now ≡ specs.bare heard.now.proofs }
+    requires hold { specs.Hold W-World.settings arrival.now.now zone.now.name zone.now.keys records.now proofs.now }
+    requires plain { specs.Plain W-World.settings arrival.now.now zone.now.name zone.now.keys records.now sources.now }
+    requires made { specs.AreMade zone.now.name sources.now proofs.now }
+    ensures { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+{
+    let settings = rules.settings();
+    // A frozen scenario wants this (`val_bogus_nodata`): a record that should be signed and isn't makes the answer bogus.
+    let start = judge_start(budget, rules, arrival, zone, records, proofs);
+    if start.is_empty() && has_start(records) {
+        return None;
+    }
+    let verdict = match heard.nature {
+        Nature::MissingName => judge_name(&mut budget.hashes, settings, proofs, name, kind),
+        Nature::MissingType => judge_type(&mut budget.hashes, settings, proofs, name, kind),
+        _ => Proof::Nothing,
+    };
+    match verdict {
+        Proof::Holds => {
+            let authority = vouched(rules, arrival, zone, &heard.proofs, records, proofs, sources, &start);
+            Some(Judged::new(name.copy(), kind, Label::Secure, heard.nature, Vec::new(), authority))
+        }
+        Proof::Open => Some(insecure(name, kind, heard, name, kind)),
+        Proof::Nothing => None,
+    }
+}
+
+fn judge_records<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: &Zone<W>,
+    name: &Name,
+    kind: u16,
+    heard: &Heard,
+    records: &[Record],
+    proofs: &Proofs,
+    sources: &[Record],
+) -> Option<Judged<W>>
+    requires nature { heard.now.nature ≡ specs.Nature.Records }
+    requires bare { records.now ≡ specs.bare heard.now.proofs }
+    requires hold { specs.Hold W-World.settings arrival.now.now zone.now.name zone.now.keys records.now proofs.now }
+    requires plain { specs.Plain W-World.settings arrival.now.now zone.now.name zone.now.keys records.now sources.now }
+    requires made { specs.AreMade zone.now.name sources.now proofs.now }
+    ensures { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+{
+    // Keys need a voucher from above (D4), so `judge_keys` is for those. Nobody signs signatures.
+    if kind == DNSKEY || kind == RRSIG {
+        return None;
+    }
+    let settings = rules.settings();
+    let (owner, its_kind) = subject(name, kind, heard)?;
+    let answers = bare(&heard.records);
+    let set = only(its_kind, &answers);
+    let (_, verdict) = judge_set(&mut budget.checker, &mut budget.hashes, settings, arrival.now(), &zone.keys, proofs, &set, &answers)?;
+    match verdict {
+        Proof::Holds => {
+            let answers = signed(settings, arrival.now(), zone, its_kind, &heard.records);
+            let authority = vouched(rules, arrival, zone, &heard.proofs, records, proofs, sources, &[]);
+            Some(Judged::new(name.copy(), kind, Label::Secure, Nature::Records, answers, authority))
+        }
+        Proof::Open => Some(insecure(name, kind, heard, &owner, its_kind)),
+        Proof::Nothing => None,
+    }
+}
+
+/// The records of this type, and the signatures that may belong to them. Others would only shorten the life of the answer.
+fn signed<W: World>(settings: &Settings, now: u64, zone: &Zone<W>, kind: u16, records: &[Record]) -> Vec<Record>
+    requires { kind ≢ 46 }
+    ensures same { specs.only kind (specs.bare result) ≡ specs.only kind (specs.bare records.now) }
+    ensures all { specs.AreOf kind result }
+    ensures kept {
+        (first : specs.Record) → specs.HasAt (specs.only kind (specs.bare records.now)) 0 first
+        → specs.KeepsAbout settings.now now zone.now.name first records.now result
+    }
+{
+    let mut out = Vec::new();
+    let set = only(kind, &bare(records));
+    if set.is_empty() {
+        return out;
+    }
+    for record in records {
+        if record.kind == kind || is_about(settings, now, zone.name.bytes(), &set[0], record) {
+            out.push(record.copy());
+        }
+    }
+    out
+}
+
+/// The proofs and the SOA record in `start` that are secure themselves, and the signatures of all of them (D13).
+fn vouched<W: World>(
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: &Zone<W>,
+    given: &[Record],
+    records: &[Record],
+    proofs: &Proofs,
+    sources: &[Record],
+    start: &[Record],
+) -> Vec<Record>
+    requires hold { specs.Hold W-World.settings arrival.now.now zone.now.name zone.now.keys records.now proofs.now }
+    requires plain { specs.Plain W-World.settings arrival.now.now zone.now.name zone.now.keys records.now sources.now }
+    requires bare { records.now ≡ specs.bare given.now }
+    requires start { specs.AreSecured W-World.settings W-World.happens start.now }
+    ensures secured { specs.AreSecured W-World.settings W-World.happens result }
+    ensures kept {
+        (i : ℕ) (source : specs.Record) → specs.HasAt sources.now i source
+        → specs.KeepsAbout W-World.settings arrival.now.now zone.now.name source given.now result
+    }
+{
+    let mut out = Vec::new();
+    for record in given {
+        if is_vouched(rules, arrival, zone, record, proofs, sources, start) {
+            out.push(record.copy());
+        }
+    }
+    out
+}
+
+fn is_vouched<W: World>(
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: &Zone<W>,
+    record: &Record,
+    proofs: &Proofs,
+    sources: &[Record],
+    start: &[Record],
+) -> bool
+    ensures data {
+        result ≡ true → record.now.kind ≢ 46
+        → ((i : ℕ) × specs.HasAt start.now i (specs.without_ttl record.now))
+          ⊎ (((i : ℕ) × specs.HasAt sources.now i (specs.without_ttl record.now))
+            × (specs.may_speak W-World.settings proofs.now.zone record.now.owner record.now.kind ≡ true))
+    }
+    ensures signatures {
+        (i : ℕ) (source : specs.Record) → specs.HasAt sources.now i source
+        → specs.is_about W-World.settings arrival.now.now zone.now.name source record.now ≡ true → result ≡ true
+    }
+{
+    let settings = rules.settings();
+    if belongs(settings, arrival.now(), zone.name.bytes(), record, sources) {
+        return true;
+    }
+    if belongs(settings, arrival.now(), zone.name.bytes(), record, start) {
+        return true;
+    }
+    if has(start, record) {
+        return true;
+    }
+    has(sources, record) && settings.may_speak(proofs.zone.bytes(), record.owner.bytes(), record.kind)
+}
+
+/// Whether this may be a signature for one of these records.
+fn belongs(settings: &Settings, now: u64, zone: &[u8], signature: &Record, records: &[Record]) -> bool
+    ensures all {
+        (i : ℕ) (it : specs.Record) → specs.HasAt records.now i it
+        → specs.is_about settings.now now zone.now it signature.now ≡ true → result ≡ true
+    }
+    ensures kind { result ≡ true → signature.now.kind ≡ 46 }
+{
+    for i in 0..records.len() {
+        if is_about(settings, now, zone, &records[i], signature) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_start(records: &[Record]) -> bool {
+    for record in records {
+        if record.kind == SOA {
+            return true;
+        }
+    }
+    false
+}
+
+/// The SOA record, if it is secure.
+fn judge_start<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: &Zone<W>,
+    records: &[Record],
+    proofs: &Proofs,
+) -> Vec<Record>
+    requires bare { records.now ≡ specs.bare records.now }
+    requires hold { specs.Hold W-World.settings arrival.now.now zone.now.name zone.now.keys records.now proofs.now }
+    ensures { specs.AreSecured W-World.settings W-World.happens result }
+{
+    let set = only(SOA, records);
+    match judge_set(&mut budget.checker, &mut budget.hashes, rules.settings(), arrival.now(), &zone.keys, proofs, &set, records) {
+        Some((_, Proof::Holds)) => set,
+        _ => Vec::new(),
+    }
+}
+
+/// Whether one of these records with TTL 0 is this one.
+fn has(records: &[Record], record: &Record) -> bool
+    ensures { result ≡ true → (j : ℕ) × specs.HasAt records.now j (specs.without_ttl record.now) }
+{
+    for i in 0..records.len() {
+        if is_bare(&records[i], record) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_bare(one: &Record, record: &Record) -> bool
+    ensures { result ≡ true → one.now ≡ specs.without_ttl record.now }
+{
+    one.kind == record.kind
+        && one.class == record.class
+        && one.ttl == 0
+        && one.rdata.as_slice() == record.rdata.as_slice()
+        && one.owner.bytes() == record.owner.bytes()
+}
+
+/// Judges the keys of a zone: D4. Without a trust anchor for it, its secure DS records have to vouch for them.
+pub fn judge_keys<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    delegation: Option<&Judged<W>>,
+    name: &Name,
+    heard: &Heard,
+) -> Option<Judged<W>>
+    ensures { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ 48) }
+{
+    let Nature::Records = heard.nature else {
+        return None;
+    };
+    let settings = rules.settings();
+    let zone = owner_of(DNSKEY, &heard.records)?;
+    if !is_same(zone.bytes(), name.bytes()) {
+        return None;
+    }
+    let records = bare(&heard.records);
+    let keys = only(DNSKEY, &records);
+    let found = if has_anchor(settings, zone.bytes()) {
+        anchored(budget, rules, arrival, zone, keys, &records)?
+    } else {
+        delegated(budget, rules, arrival, delegation?, zone, keys, &records)?
+    };
+    let answers = signed(settings, arrival.now(), &found, DNSKEY, &heard.records);
+    Some(Judged::new(name.copy(), DNSKEY, Label::Secure, Nature::Records, answers, Vec::new()))
+}
+
+fn anchored<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    zone: Name,
+    keys: Vec<Record>,
+    signatures: &[Record],
+) -> Option<Zone<W>>
+    requires { specs.StartsWith zone keys }
+    ensures {
+        (it : _) → result ≡ Some it
+        → (it.name ≡ zone) × (it.keys ≡ keys)
+          × specs.SignThemselves W-World.settings arrival.now.now zone keys signatures.now
+    }
+{
+    let settings = rules.settings();
+    keys_hold::<Standard>(&mut budget.checker, settings, arrival.now(), zone.bytes(), &settings.anchors, &keys, signatures)?;
+    Some(Zone::new(zone, keys))
+}
+
+fn delegated<W: World>(
+    budget: &mut Budget,
+    rules: &Rules<W>,
+    arrival: &Arrival<W>,
+    delegation: &Judged<W>,
+    zone: Name,
+    keys: Vec<Record>,
+    signatures: &[Record],
+) -> Option<Zone<W>>
+    requires starts { specs.StartsWith zone keys }
+    requires free { specs.has_anchor W-World.settings zone ≡ false }
+    ensures {
+        (it : _) → result ≡ Some it
+        → (it.name ≡ zone) × (it.keys ≡ keys)
+          × specs.SignThemselves W-World.settings arrival.now.now zone keys signatures.now
+    }
+{
+    if delegation.kind != DS {
+        return None;
+    }
+    let (Label::Secure, Nature::Records) = (delegation.label, delegation.nature) else {
+        return None;
+    };
+    let set = only(DS, &bare(&delegation.answers));
+    if !is_same(set.first()?.owner.bytes(), zone.bytes()) {
+        return None;
+    }
+    keys_hold::<Standard>(&mut budget.checker, rules.settings(), arrival.now(), zone.bytes(), &set, &keys, signatures)?;
+    Some(Zone::new(zone, keys))
+}

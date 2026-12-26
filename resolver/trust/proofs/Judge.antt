@@ -1,0 +1,560 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Judge {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.trust.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.cache.specs.Cache use fresh
+from Rattle.cache.specs.Life use lifetime
+from Rattle.cache.types use MissingName, MissingType, Records, Secure, item-Nature as Nature
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.crypto.specs.Checks use standard
+from Rattle.dnssec.specs.Chain use IsPlain
+from Rattle.dnssec.specs.Judge use NameMissing, Suits, TypeMissing, anchored, any_known, found
+from Rattle.dnssec.specs.Signatures use is_about, is_set
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Lemmas.Above use same_means
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Tree use is_same, is_within
+from Rattle.trust.crate.proofs.Entries use bare_ttl, local_right, right_ttl
+from Rattle.trust.crate.proofs.Lists use
+    Has, all_but_one, at_same, bare_twice, both_same, each_pushed, only_dropped, only_kept, same_text
+from Rattle.trust.crate.proofs.Rules use
+    about_is_signature, below_delegation, ds_backed, free_is_unsecured, is_delegation, keys_right, keys_same,
+    keys_sign, name_right, none_supported, only_suits, open_name_unsecured, open_set_unsecured, open_type_unsecured,
+    picked_secured, records_right, set_is_secure, sets_same, signature_is_unsecured, source_secured, starts_zone,
+    type_right, zone_evidence
+from Rattle.trust.specs.Records use AreOf, StartsWith, bare, only, without_ttl
+from Rattle.trust.specs.Right use
+    Answers, AreSecured, Hold, IsCut, IsRight, IsSecured, IsZone, KeepsAbout, Plain, SignThemselves, Unsecured,
+    claimed
+from native.Bool use eqb-eq-true_iff
+from std.Bool use false, true
+from std.List use [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
+
+-- ---- Small tests
+
+pub judge-is_bare-returns : needs.judge-is_bare-returns-goal
+judge-is_bare-returns known is =
+    let one = known.args.one.now in
+    let it = known.args.record.now in
+    elim known.after-if-kind-kind.branch [
+      | inl way ↦
+          let text = same_text way.as_slice.ensures.value way.as_slice-then-ttl-eq0.ensures.value way.eq.ensures.value
+            way.if-eq.is in
+          let owner = same_text way.bytes.ensures.same way.bytes-then-eq.ensures.same way.eq-then-eq.ensures.value
+            way.if-eq-then-eq.is in
+          λ i. record {
+            owner = owner i; kind = way.if-kind-kind.is i; class = way.if-class-class.is i; ttl = way.if-ttl-eq0.is i;
+            rdata = text i;
+          }
+      | inr way ↦ absurd (cc only (is, way.value-is))
+    ]
+
+pub judge-belongs-loop-i-init : needs.judge-belongs-loop-i-init-goal
+judge-belongs-loop-i-init known n it below = absurd (omega below)
+
+pub judge-belongs-loop-i-preserved : needs.judge-belongs-loop-i-preserved-goal
+judge-belongs-loop-i-preserved known n it below at =
+    let which : (n < known.loop-i.i) ⊎ (n ≡ known.loop-i.i) = omega (below, known.loop-i-test.is, known.len.range) in
+    elim which [
+      | inl before ↦ known.loop-i.invariant n it before at
+      | inr same ↦
+          let one = at_same {list = known.args.records.now} known.element-records.is
+            (subst (λ m. HasAt known.args.records.now m it) same at) in
+          subst (λ r. is_about known.args.settings.now known.args.now known.args.zone.now r known.args.signature.now ≡ false) one
+            (sym known.is_about.ensures.value ∙ known.if-is_about.is)
+    ]
+
+pub judge-belongs-returns-clause-all : needs.judge-belongs-returns-clause-all-goal
+judge-belongs-returns-clause-all known n it at about =
+    let none_is = known.loop-i.invariant n it
+      (omega (at_bound known.args.records.now n {x = it} at, known.loop-i-test.is, known.len.ensures.value)) at in
+    absurd (cc only (about, none_is))
+
+-- ---- What was said
+
+pub judge-owner_of-returns : needs.judge-owner_of-returns-goal
+judge-owner_of-returns known owner is =
+    let set : known.only-set.result ≡ only known.args.kind (bare known.args.records.now) =
+      known.only-set.ensures.value ∙ ap (only known.args.kind) (known.deref.ensures.value ∙ known.bare.ensures.value) in
+    let whole = subst (λ l. is_set l ≡ true) (known.deref-2.ensures.value ∙ set) (sym known.is_set.ensures.value ∙ known.if-not-is_set.is) in
+    let at : HasAt (only known.args.kind (bare known.args.records.now)) 0 known.in_ok-first.field-0.now =
+      subst (λ l. HasAt l 0 known.in_ok-first.field-0.now) (known.deref-3.ensures.value ∙ set)
+        (rw known.in_ok-first.is at known.first.ensures.value).1 in
+    let mine : known.in_ok-first.field-0.now.owner ≡ owner = sym known.copy.ensures.value ∙ cc only is in
+    subst (λ o. Suits (found (only known.args.kind (bare known.args.records.now))) o known.args.kind
+        × StartsWith o (only known.args.kind (bare known.args.records.now))) mine (only_suits whole at)
+
+pub judge-subject-returns-in_default : needs.judge-subject-returns-in_default-goal
+judge-subject-returns-in_default known it is =
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let records = known.args.heard.now.records in
+    let same : (name, kind) ≡ it = ap (λ n. (n, kind)) (sym known.copy.ensures.value) ∙ cc only is in
+    let suits : Suits (claimed known.args.heard.now.nature kind records) name kind = elim known.in_default.is [
+      | inl type ↦ subst (λ n. Suits (claimed n kind records) name kind) (sym type.is) tt
+      | inr missing ↦ subst (λ n. Suits (claimed n kind records) name kind) (sym missing.is) tt
+    ] in
+    subst (λ it. Answers name kind it.0 it.1 × (known.args.heard.now.nature ≢ Records → it.1 ≡ kind)
+        × Suits (claimed known.args.heard.now.nature it.1 records) it.0 it.1) same
+      (inl ((same_means name name).1 refl, refl), λ _. refl, suits)
+
+pub judge-subject-returns-in-Some : needs.judge-subject-returns-in-Some-goal
+judge-subject-returns-in-Some known it is =
+    let name = known.args.name.now in
+    let owner = known.in-Some.field-0 in
+    let records = known.args.heard.now.records in
+    let nature = known.in-Records.is in
+    let same : (owner, 39) ≡ it = cc only is in
+    let suits : Suits (claimed Records 39 records) owner 39 =
+      subst (λ l. Suits (claimed Records 39 l) owner 39) known.deref.ensures.value
+        (known.owner_of.ensures.value owner known.in-Some.is).0 in
+    let inside : is_within name owner ≡ true =
+      transport (λ i. is_within (known.bytes.ensures.same i) (known.bytes-in-Some.ensures.same i) ≡ true)
+        (sym known.is_within.ensures.value ∙ known.if-not-is_within.is) in
+    let below : is_same name owner ≡ false =
+      transport (λ i. is_same (known.bytes-else-not-is_within.ensures.same i)
+        (known.bytes-else-not-is_within-2.ensures.same i) ≡ false)
+        (sym known.is_same.ensures.value ∙ known.if-is_same.is) in
+    subst (λ it. Answers name known.args.kind it.0 it.1 × (known.args.heard.now.nature ≢ Records → it.1 ≡ known.args.kind)
+        × Suits (claimed known.args.heard.now.nature it.1 records) it.0 it.1) same
+      (inr (known.if-kind-eq5.is, refl, name, (same_means name name).1 refl, inside, below), (λ isnt. absurd (isnt nature)),
+        subst (λ n. Suits (claimed n 39 records) owner 39) (sym nature) suits)
+
+pub judge-judge_free-insecure-requires-clause-reason : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_free-insecure-requires-clause-reason-goal
+judge-judge_free-insecure-requires-clause-reason W known =
+    let (_, _, suits) = known.subject-owner.ensures.value known.in_ok-owner.field-0 known.in_ok-owner.is in
+    elim known.not-then-not-is_signature.branch [
+      | inl way ↦
+          elim known.match-nature.branch [
+            | inl records ↦
+                let its_kind : known.in_ok-owner.field-0.1 ≡ 46 =
+                  (eqb-eq-true_iff known.in_ok-owner.field-0.1 46).0
+                    (sym records.is_signature.is ∙ sym records.is_signature-is ∙ way.if-not-is_signature.is) in
+                signature_is_unsecured records.in-Records.is its_kind suits
+            | inr others ↦ absurd (cc only (way.if-not-is_signature.is, others.is_signature-is))
+          ]
+      | inr way ↦ free_is_unsecured (way.is_free.ensures.value way.if-not-is_free.is) suits
+    ]
+
+-- ---- What is kept of an answer
+
+pub judge-signed-loop-record-init : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-signed-loop-record-init-goal
+judge-signed-loop-record-init W known =
+    let iter : known.into_iter.result ≡ known.args.records.now = known.into_iter.ensures.value in
+    let kind = known.args.kind in
+    let empty = known.new-out.ensures.value in
+    (λ i. only kind (bare (sym empty i)) ++ only kind (bare (sym iter i)),
+      λ i it at. absurd (cc only (subst (λ l. HasAt l i it) empty at)),
+      λ first _ i signature there _.
+        (i, subst (λ o. HasAt (bare o ++ bare known.into_iter.result) i signature) (sym empty)
+          (subst (λ l. HasAt (bare l) i signature) (sym iter) there)))
+
+pub judge-signed-loop-record-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-signed-loop-record-preserved-goal
+judge-signed-loop-record-preserved W known =
+    let all = bare known.args.records.now in
+    let kind = known.args.kind in
+    let next = known.in-Some.field-0.now in
+    let out = known.loop-record.out in
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (same, of_kind, keeps) = known.loop-record.invariant in
+    elim known.after-if-kind-kind.branch [
+      | inl way ↦
+          let added : known.after-if-kind-kind.out ≡ out ++ [ next ] =
+            way.out-is ∙ way.push.ensures.value ∙ ap (λ x. out ++ [ x ]) way.copy.ensures.value in
+          (only_kept left same added,
+            each_pushed (λ it. it.kind ≢ 46 → it.kind ≡ kind) added of_kind (elim way.after-if-kind-kind-2.branch [
+              | inl here ↦ λ _. here.if-kind-kind.is
+              | inr other ↦ λ isnt. absurd (isnt (about_is_signature known.args.settings.now known.args.now
+                  other.bytes.result.now other.element-value.value next (sym other.is_about.ensures.value ∙ other.if-is_about.is)))
+            ]),
+            λ first at i signature there about.
+              subst (λ l. Has l signature) (both_same left added) (keeps first at i signature there about))
+      | inr way ↦
+          (subst (λ o. only kind all ≡ only kind (bare o) ++ only kind (bare known.borrow-next.new)) (sym way.out-is)
+              (only_dropped left same way.if-kind-kind.is),
+            subst (AreOf kind) (sym way.out-is) of_kind,
+            λ first at i signature there about.
+              subst (λ o. Has (bare o ++ bare known.borrow-next.new) signature) (sym way.out-is)
+                (elim (all_but_one left (keeps first at i signature there about)) [
+                  | inl is ↦
+                      let one : way.element-value.value ≡ first =
+                        at_same {list = only kind all} {n = 0}
+                          (subst (λ l. HasAt l 0 way.element-value.value) (way.deref-else-kind-kind.ensures.value
+                              ∙ known.only-set.ensures.value
+                              ∙ ap (only kind) (known.deref.ensures.value ∙ known.bare.ensures.value)) way.element-value.is) at in
+                      let none : is_about known.args.settings.now known.args.now known.args.zone.now.name first signature ≡ false =
+                        subst (λ s. is_about known.args.settings.now known.args.now known.args.zone.now.name first s ≡ false) is
+                          (subst (λ f. is_about known.args.settings.now known.args.now known.args.zone.now.name f next ≡ false) one
+                            (subst (λ z. is_about known.args.settings.now known.args.now z way.element-value.value next ≡ false)
+                              way.bytes.ensures.same (sym way.is_about.ensures.value ∙ way.if-is_about.is))) in
+                      absurd (cc only (about, none))
+                  | inr further ↦ further
+                ]))
+    ]
+
+pub judge-signed-returns-clause-same : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-signed-returns-clause-same-goal
+judge-signed-returns-clause-same W known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let kind = known.args.kind in
+    sym (known.loop-record.invariant.0 ∙ ap (λ l. only kind (bare known.loop-record.out) ++ only kind (bare l)) none_left
+      ∙ append-nil (only kind (bare known.loop-record.out)))
+
+pub judge-signed-returns-clause-kept : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-signed-returns-clause-kept-goal
+judge-signed-returns-clause-kept W known first at i signature there about =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    subst (λ l. Has l signature) (append-nil (bare known.loop-record.out))
+      (subst (λ l. Has (bare known.loop-record.out ++ bare l) signature) none_left
+        (known.loop-record.invariant.2 first at i signature there about))
+
+-- ---- Which proofs are kept
+
+pub judge-vouched-loop-record-init : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-vouched-loop-record-init-goal
+judge-vouched-loop-record-init W known =
+    let iter : known.into_iter.result ≡ known.args.given.now = known.into_iter.ensures.value in
+    let empty = known.new-out.ensures.value in
+    (λ i it at. absurd (cc only (subst (λ l. HasAt l i it) empty at)),
+      λ _ source _ i signature there _.
+        (i, subst (λ o. HasAt (bare o ++ bare known.into_iter.result) i signature) (sym empty)
+          (subst (λ l. HasAt (bare l) i signature) (sym iter) there)))
+
+pub judge-vouched-loop-record-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-vouched-loop-record-preserved-goal
+judge-vouched-loop-record-preserved W known =
+    let settings = W.W-World.settings in
+    let next = known.in-Some.field-0.now in
+    let out = known.loop-record.out in
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (secured, keeps) = known.loop-record.invariant in
+    elim known.if-is_vouched.branch [
+      | inl way ↦
+          let added : known.if-is_vouched.out ≡ out ++ [ next ] =
+            way.out-is ∙ way.push.ensures.value ∙ ap (λ x. out ++ [ x ]) way.copy.ensures.value in
+          (each_pushed (λ it. it.kind ≢ 46 → IsSecured settings W.W-World.happens it) added secured
+              (λ isnt. elim (known.is_vouched.ensures.data way.if-is_vouched.is isnt) [
+                | inl (i, started) ↦ known.requires.start i (without_ttl next) started isnt
+                | inr ((i, there), speaks) ↦ 
+                    let hold = known.requires.hold in
+                    let (_, plain, _) = known.requires.plain i (without_ttl next) there in
+                    let evidence = zone_evidence {records = known.args.records.now} known.ranges.zone-invariant.right
+                      known.ranges.arrival-invariant.happened hold in
+                    let (others, secure) = source_secured evidence speaks
+                      (subst (λ z. IsPlain standard settings known.args.arrival.now.now z known.args.zone.now.keys
+                        known.args.records.now (without_ttl next)) (sym hold.0) plain) in
+                    (without_ttl next ∷ others, 0, refl, (next.owner, next.kind, secure))
+              ]),
+            λ i source at n signature there about.
+              subst (λ l. Has l signature) (both_same left added) (keeps i source at n signature there about))
+      | inr way ↦
+          (subst (AreSecured settings W.W-World.happens) (sym way.out-is) secured,
+            λ i source at n signature there about.
+              subst (λ o. Has (bare o ++ bare known.borrow-next.new) signature) (sym way.out-is)
+                (elim (all_but_one left (keeps i source at n signature there about)) [
+                  | inl is ↦
+                      let yes = known.is_vouched.ensures.signatures i source at
+                        (subst (λ s. is_about settings known.args.arrival.now.now known.args.zone.now.name source s ≡ true) (sym is) about) in
+                      absurd (cc only (yes, way.if-is_vouched.is))
+                  | inr further ↦ further
+                ]))
+    ]
+
+pub judge-vouched-returns-clause-kept : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-vouched-returns-clause-kept-goal
+judge-vouched-returns-clause-kept W known i source at n signature there about =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    subst (λ l. Has l signature) (append-nil (bare known.loop-record.out))
+      (subst (λ l. Has (bare known.loop-record.out ++ bare l) signature) none_left
+        (known.loop-record.invariant.1 i source at n signature there about))
+
+-- ---- Missing data
+
+pub judge-judge_missing-judge_start-start-requires-clause-bare : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_missing-judge_start-start-requires-clause-bare-goal
+judge-judge_missing-judge_start-start-requires-clause-bare W known =
+    known.requires.bare ∙ sym (bare_twice known.args.heard.now.proofs) ∙ ap bare (sym known.requires.bare)
+
+pub judge-judge_start-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_start-returns-goal
+judge-judge_start-returns W known = 
+    let settings = known.settings.ensures.value in
+    elim known.after-match-judge_set.branch [
+      | inl way ↦
+          let set = known.only-set.ensures.value in
+          let holds = known.judge_set.ensures.right way.in-Some.field-0.0 way.in-Some.field-0.1 way.in-Some.is in
+          let evidence = zone_evidence {records = known.args.records.now} known.ranges.zone-invariant.right
+            known.ranges.arrival-invariant.happened known.requires.hold in
+          subst (AreSecured W.W-World.settings W.W-World.happens) (sym (way.value-is ∙ set))
+            (picked_secured known.requires.bare (set_is_secure (only 6 known.args.records.now) evidence
+              (sets_same settings known.now.ensures.same known.deref.ensures.value (known.deref-2.ensures.value ∙ set) refl
+                way.in-Holds.is holds)))
+      | inr way ↦
+          λ i it at. absurd (cc only (subst (λ l. HasAt l i it) (way.value-is ∙ way.new.ensures.value) at))
+    ]
+
+pub judge-judge_missing-new-in-Holds-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_missing-new-in-Holds-requires-goal
+judge-judge_missing-new-in-Holds-requires W known = 
+    let settings = W.W-World.settings in
+    let happens = W.W-World.happens in
+    let args = known.args in
+    let given = args.heard.now.proofs in
+    let name = args.name.now in
+    let authority = known.vouched-authority.result in
+    let hold : Hold settings args.arrival.now.now args.zone.now.name args.zone.now.keys (bare given) args.proofs.now =
+      subst (λ l. Hold settings args.arrival.now.now args.zone.now.name args.zone.now.keys l args.proofs.now)
+        known.requires.bare known.requires.hold in
+    let plain = subst (λ l. Plain settings args.arrival.now.now args.zone.now.name args.zone.now.keys l args.sources.now)
+      known.requires.bare known.requires.plain in
+    let keeps = subst (λ l. (i : ℕ) (source : Record) → HasAt args.sources.now i source
+        → KeepsAbout settings args.arrival.now.now args.zone.now.name source l authority)
+      known.deref.ensures.value known.vouched-authority.ensures.kept in
+    let secured = known.vouched-authority.ensures.secured in
+    let nothing_else : (nature : Nature) → args.heard.now.nature ≡ nature
+        → IsRight settings happens Secure nature name args.kind [] authority
+        → IsRight settings happens Secure args.heard.now.nature known.copy.result args.kind known.new.result authority =
+      λ nature is.
+        transport (λ i. IsRight settings happens Secure (sym is i) (sym known.copy.ensures.value i) args.kind
+          (sym known.new.ensures.value i) authority) in
+    elim known.match-nature.branch [
+      | inl way ↦
+          let holds = sym way.verdict-is ∙ known.in-Holds.is in
+          nothing_else MissingName way.in-MissingName.is
+            (name_right known.ranges.zone-invariant.right known.ranges.arrival-invariant.happened hold plain
+              known.requires.made keeps secured
+              (transport (λ i. NameMissing standard (known.settings-settings.ensures.value i) args.proofs.now name args.kind (holds i))
+                (way.judge_name-verdict.ensures.value λ is. absurd (cc only (is, holds)))))
+      | inr (inl way) ↦
+          let holds = sym way.verdict-is ∙ known.in-Holds.is in
+          nothing_else MissingType way.in-MissingType.is
+            (type_right known.ranges.zone-invariant.right known.ranges.arrival-invariant.happened hold plain
+              known.requires.made keeps secured
+              (transport (λ i. TypeMissing standard (known.settings-settings.ensures.value i) args.proofs.now name args.kind (holds i))
+                (way.judge_type-verdict.ensures.value λ is. absurd (cc only (is, holds)))))
+      | inr (inr way) ↦ absurd (cc only (way.verdict-is, known.in-Holds.is))
+    ]
+
+pub judge-judge_missing-insecure-requires-clause-reason : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_missing-insecure-requires-clause-reason-goal
+judge-judge_missing-insecure-requires-clause-reason W known = 
+    let settings = W.W-World.settings in
+    let args = known.args in
+    let name = args.name.now in
+    let evidence = zone_evidence {records = args.records.now} known.ranges.zone-invariant.right
+      known.ranges.arrival-invariant.happened known.requires.hold in
+    let Goal : Nature → Type 0 = λ nature.
+      Unsecured settings W.W-World.happens (claimed nature args.kind args.heard.now.records) name args.kind in
+    elim known.match-nature.branch [
+      | inl way ↦
+          let opts = sym way.verdict-is ∙ known.in-Open.is in
+          subst Goal (sym way.in-MissingName.is) (open_name_unsecured evidence
+            (transport (λ i. NameMissing standard (known.settings-settings.ensures.value i) args.proofs.now name args.kind (opts i))
+              (way.judge_name-verdict.ensures.value λ is. absurd (cc only (is, opts)))))
+      | inr (inl way) ↦
+          let opts = sym way.verdict-is ∙ known.in-Open.is in
+          subst Goal (sym way.in-MissingType.is) (open_type_unsecured evidence
+            (transport (λ i. TypeMissing standard (known.settings-settings.ensures.value i) args.proofs.now name args.kind (opts i))
+              (way.judge_type-verdict.ensures.value λ is. absurd (cc only (is, opts)))))
+      | inr (inr way) ↦ absurd (cc only (way.verdict-is, known.in-Open.is))
+    ]
+
+pub judge-judge_missing-insecure-requires-clause-about : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_missing-insecure-requires-clause-about-goal
+judge-judge_missing-insecure-requires-clause-about W known =
+    (inl ((same_means known.args.name.now known.args.name.now).1 refl, refl), λ _. refl)
+
+-- ---- Records
+
+pub judge-judge_records-insecure-requires-clause-reason : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_records-insecure-requires-clause-reason-goal
+judge-judge_records-insecure-requires-clause-reason W known =
+    let settings = W.W-World.settings in
+    let args = known.args in
+    let records = args.heard.now.records in
+    let owner = known.in_ok-owner.field-0.0 in
+    let its_kind = known.in_ok-owner.field-0.1 in
+    let nature = known.requires.nature in
+    let evidence = zone_evidence {records = args.records.now} known.ranges.zone-invariant.right
+      known.ranges.arrival-invariant.happened known.requires.hold in
+    let (_, _, suits) = known.subject-owner.ensures.value known.in_ok-owner.field-0 known.in_ok-owner.is in
+    let answers = known.bare-answers.ensures.value ∙ ap bare known.deref.ensures.value in
+    let set = known.deref-4.ensures.value ∙ known.only-set.ensures.value
+      ∙ ap (only its_kind) (known.deref-2.ensures.value ∙ answers) in
+    let holds = known.judge_set-verdict.ensures.right known.in_ok-verdict.field-0.0 known.in_ok-verdict.field-0.1
+      known.in_ok-verdict.is in
+    subst (λ n. Unsecured settings W.W-World.happens (claimed n its_kind records) owner its_kind) (sym nature)
+      (open_set_unsecured evidence (only its_kind (bare records))
+        (subst (λ n. Suits (claimed n its_kind records) owner its_kind) nature suits)
+        (sets_same known.settings-settings.ensures.value known.now.ensures.same known.deref-3.ensures.value set refl
+          known.in-Open.is holds))
+
+pub judge-judge_records-new-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_records-new-requires-goal
+judge-judge_records-new-requires W known =
+    let settings = W.W-World.settings in
+    let happens = W.W-World.happens in
+    let args = known.args in
+    let records = args.heard.now.records in
+    let given = args.heard.now.proofs in
+    let now = args.arrival.now.now in
+    let zone = args.zone.now.name in
+    let owner = known.in_ok-owner.field-0.0 in
+    let its_kind = known.in_ok-owner.field-0.1 in
+    let nature = known.requires.nature in
+    let hold : Hold settings now zone args.zone.now.keys (bare given) args.proofs.now =
+      subst (λ l. Hold settings now zone args.zone.now.keys l args.proofs.now) known.requires.bare known.requires.hold in
+    let plain = subst (λ l. Plain settings now zone args.zone.now.keys l args.sources.now)
+      known.requires.bare known.requires.plain in
+    let keeps = subst (λ l. (i : ℕ) (source : Record) → HasAt args.sources.now i source
+        → KeepsAbout settings now zone source l known.vouched-authority.result)
+      known.deref-in-Holds-2.ensures.value known.vouched-authority.ensures.kept in
+    let (answered, _, suits) = known.subject-owner.ensures.value known.in_ok-owner.field-0 known.in_ok-owner.is in
+    let answers = known.bare-answers.ensures.value ∙ ap bare known.deref.ensures.value in
+    let set = known.deref-4.ensures.value ∙ known.only-set.ensures.value
+      ∙ ap (only its_kind) (known.deref-2.ensures.value ∙ answers) in
+    let holds = known.judge_set-verdict.ensures.right known.in_ok-verdict.field-0.0 known.in_ok-verdict.field-0.1
+      known.in_ok-verdict.is in
+    let left = transport (λ i. (first : Record) → HasAt (only its_kind (bare (known.deref-in-Holds.ensures.value i))) 0 first
+        → KeepsAbout (known.settings-settings.ensures.value i) (known.now-in-Holds.ensures.same i) zone first
+          (known.deref-in-Holds.ensures.value i) known.signed-answers.result) known.signed-answers.ensures.kept in
+    subst (λ n. IsRight settings happens Secure Nature.Records n args.kind known.signed-answers.result known.vouched-authority.result)
+      (sym known.copy.ensures.value)
+      (records_right known.ranges.zone-invariant.right known.ranges.arrival-invariant.happened hold plain
+        known.requires.made keeps answered known.if-kind-eq48.is
+        (subst (λ n. Suits (claimed n its_kind records) owner its_kind) nature suits)
+        (known.signed-answers.ensures.same ∙ ap (λ l. only its_kind (bare l)) known.deref-in-Holds.ensures.value)
+        known.signed-answers.ensures.all left
+        (sets_same known.settings-settings.ensures.value known.now.ensures.same known.deref-3.ensures.value set
+          (known.deref-5.ensures.value ∙ answers) known.in-Holds.is holds)
+        known.vouched-authority.ensures.secured)
+
+-- ---- Keys
+
+pub judge-anchored-new-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-anchored-new-requires-goal
+judge-anchored-new-requires W known =
+    let settings = known.settings-settings.ensures.value in
+    let holds = keys_same settings known.now.ensures.same known.bytes.ensures.same
+      (known.deref.ensures.value ∙ ap (λ s. s.anchors) settings) known.deref-2.ensures.value
+      (known.keys_hold.ensures.right known.in_ok-keys_hold.field-0 known.in_ok-keys_hold.is) in
+    starts_zone known.requires
+      (anchored known.args.arrival.now.now known.args.signatures.now known.in_ok-keys_hold.field-0
+        known.ranges.arrival-invariant.happened holds)
+
+pub judge-anchored-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-anchored-returns-goal
+judge-anchored-returns W known it is =
+    let settings = known.settings-settings.ensures.value in
+    let holds = keys_same settings known.now.ensures.same known.bytes.ensures.same
+      (known.deref.ensures.value ∙ ap (λ s. s.anchors) settings) known.deref-2.ensures.value
+      (known.keys_hold.ensures.right known.in_ok-keys_hold.field-0 known.in_ok-keys_hold.is) in
+    let same : known.new.result ≡ it = cc only is in
+    (ap (λ z. z.name) (sym same) ∙ known.new.ensures.value.0, ap (λ z. z.keys) (sym same) ∙ known.new.ensures.value.1,
+      keys_sign known.args.keys known.requires holds)
+
+pub judge-delegated-new-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-delegated-new-requires-goal
+judge-delegated-new-requires W known =
+    let settings = W.W-World.settings in
+    let delegation = known.args.delegation.now in
+    let zone = known.args.zone in
+    let set = only 43 (bare delegation.answers) in
+    let is_set : known.only-set.result ≡ set =
+      known.only-set.ensures.value ∙ ap (only 43) (known.deref-2.ensures.value ∙ known.bare.ensures.value
+        ∙ ap bare known.deref.ensures.value) in
+    let holds = keys_same known.settings.ensures.value known.now.ensures.same known.bytes-3.ensures.same
+      (known.deref-4.ensures.value ∙ is_set) known.deref-5.ensures.value
+      (known.keys_hold.ensures.right known.in_ok-keys_hold.field-0 known.in_ok-keys_hold.is) in
+    let (owner, suits, backed) = ds_backed (transport (λ i. IsRight settings W.W-World.happens (known.in-Secure.is i)
+        (known.in-Records.is i) delegation.name (known.if-kind-ne43.is i) delegation.answers delegation.authority)
+      known.ranges.delegation-invariant.right) in
+    let at : HasAt set 0 known.in_ok-first.field-0.now =
+      subst (λ l. HasAt l 0 known.in_ok-first.field-0.now) (known.deref-3.ensures.value ∙ is_set)
+        (rw known.in_ok-first.is at known.first.ensures.value).1 in
+    let above = transport (λ i. is_same (known.bytes.ensures.same i) (known.bytes-2.ensures.same i) ≡ true)
+      (sym known.is_same.ensures.value ∙ known.if-not-is_same.is) in
+    starts_zone known.requires.starts
+      (below_delegation backed (is_delegation set at suits above) known.requires.free known.ranges.arrival-invariant.happened holds)
+
+pub judge-delegated-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-delegated-returns-goal
+judge-delegated-returns W known it is =
+    let set = known.only-set.result in
+    let holds = keys_same {vouchers' = set} known.settings.ensures.value known.now.ensures.same known.bytes-3.ensures.same
+      known.deref-4.ensures.value known.deref-5.ensures.value
+      (known.keys_hold.ensures.right known.in_ok-keys_hold.field-0 known.in_ok-keys_hold.is) in
+    let same : known.new.result ≡ it = cc only is in
+    (ap (λ z. z.name) (sym same) ∙ known.new.ensures.value.0, ap (λ z. z.keys) (sym same) ∙ known.new.ensures.value.1,
+      keys_sign known.args.keys known.requires.starts holds)
+
+pub judge-judge_keys-new-2-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_keys-new-2-requires-goal
+judge-judge_keys-new-2-requires W known =
+    let settings = W.W-World.settings in
+    let happens = W.W-World.happens in
+    let args = known.args in
+    let records = args.heard.now.records in
+    let now = args.arrival.now.now in
+    let zone = known.in_ok-zone.field-0 in
+    let its = known.if-has_anchor.found in
+    let keys = only 48 (bare records) in
+    let is_keys : known.only-keys.result ≡ keys =
+      known.only-keys.ensures.value ∙ ap (only 48) (known.deref-3.ensures.value ∙ known.bare-records.ensures.value
+        ∙ ap bare known.deref-2.ensures.value) in
+    let (its_set, _) = known.owner_of-zone.ensures.value zone known.in_ok-zone.is in
+    let same = transport (λ i. is_same (known.bytes.ensures.same i) (known.bytes-2.ensures.same i) ≡ true)
+      (sym known.is_same.ensures.value ∙ known.if-not-is_same.is) in
+    let (named, holds_keys, signs) : (its.name ≡ zone) × (its.keys ≡ known.only-keys.result)
+        × SignThemselves settings now zone known.only-keys.result (bare records) =
+      elim known.if-has_anchor.branch [
+        | inl way ↦
+            let (n, k, signs) = way.anchored-found.ensures.value way.in_ok-found.field-0 way.in_ok-found.is in
+            (ap (λ z. z.name) way.found-is ∙ n, ap (λ z. z.keys) way.found-is ∙ k,
+              subst (SignThemselves settings now zone known.only-keys.result)
+                (way.deref-then-has_anchor.ensures.value ∙ known.bare-records.ensures.value ∙ ap bare known.deref-2.ensures.value)
+                signs)
+        | inr way ↦
+            let (n, k, signs) = way.delegated-found.ensures.value way.in_ok-found-2.field-0 way.in_ok-found-2.is in
+            (ap (λ z. z.name) way.found-is ∙ n, ap (λ z. z.keys) way.found-is ∙ k,
+              subst (SignThemselves settings now zone known.only-keys.result)
+                (way.deref-else-has_anchor.ensures.value ∙ known.bare-records.ensures.value ∙ ap bare known.deref-2.ensures.value)
+                signs)
+      ] in
+    let the_zone : IsZone settings happens zone keys =
+      transport (λ i. IsZone settings happens (named i) ((holds_keys ∙ is_keys) i)) known.ranges-if-has_anchor.found-invariant.right in
+    let left = transport (λ i. (first : Record) → HasAt (only 48 (bare (known.deref-4.ensures.value i))) 0 first
+        → KeepsAbout (known.settings-settings.ensures.value i) (known.now.ensures.same i) (named i) first
+          (known.deref-4.ensures.value i) known.signed-answers.result) known.signed-answers.ensures.kept in
+    transport (λ i. IsRight settings happens Secure Nature.Records (sym known.copy.ensures.value i) 48
+        known.signed-answers.result (sym known.new.ensures.value i))
+      (keys_right known.ranges.arrival-invariant.happened same
+        (subst (λ l. Suits (found (only 48 (bare l))) zone 48) known.deref.ensures.value its_set)
+        (known.signed-answers.ensures.same ∙ ap (λ l. only 48 (bare l)) known.deref-4.ensures.value)
+        known.signed-answers.ensures.all left the_zone (subst (λ l. SignThemselves settings now zone l (bare records)) is_keys signs))
+
+pub judged-impl-Judged-W-local-new-2-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judged-impl-Judged-W-local-new-2-requires-goal
+judged-impl-Judged-W-local-new-2-requires W known =
+    local_right known.args.nature (known.args.name, (same_means known.args.name known.args.name).1 refl, λ none_is.
+      absurd (cc only (none_is, known.special.ensures.value, known.bytes.ensures.same, known.is_none.ensures.value, known.if-is_none.is)))
+
+pub judged-impl-Judged-W-fresh-new-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judged-impl-Judged-W-fresh-new-requires-goal
+unfolding fresh
+judged-impl-Judged-W-fresh-new-requires W known =
+    let it = known.args.self in
+    let life = lifetime known.args.now it.label it.nature it.answers it.authority in
+    subst (λ given. IsRight W.W-World.settings W.W-World.happens given.label given.nature it.name it.kind given.answers given.authority)
+      (sym known.fresh-label.ensures.value)
+      (right_ttl it.label it.nature (bare_ttl life it.answers) (bare_ttl life it.authority) known.ranges.self-invariant.right)
+
+pub zone-impl-Cut-W-of-new-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.zone-impl-Cut-W-of-new-requires-goal
+zone-impl-Cut-W-of-new-requires W known =
+    let found = known.args.found.now in
+    let set : known.only-set.result ≡ only 43 (bare found.answers) =
+      known.only-set.ensures.value ∙ ap (only 43) (known.deref-2.ensures.value ∙ known.bare.ensures.value
+        ∙ ap bare known.deref.ensures.value) in
+    let right : IsRight W.W-World.settings W.W-World.happens Secure Nature.Records found.name 43 found.answers found.authority =
+      transport (λ i. IsRight W.W-World.settings W.W-World.happens (known.in-Secure.is i) (known.in-Records.is i) found.name
+        (known.if-kind-ne43.is i) found.answers found.authority) known.ranges.found-invariant.right in
+    let at : HasAt (only 43 (bare found.answers)) 0 known.in_ok-first.field-0.now =
+      subst (λ l. HasAt l 0 known.in_ok-first.field-0.now) (known.deref-4.ensures.value ∙ set)
+        (rw known.in_ok-first.is at known.first.ensures.value).1 in
+    let none_known : any_known W.W-World.settings (only 43 (bare found.answers)) ≡ false =
+      transport (λ i. any_known (known.settings.ensures.value i) ((known.deref-3.ensures.value ∙ set) i) ≡ false)
+        (sym known.any_known.ensures.value ∙ known.if-any_known.is) in
+    subst (IsCut W.W-World.settings W.W-World.happens) (sym known.copy.ensures.value) (none_supported right at none_known)
+
+pub judged-impl-Judged-W-fresh-returns-clause-about : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judged-impl-Judged-W-fresh-returns-clause-about-goal
+unfolding fresh
+judged-impl-Judged-W-fresh-returns-clause-about W known =
+    let (name, kind) = known.new.ensures.about in
+    let (label, nature, _, _) = known.new.ensures.what in
+    (name, kind, label ∙ ap (λ it. it.label) known.fresh-label.ensures.value,
+      nature ∙ ap (λ it. it.nature) known.fresh-label.ensures.value)

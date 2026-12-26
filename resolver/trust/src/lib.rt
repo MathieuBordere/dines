@@ -1,0 +1,21 @@
+//! Data whose label can be trusted. "Secure" and "insecure" can only be made here, from a derivation by the rules D1 to
+//! D11, and so can what goes into the cache and what a client gets. What to ask, and whom, is up to `lookup`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod judge;
+mod judged;
+mod path;
+mod records;
+mod vault;
+mod world;
+mod zone;
+
+pub use judge::{is_free, judge_by, judge_free, judge_keys, Budget, Heard};
+pub use judged::Judged;
+pub use path::{End, Found, Path};
+pub use records::{copies, leads_to, only, size};
+pub use vault::Vault;
+pub use world::{Arrival, Rules, World};
+pub use zone::{Cut, Zone};

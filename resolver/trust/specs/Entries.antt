@@ -1,0 +1,38 @@
+-- What is true of all entries of the cache.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.cache.specs.Items use Item, item
+from Rattle.cache.specs.Keys use note_key, plain
+from Rattle.cache.specs.Store use Entry, HasAt, Memory, entries
+from Rattle.cache.types use Failure, MissingName, Unchecked
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.specs.Messages use Record
+from Rattle.trust.specs.Right use IsCut, IsRight
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The sort of the note that a delegation is unsigned. Its first owner is the delegation.
+abbrev pub cut_sort : ℕ
+cut_sort = 100
+
+mod _ (settings : Settings) (Happened : ℕ → Type 0) where
+  abbrev pub IsCutNote : List Record → Type 0
+  IsCutNote [] = Unit
+  IsCutNote (first ∷ _) = IsCut settings Happened first.owner
+
+  -- A missing name goes for all types but DS (43), because those belong to the zone above.
+  pub record IsEntryRight (key : List ℕ) (it : Item) : Type 0 where
+    pub answer : (name : List ℕ) (kind : ℕ) → kind < 65536 → key ≡ plain 0 kind name
+        → IsRight settings Happened it.label it.nature name kind it.answers it.authority
+    pub missing : (name : List ℕ) (kind : ℕ) → kind ≢ 43 → key ≡ plain 1 0 name
+        → (it.nature ≡ MissingName) × IsRight settings Happened it.label it.nature name kind it.answers it.authority
+    pub unchecked : (name : List ℕ) (kind : ℕ) → kind < 65536 → key ≡ plain 2 kind name → it.label ≡ Unchecked
+    pub failure : (name : List ℕ) (kind : ℕ) → kind < 65536 → key ≡ plain 3 kind name → it.nature ≡ Failure
+    pub cut : (name : List ℕ) → key ≡ note_key cut_sort name → IsCutNote it.answers
+
+  abbrev pub AreEntriesRight : Memory → Type 0
+  AreEntriesRight memory =
+      (n : ℕ) (entry : Entry) → HasAt (entries memory) n entry
+      → (it : Item) → item entry.value ≡ some it → IsEntryRight entry.key it
