@@ -179,7 +179,7 @@ Only `trust` can make data that has a label. `lookup` decides what to ask and wh
 
 **Proven:** without the CD flag, every answer that isn't a failure is secure or insecure, and [`Paths.antt`](trust/specs/Paths.antt) and [`Right.antt`](trust/specs/Right.antt) say what that means:
 
-- **Secure:** each alias on the way and the data at its end have a complete chain of signatures from a trust anchor, by the formulas of `crypto`. So has each record in the answer and authority sections, apart from signatures, and CNAME records that follow from a secure DNAME record (D13).
+- **Secure:** each alias on the way and the data at its end have a complete chain of signatures from a trust anchor, by the formulas of `crypto`. So has each record in the answer and authority sections, apart from signatures, and CNAME records that follow from a secure DNAME record. An NSEC or NSEC3 record in the authority section only has to come from a secure zone at or above its owner, like every proof (D13).
 - **Insecure:** at least one step has one of the reasons of D11 or is a local name such as `localhost`, and none is bogus (D14).
 - **The cache** only gives answers and unsigned delegations that are right in this sense. Proofs that serve again (D15) promise nothing there, and are checked again each time.
 

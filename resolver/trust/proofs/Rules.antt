@@ -24,12 +24,12 @@ from Rattle.trust.crate.proofs.Lists use
     Has, at_first, at_same, bare_already, bare_at, from_only, in_either, in_last, in_only
 from Rattle.trust.specs.Records use AreOf, StartsWith, bare, only, without_ttl
 from Rattle.trust.specs.Right use
-    Answers, AreKeys, AreSecured, Hold, IsBacked, IsCut, IsFree, IsRight, IsUnknown, IsZone, Keeps, KeepsAbout, Plain,
+    Answers, AreKeys, AreSecured, AreTrusted, Hold, IsBacked, IsCut, IsFree, IsProof, IsRight, IsUnknown, IsZone, Keeps, KeepsAbout, Plain,
     SignThemselves, Unsecured, claimed
 from native.Bool use eqb-eq-true_iff
 from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
 
 -- Only signatures (46) are about records.
@@ -93,16 +93,17 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
         hold = subst (λ z. ProofsHold standard settings now z keys records proofs) (sym hold.0) hold;
       }
 
-  -- A proof is secure itself: its zone signed its set under its own name.
-  pub source_secured : {now : ℕ} {keys records : List Record} {proofs : Proofs} {it : Record}
-      → Evidence standard settings Happened proofs keys now → may_speak settings proofs.zone it.owner it.kind ≡ true
-      → IsPlain standard settings now proofs.zone keys records it
-      → (others : List Record) × IsSecure standard settings Happened (found (it ∷ others)) it.owner it.kind
-  unfolding owner_holds if◌then◌else◌
-  source_secured {now} {keys} {records} {proofs} {it} evidence speaks (others, n, (sign, signature, there, whole)) =
-      (others, signed now keys records proofs n it others evidence
-        (sign, speaks, signature, there,
-          ap (λ b. if b then denies_closer standard proofs (ending it.owner (byte_at signature.rdata 3 + 1)) else Holds) whole))
+  -- What a secure zone signed under its own name may serve as a proof.
+  pub source_is_proof : {now : ℕ} {zone : List ℕ} {keys records : List Record} {proofs : Proofs} {it : Record}
+      → IsZone settings Happened zone keys → Happened now → Hold settings now zone keys records proofs
+      → IsPlain standard settings now zone keys records (without_ttl it) → (it.kind ≡ 47) ⊎ (it.kind ≡ 50)
+      → IsProof settings Happened it
+  unfolding zone_evidence
+  source_is_proof {keys = []} no_keys _ _ _ _ = absurd no_keys
+  source_is_proof {now} {keys = first ∷ others} {records} {proofs} {it} is_zone happened hold plain kinds =
+      let keys = first ∷ others in
+      (kinds, now, keys, proofs, zone_evidence is_zone happened hold,
+        subst (λ z. IsPlain standard settings now z keys records (without_ttl it)) (sym hold.0) plain)
 
   pub evidence_of : {claim : Claim} {name : List ℕ} {kind : ℕ} {answers authority : List Record}
       → (it : IsBacked settings Happened claim name kind answers authority)
@@ -307,14 +308,14 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} {now : ℕ} {zone : List
       verdict = verdict;
     }
 
-    pub name_right : {name : List ℕ} {kind : ℕ} → AreSecured settings Happened authority
+    pub name_right : {name : List ℕ} {kind : ℕ} → AreTrusted settings Happened authority
         → NameMissing standard settings proofs name kind Holds
         → IsRight settings Happened Secure MissingName name kind [] authority
     name_right {name} {kind} secured missing =
         ((name, kind, inl ((same_means name name).1 refl, refl), (λ _. refl), tt, back missing),
           (λ i it at. absurd (cc only at)), secured, λ is. absurd (cc only is))
 
-    pub type_right : {name : List ℕ} {kind : ℕ} → AreSecured settings Happened authority
+    pub type_right : {name : List ℕ} {kind : ℕ} → AreTrusted settings Happened authority
         → TypeMissing standard settings proofs name kind Holds
         → IsRight settings Happened Secure MissingType name kind [] authority
     type_right {name} {kind} secured missing =
@@ -327,7 +328,7 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} {now : ℕ} {zone : List
         → only its_kind (bare answers) ≡ only its_kind (bare records) → AreOf its_kind answers
         → ((first : Record) → HasAt (only its_kind (bare records)) 0 first → KeepsAbout settings now zone first records answers)
         → SetHolds standard settings now keys proofs (only its_kind (bare records)) (bare records) n Holds
-        → AreSecured settings Happened authority
+        → AreTrusted settings Happened authority
         → IsRight settings Happened Secure Nature.Records name kind answers authority
     records_right {owner = owner} {its_kind = its_kind} {records = records} {answers = answers}
         answered isnt suits same of_kind left holds secured =

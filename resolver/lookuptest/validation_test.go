@@ -687,3 +687,24 @@ func TestDNAMEAboveOtherSettings(t *testing.T) {
 		}
 	}
 }
+
+// A proof counts for names beside a delegation that has its own trust anchor or
+// is configured as insecure. Clients then get all of it, and it is reused.
+func TestProofBesideAnotherAnchor(t *testing.T) {
+	for _, nsec3 := range []bool{false, true} {
+		t.Run(fmt.Sprint("NSEC3 ", nsec3), func(t *testing.T) {
+			one := newZone("one.", true, "b.one. 3600 NS ns.b.one.", "ns.b.one. 3600 A 192.0.2.9", "z.one. 3600 A 192.0.2.80")
+			one.nsec3 = nsec3
+			signedLab(t, dnstest.ScenarioConfig{InsecureDomains: []string{"b.one."}}, []*zone{one}, func(l *lab) {
+				for i := range 20 {
+					name := fmt.Sprintf("m%d.one.", i)
+					m := l.want(name, dnstest.TypeA, dnstest.RcodeNXDomain, true, "")
+					if len(m.Authority) != len(one.proof(name, false))+2 {
+						l.Errorf("the proof isn't whole: %s", m)
+					}
+				}
+				l.quietly(func() { l.want("nope.one.", dnstest.TypeA, dnstest.RcodeNXDomain, true, "") })
+			})
+		})
+	}
+}

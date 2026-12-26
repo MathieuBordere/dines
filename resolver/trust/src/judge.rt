@@ -17,7 +17,9 @@ const SOA: u16 = 6;
 const DNAME: u16 = 39;
 const DS: u16 = 43;
 const RRSIG: u16 = 46;
+const NSEC: u16 = 47;
 const DNSKEY: u16 = 48;
+const NSEC3: u16 = 50;
 
 /// What a server said of a name and a type, without what doesn't belong there. `records` has the answer, and `proofs` the
 /// NSEC, NSEC3 and SOA records. Both have the signatures of those.
@@ -295,7 +297,7 @@ fn vouched<W: World>(
     requires plain { specs.Plain W-World.settings arrival.now.now zone.now.name zone.now.keys records.now sources.now }
     requires bare { records.now ≡ specs.bare given.now }
     requires start { specs.AreSecured W-World.settings W-World.happens start.now }
-    ensures secured { specs.AreSecured W-World.settings W-World.happens result }
+    ensures secured { specs.AreTrusted W-World.settings W-World.happens result }
     ensures kept {
         (i : ℕ) (source : specs.Record) → specs.HasAt sources.now i source
         → specs.KeepsAbout W-World.settings arrival.now.now zone.now.name source given.now result
@@ -323,7 +325,7 @@ fn is_vouched<W: World>(
         result ≡ true → record.now.kind ≢ 46
         → ((i : ℕ) × specs.HasAt start.now i (specs.without_ttl record.now))
           ⊎ (((i : ℕ) × specs.HasAt sources.now i (specs.without_ttl record.now))
-            × (specs.may_speak W-World.settings proofs.now.zone record.now.owner record.now.kind ≡ true))
+            × ((record.now.kind ≡ 47) ⊎ (record.now.kind ≡ 50)))
     }
     ensures signatures {
         (i : ℕ) (source : specs.Record) → specs.HasAt sources.now i source
@@ -340,7 +342,8 @@ fn is_vouched<W: World>(
     if has(start, record) {
         return true;
     }
-    has(sources, record) && settings.may_speak(proofs.zone.bytes(), record.owner.bytes(), record.kind)
+    // A proof counts even where its zone may not speak for the owner.
+    (record.kind == NSEC || record.kind == NSEC3) && has(sources, record)
 }
 
 /// Whether this may be a signature for one of these records.

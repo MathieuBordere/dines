@@ -5,7 +5,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.cache.types use Failure, Insecure, MissingName, MissingType, Records, Secure, item-Label as Label, item-Nature as Nature
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.crypto.specs.Checks use standard
-from Rattle.dnssec.specs.Chain use ArePlain, ProofsHold
+from Rattle.dnssec.specs.Chain use ArePlain, IsPlain, ProofsHold
 from Rattle.dnssec.specs.Judge use
     Chain, Claim, Evidence, IsInsecure, IsSecure, NameMissing, SetHolds, Suits, TypeMissing, any_known, found, matters, missing_name, missing_type
 from Rattle.dnssec.specs.Proofs use denies_keys
@@ -92,6 +92,19 @@ mod _ (settings : Settings) (Happened : ℕ → Type 0) where
   abbrev pub AreSecured : List Record → Type 0
   AreSecured records = (i : ℕ) (it : Record) → HasAt records i it → it.kind ≢ 46 → IsSecured it
 
+  -- An NSEC (47) or NSEC3 (50) record that serves as proof: a secure zone at or above its owner signed it. A deeper trust
+  -- anchor or an `insecure-domain` may lie at the owner.
+  abbrev pub IsProof : Record → Type 0
+  IsProof it =
+      ((it.kind ≡ 47) ⊎ (it.kind ≡ 50))
+      × (now : ℕ) × (keys : List Record) × (proofs : Proofs)
+      × (evidence : Evidence standard settings Happened proofs keys now)
+      × IsPlain standard settings now proofs.zone keys evidence.records (without_ttl it)
+
+  -- What D13 asks of the authority section.
+  abbrev pub AreTrusted : List Record → Type 0
+  AreTrusted records = (i : ℕ) (it : Record) → HasAt records i it → it.kind ≢ 46 → IsSecured it ⊎ IsProof it
+
   abbrev pub IsZone : (name : List ℕ) (keys : List Record) → Type 0
   IsZone _ [] = ⊥
   IsZone name (first ∷ others) = (first.owner ≡ name) × Chain standard settings Happened name (first ∷ others)
@@ -110,7 +123,7 @@ mod _ (settings : Settings) (Happened : ℕ → Type 0) where
       ((owner : List ℕ) × (its_kind : ℕ) × Answers name kind owner its_kind × (nature ≢ Records → its_kind ≡ kind)
         × Suits (claimed nature its_kind answers) owner its_kind
         × IsBacked (claimed nature its_kind answers) owner its_kind answers authority)
-      × AreSecured answers × AreSecured authority
+      × AreSecured answers × AreTrusted authority
       × (nature ≡ Records → kind ≡ 48 → AreKeys (only 48 (bare answers)))
 
   abbrev pub InsecureData : Nature → (name : List ℕ) (kind : ℕ) (answers : List Record) → Type 0

@@ -12,6 +12,7 @@ from Rattle.cache.types use
     Bogus, Failure, Insecure, MissingName, MissingType, Records, Secure, Unchecked, item-Label as Label, item-Nature as Nature
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.crypto.specs.Checks use standard
+from Rattle.dnssec.specs.Chain use IsPlain
 from Rattle.dnssec.specs.Judge use
     IsInsecure, NameMissing, SetHolds, Suits, TypeMissing, exempt, found, matters, missing_name, missing_type,
     open_name, unknown, unsigned
@@ -25,7 +26,7 @@ from Rattle.trust.crate.proofs.Lists use bare_at, from_bare, nat_eq
 from Rattle.trust.specs.Entries use AreEntriesRight, IsCutNote, IsEntryRight, cut_sort
 from Rattle.trust.specs.Records use bare, only, without_ttl
 from Rattle.trust.specs.Right use
-    Answers, AreKeys, AreSecured, InsecureData, IsCut, IsLocal, IsRight, SecureData, Unsecured, claimed
+    Answers, AreKeys, AreSecured, AreTrusted, InsecureData, IsCut, IsLocal, IsRight, SecureData, Unsecured, claimed
 from native.Bool use eqb-eq-false_iff
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -97,6 +98,19 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
       let (set, n, inside, secure) = secured i one here (λ kind. isnt (ap (λ r. r.kind) is ∙ kind)) in
       (set, n, subst (HasAt set n) (sym is) inside, secure)
 
+  trusted_ttl : {before after : List Record} → bare before ≡ bare after → AreTrusted settings Happened before
+      → AreTrusted settings Happened after
+  trusted_ttl {before} {after} same trusted i it at isnt =
+      let there = subst (λ l. HasAt l i (without_ttl it)) (sym same) (bare_at after i it at) in
+      let (one, here, is) = from_bare before i (without_ttl it) there in
+      let same_kind : it.kind ≡ one.kind = ap (λ r. r.kind) is in
+      elim (trusted i one here (λ kind. isnt (same_kind ∙ kind))) [
+        | inl (set, n, inside, secure) ↦ inl (set, n, subst (HasAt set n) (sym is) inside, secure)
+        | inr (kinds, now, keys, proofs, evidence, plain) ↦
+            inr (elim kinds [ inl k ↦ inl (same_kind ∙ k) | inr k ↦ inr (same_kind ∙ k) ], now, keys, proofs, evidence,
+              subst (IsPlain standard settings now proofs.zone keys evidence.records) (sym is) plain)
+      ]
+
   claim_ttl : (nature : Nature) (kind : ℕ) {before after : List Record} → bare before ≡ bare after
       → claimed nature kind before ≡ claimed nature kind after
   claim_ttl Records kind same = ap (λ l. found (only kind l)) same
@@ -125,7 +139,7 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
               | missing_type ↦ TypeMissing standard settings backed.proofs owner its_kind Holds
             ]) backed.verdict;
         }),
-        secured_ttl same secured, secured_ttl same_authority vouched,
+        secured_ttl same secured, trusted_ttl same_authority vouched,
         λ is kind_is. subst (λ l. AreKeys settings Happened (only 48 l)) same (keys is kind_is))
 
   pub right_ttl : (label : Label) (nature : Nature) {name : List ℕ} {kind : ℕ}

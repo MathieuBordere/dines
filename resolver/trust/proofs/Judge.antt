@@ -9,7 +9,6 @@ from Rattle.cache.types use MissingName, MissingType, Records, Secure, item-Natu
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.crypto.specs.Checks use standard
-from Rattle.dnssec.specs.Chain use IsPlain
 from Rattle.dnssec.specs.Judge use NameMissing, Suits, TypeMissing, anchored, any_known, found
 from Rattle.dnssec.specs.Signatures use is_about, is_set
 from Rattle.packet.contracts use name-Name-read-Hidden
@@ -22,11 +21,11 @@ from Rattle.trust.crate.proofs.Lists use
 from Rattle.trust.crate.proofs.Rules use
     about_is_signature, below_delegation, ds_backed, free_is_unsecured, is_delegation, keys_right, keys_same,
     keys_sign, name_right, none_supported, only_suits, open_name_unsecured, open_set_unsecured, open_type_unsecured,
-    picked_secured, records_right, set_is_secure, sets_same, signature_is_unsecured, source_secured, starts_zone,
+    picked_secured, records_right, set_is_secure, sets_same, signature_is_unsecured, source_is_proof, starts_zone,
     type_right, zone_evidence
 from Rattle.trust.specs.Records use AreOf, StartsWith, bare, only, without_ttl
 from Rattle.trust.specs.Right use
-    Answers, AreSecured, Hold, IsCut, IsRight, IsSecured, IsZone, KeepsAbout, Plain, SignThemselves, Unsecured,
+    Answers, AreSecured, AreTrusted, Hold, IsCut, IsProof, IsRight, IsSecured, IsZone, KeepsAbout, Plain, SignThemselves, Unsecured,
     claimed
 from native.Bool use eqb-eq-true_iff
 from std.Bool use false, true
@@ -232,23 +231,18 @@ judge-vouched-loop-record-preserved W known =
       | inl way ↦
           let added : known.if-is_vouched.out ≡ out ++ [ next ] =
             way.out-is ∙ way.push.ensures.value ∙ ap (λ x. out ++ [ x ]) way.copy.ensures.value in
-          (each_pushed (λ it. it.kind ≢ 46 → IsSecured settings W.W-World.happens it) added secured
+          (each_pushed (λ it. it.kind ≢ 46 → IsSecured settings W.W-World.happens it ⊎ IsProof settings W.W-World.happens it) added secured
               (λ isnt. elim (known.is_vouched.ensures.data way.if-is_vouched.is isnt) [
-                | inl (i, started) ↦ known.requires.start i (without_ttl next) started isnt
-                | inr ((i, there), speaks) ↦ 
-                    let hold = known.requires.hold in
+                | inl (i, started) ↦ inl (known.requires.start i (without_ttl next) started isnt)
+                | inr ((i, there), kinds) ↦
                     let (_, plain, _) = known.requires.plain i (without_ttl next) there in
-                    let evidence = zone_evidence {records = known.args.records.now} known.ranges.zone-invariant.right
-                      known.ranges.arrival-invariant.happened hold in
-                    let (others, secure) = source_secured evidence speaks
-                      (subst (λ z. IsPlain standard settings known.args.arrival.now.now z known.args.zone.now.keys
-                        known.args.records.now (without_ttl next)) (sym hold.0) plain) in
-                    (without_ttl next ∷ others, 0, refl, (next.owner, next.kind, secure))
+                    inr (source_is_proof {records = known.args.records.now} {proofs = known.args.proofs.now} {it = next}
+                      known.ranges.zone-invariant.right known.ranges.arrival-invariant.happened known.requires.hold plain kinds)
               ]),
             λ i source at n signature there about.
               subst (λ l. Has l signature) (both_same left added) (keeps i source at n signature there about))
       | inr way ↦
-          (subst (AreSecured settings W.W-World.happens) (sym way.out-is) secured,
+          (subst (AreTrusted settings W.W-World.happens) (sym way.out-is) secured,
             λ i source at n signature there about.
               subst (λ o. Has (bare o ++ bare known.borrow-next.new) signature) (sym way.out-is)
                 (elim (all_but_one left (keeps i source at n signature there about)) [

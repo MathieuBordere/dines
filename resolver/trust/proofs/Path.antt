@@ -12,7 +12,7 @@ from Rattle.packet.specs.Messages use Record
 from Rattle.trust.crate.proofs.Lists use at_first, each_pushed, same_text
 from Rattle.trust.specs.Paths use AreVouched, Ends, IsAnswer, IsEnd, IsMade, Leads, follows, stays, weaker
 from Rattle.trust.specs.Records use AreAmong, Grows, leads
-from Rattle.trust.specs.Right use AreSecured, IsRight, IsSecured
+from Rattle.trust.specs.Right use AreSecured, AreTrusted, IsRight, IsSecured
 from Rattle.trust.types use Failure, MissingName, MissingType, Records, TooLong, path-End as End
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -64,7 +64,7 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
 
   secured_of : (nature : Nature) {name : List ℕ} {kind : ℕ} {answers authority : List Record} → nature ≢ Nature.Failure
       → IsRight settings Happened Secure nature name kind answers authority
-      → AreSecured settings Happened answers × AreSecured settings Happened authority
+      → AreSecured settings Happened answers × AreTrusted settings Happened authority
   secured_of Nature.Records _ (_, answers, authority, _) = (answers, authority)
   secured_of Nature.MissingType _ (_, answers, authority, _) = (answers, authority)
   secured_of Nature.MissingName _ (_, answers, authority, _) = (answers, authority)
@@ -78,9 +78,9 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
       | inr (j, there) ↦ inl (new j it there isnt)
     ]
 
-  secured_more : {before added after : List Record} → Grows before added after → AreSecured settings Happened before
-      → AreSecured settings Happened added → AreSecured settings Happened after
-  secured_more (_, sources) old new i it at isnt = elim (sources i it at) [
+  trusted_more : {before added after : List Record} → Grows before added after → AreTrusted settings Happened before
+      → AreTrusted settings Happened added → AreTrusted settings Happened after
+  trusted_more (_, sources) old new i it at isnt = elim (sources i it at) [
       | inl (j, there) ↦ old j it there isnt
       | inr (j, there) ↦ new j it there isnt
     ]
@@ -127,10 +127,10 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
       {answers step_answers between after authority step_authority all_authority : List Record}
       → Grows answers step_answers between → Ended (step_label ≡ Secure) between after
       → Grows authority step_authority all_authority
-      → (label ≡ Secure → AreVouched settings Happened answers × AreSecured settings Happened authority)
+      → (label ≡ Secure → AreVouched settings Happened answers × AreTrusted settings Happened authority)
       → nature ≢ Nature.Failure → IsRight settings Happened step_label nature name kind step_answers step_authority
       → weaker label step_label ≡ Secure
-      → AreVouched settings Happened after × AreSecured settings Happened all_authority
+      → AreVouched settings Happened after × AreTrusted settings Happened all_authority
   both_secured {label} {step_label} nature {name} {kind} {step_answers = step_answers} {step_authority = step_authority}
       grows ended proofs_grow old isnt right is =
       let (first, second) = weakest label step_label is in
@@ -141,7 +141,7 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
       (elim ended [
         | inl same ↦ subst (AreVouched settings Happened) (sym same) between_vouched
         | inr (_, more, made) ↦ vouched_made more between_vouched (made second)
-      ], secured_more proofs_grow secured new_proofs)
+      ], trusted_more proofs_grow secured new_proofs)
 
 pub path-fits-returns-clause-name : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.path-fits-returns-clause-name-goal
 path-fits-returns-clause-name W known _ =

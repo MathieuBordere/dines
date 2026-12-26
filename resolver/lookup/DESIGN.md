@@ -1,6 +1,6 @@
 # Design: finding answers
 
-How `lookup` works, for the rules R1 and R6 to R10. How it validates is in [the design of `dnssec`](../dnssec/DESIGN.md), choices N to Y. The owner approved the choices A to M and the details at the end on 26 December 2026.
+How `lookup` works, for the rules R1 and R6 to R10. How it validates is in [the design of `dnssec`](../dnssec/DESIGN.md), choices N to Y. The owner approved the choices A to M and the details below on 26 December 2026.
 
 An event goes in: a question, a packet, a broken connection, or the time for which a timer was set. A new state and a list of actions come out: sockets to close, queries to send, and answers for clients. Each event brings the monotonic time, the calendar, and random bytes from the kernel. Nothing here opens a socket, reads a clock or waits, so the proofs and the tests see everything.
 
@@ -41,12 +41,8 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 
 ## Details that came up with validation
 
-The owner hasn't seen these yet.
-
 - A negative answer whose SOA record isn't signed well is bogus, even if its proofs are right.
 - A question looks for at most 60 sets of keys and DS records. A reply that needs more counts as bogus.
 - The limit of choice E on depth counts lookups of servers' addresses, and not those for keys and DS records.
 - The addresses of servers aren't validated. A wrong one only leads to data that is validated itself.
 - That a delegation is unsigned is remembered for up to 3 hours, so names below it need no further proofs.
-
-**Open:** if an NSEC record lies at an `insecure-domain`, or at a deeper trust anchor, the zone above may use it as a proof, but may not speak for that name. By a strict reading of D13, such a record isn't secure, so a client gets the answer with AD and the record's signature, but without the record. The proof isn't reused either. The owner decides whether D13 means to allow it.

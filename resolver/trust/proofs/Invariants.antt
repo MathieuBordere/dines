@@ -11,7 +11,7 @@ from Rattle.trust.crate.given use
     judge-belongs-given, judge-signed-given, judge-vouched-given, records-add_new-given, records-bare-given,
     records-copies-given, records-leads_to-given, records-only-given, vault-impl-Vault-W-add_cut-given
 from Rattle.trust.specs.Records use AreIn, AreOf, Grows, bare, leads, only
-from Rattle.trust.specs.Right use AreSecured, Keeps
+from Rattle.trust.specs.Right use AreTrusted, Keeps
 from std.Bool use false
 from std.List use ◌++◌
 from std.Path use ◌≡◌
@@ -64,7 +64,7 @@ abbrev pub judge-vouched {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden 
 judge-vouched generics = record {
   loop-record = λ now.
       let settings = generics.W-World.settings in
-      AreSecured settings generics.W-World.happens now.out
+      AreTrusted settings generics.W-World.happens now.out
       × ((i : ℕ) (source : Record) → HasAt now.args.sources.now i source
         → Keeps settings now.args.arrival.now.now now.args.zone.now.name source (bare now.args.given.now)
           (bare now.out ++ bare now.record-iterator));

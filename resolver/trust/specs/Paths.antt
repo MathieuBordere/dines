@@ -7,7 +7,7 @@ from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.packet.specs.Messages use Record
 from Rattle.trust.types use Failure, MissingName, MissingType, Records, TooLong, path-End as End
 from Rattle.trust.specs.Records use AreAmong, leads
-from Rattle.trust.specs.Right use AreSecured, IsRight, IsSecured
+from Rattle.trust.specs.Right use AreTrusted, IsRight, IsSecured
 from std.List use List
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
@@ -66,12 +66,12 @@ mod _ (settings : Settings) (Happened : ℕ → Type 0) where
     pub fair : is_open after
     pub weakest : label ≡ weaker before after
     pub whole : AreAmong records answers
-    pub secured : label ≡ Secure → AreVouched answers × AreSecured settings Happened authority
+    pub secured : label ≡ Secure → AreVouched answers × AreTrusted settings Happened authority
 
   -- The aliases so far.
   abbrev pub IsPath : Label → (name last : List ℕ) (answers authority : List Record) → Type 0
   IsPath label name last answers authority =
-      Leads answers label name last × (label ≡ Secure → AreVouched answers × AreSecured settings Happened authority)
+      Leads answers label name last × (label ≡ Secure → AreVouched answers × AreTrusted settings Happened authority)
 
   -- A failure promises nothing.
   abbrev pub IsEnd : End → Label → (kind : ℕ) (name : List ℕ) (answers authority : List Record) → Type 0

@@ -131,7 +131,7 @@ NSEC and NSEC3 records only count if they are secure, and signed by a zone that 
 
 ### Answers
 
-- **D13.** The AD flag is only set if the answer is secure, with every record set in the answer and authority sections, and the client asked for it with the AD or DO flag (RFC 4035, section 3.2.3; RFC 6840, section 5.8). An alias worked out from a secure DNAME counts as secure.
+- **D13.** The AD flag is only set if the answer is secure, with every record set in the answer and authority sections, and the client asked for it with the AD or DO flag (RFC 4035, section 3.2.3; RFC 6840, section 5.8). An alias worked out from a secure DNAME counts as secure. So does an NSEC or NSEC3 record that may serve as proof, also if a deeper trust anchor or an `insecure-domain` lies at its owner.
 - **D14.** With aliases, the weakest step decides: one bogus step makes the answer bogus, and one insecure step makes it insecure (RFC 6672, section 5.3.3).
 - **D15.** Cached proofs may answer other questions, by the same rules D3 and D7 to D10. A cached wildcard may do so too. They must not rest on an opt-out gap (RFC 8198, section 5.2).
 - **D16.** One question costs at most 60 signature checks, whatever the key tags. Aliases and retries count together.
