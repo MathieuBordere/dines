@@ -12,6 +12,7 @@ pub mod Back
 pub mod Writing
 pub mod Ordered
 pub mod Lowered
+pub mod Tree
 pub mod Reader
 pub mod Name
 pub mod Writer

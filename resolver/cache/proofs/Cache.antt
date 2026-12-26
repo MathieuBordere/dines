@@ -2,24 +2,24 @@ from RattleGenerated.Prelude use ThisTarget
 mod Cache {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.cache.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.cache.crate.proofs.Slots use at_dropped, at_same, key_equal, map_at, at_map
-from Rattle.cache.crate.proofs.Key use goes
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.crate.proofs.Slots use key_equal, map_at, at_map
+from Rattle.packet.specs.Lemmas.Above use at_same, Walked, shorter, walk_ends, walk_goes_on, walk_is_at, walk_starts
 from Rattle.cache.crate.proofs.Entries use take_all
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Lemmas.Traits.Cmp use by_ordering, flipped, text_total
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Cmp use Greater, Less, is_eq, list_eq, nat_cmp
-from Rattle.cache.specs.Cache use FindsProof, with_ttl
+from Rattle.cache.specs.Cache use FindsNone, FindsProof, with_ttl
 from Rattle.cache.specs.Items use Item, is_valid, item
-from Rattle.cache.specs.Keys use after_first, plain, proof_key, referral_key, upwards, zones_above
-from Rattle.cache.specs.Store use Entry, HasAt, IsLastBefore, IsNewest, Memory, by_key, entries
-from native.List use drop, get_elem?, length, length-drop, take, take-append-drop
+from Rattle.cache.specs.Keys use plain, proof_key, referral_key
+from Rattle.packet.specs.Tree use names_above
+from Rattle.cache.specs.Store use Entry, IsLastBefore, IsNewest, Memory, by_key, entries
+from native.List use drop, length, take, take-append-drop
 from std.Bool use true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Time
 
@@ -60,102 +60,57 @@ cache-with_ttl-returns known =
 
 -- ---- referral
 
+abbrev NothingFor : Memory → (now : ℕ) → (zone : List ℕ) → Type 0
+NothingFor memory now zone = FindsNone memory now (referral_key zone)
+
 pub cache-impl-Cache-referral-zones-init : needs.cache-impl-Cache-referral-zones-init-goal
 cache-impl-Cache-referral-zones-init known =
     let name = known.args.name.now in
+    let nothing = NothingFor known.args.self.now known.args.now in
     let same = known.bytes-zone.ensures.same in
-    (suc (length name), omega (ap length same), ap (upwards (suc (length name))) (sym same), omega (ap length same),
-      λ n _ never _. absurd (omega never))
-
-drop_one : {A : Type 0} (list : List A) (n : ℕ) {x : A} {rest : List A} → drop n list ≡ x ∷ rest → drop (n + 1) list ≡ rest
-drop_one [] zero is = absurd (cc only is)
-drop_one [] (suc _) is = absurd (cc only is)
-drop_one (_ ∷ _) zero is = cc only is
-drop_one (x ∷ more) (suc n) is =
-    ap (λ m. drop m (x ∷ more)) (let next : suc n + 1 ≡ suc (n + 1) = omega in next) ∙ drop_one more n is
-
-zone_first : (fuel : ℕ) (zone : List ℕ) → length zone < fuel → HasAt (upwards fuel zone) 0 zone
-unfolding upwards
-zone_first zero _ never = absurd (omega only never)
-zone_first (suc _) _ _ = refl
-
-zone_next : (fuel : ℕ) (zone above : List ℕ) → length zone < fuel → after_first zone ≡ some above
-    → (less : ℕ) × (fuel ≡ suc less) × (upwards fuel zone ≡ zone ∷ upwards less above)
-unfolding upwards
-zone_next zero _ _ never _ = absurd (omega only never)
-zone_next (suc less) _ _ _ is = (less, refl, rw is refl)
-
-zone_last : (fuel : ℕ) (zone : List ℕ) → length zone < fuel → after_first zone ≡ none → upwards fuel zone ≡ [ zone ]
-unfolding upwards
-zone_last zero _ never _ = absurd (omega only never)
-zone_last (suc _) _ _ is = rw is refl
-
--- The current zone is the next one of the list.
-is_next : (zones : List (List ℕ)) (above fuel : ℕ) (zone : List ℕ) → length zone < fuel
-    → drop above zones ≡ upwards fuel zone → HasAt zones above zone
-is_next zones above fuel zone enough left =
-    ap (get_elem? zones) (let same : above ≡ above + 0 = omega in same) ∙ sym (at_dropped zones above 0)
-    ∙ ap (λ l. get_elem? l 0) left ∙ zone_first fuel zone enough
+    (subst (λ zone. Walked nothing name zone 0) (sym same) (walk_starts nothing name), omega (ap length same))
 
 pub cache-impl-Cache-referral-returns-in-Some : needs.cache-impl-Cache-referral-returns-in-Some-goal
 cache-impl-Cache-referral-returns-in-Some known =
-    let zones = zones_above known.args.name.now in
-    let (fuel, enough, left, _, none_so_far) = known.zones.invariant in
+    let name = known.args.name.now in
+    let nothing = NothingFor known.args.self.now known.args.now in
+    let walked = known.zones.invariant.0 in
     let key_is = known.deref.ensures.value ∙ known.referral_key.ensures.value in
     let found = rw (known.in-Some.is, key_is) at known.look.ensures.value in
     (known.in-Some.field-0,
       (referral_key known.zones.zone.now,
-        map_at referral_key zones known.zones.above known.zones.zone.now
-          (is_next zones known.zones.above fuel known.zones.zone.now enough left),
+        map_at referral_key (names_above name) known.zones.above known.zones.zone.now (walk_is_at nothing name walked),
         found,
         λ m other before there.
-          let (zone, at_zone, same) = at_map referral_key zones m other there in
-          rw (← same) (none_so_far m zone before at_zone)),
+          let (zone, at_zone, same) = at_map referral_key (names_above name) m other there in
+          rw (← same) (walked.3 m zone before at_zone)),
       known.aged.ensures.value)
 
 pub cache-impl-Cache-referral-returns-in_err-zone : needs.cache-impl-Cache-referral-returns-in_err-zone-goal
 cache-impl-Cache-referral-returns-in_err-zone known n key there =
-    let zones = zones_above known.args.name.now in
-    let (fuel, enough, left, _, none_so_far) = known.zones.invariant in
+    let name = known.args.name.now in
+    let nothing = NothingFor known.args.self.now known.args.now in
     let key_is = known.deref.ensures.value ∙ known.referral_key.ensures.value in
     let none_here = rw (known.in-None.is, key_is) at known.look.ensures.value in
-    let last = left ∙ zone_last fuel known.zones.zone.now enough
-      (rw known.in_err-zone.is at known.after_first-zone.ensures.value) in
-    let (zone, at_zone, same) = at_map referral_key zones n key there in
-    let size = ap length (drop_one zones known.zones.above last) in
-    let ends = at_bound zones n at_zone in
-    let which : (n < known.zones.above) ⊎ (n ≡ known.zones.above) =
-      omega (size, ends, length-drop (known.zones.above + 1) zones) in
-    rw (← same) elim which [
-      | inl earlier ↦ none_so_far n zone earlier at_zone
-      | inr here ↦ rw (at_same here at_zone (is_next zones known.zones.above fuel known.zones.zone.now enough left)) none_here
-    ]
+    let ends = rw known.in_err-zone.is at known.after_first-zone.ensures.value in
+    let (zone, at_zone, same) = at_map referral_key (names_above name) n key there in
+    rw (← same) (walk_ends nothing name known.zones.invariant.0 none_here ends n zone at_zone)
 
 pub cache-impl-Cache-referral-zones-preserved : needs.cache-impl-Cache-referral-zones-preserved-goal
 cache-impl-Cache-referral-zones-preserved known =
-    let zones = zones_above known.args.name.now in
-    let (fuel, enough, left, short, none_so_far) = known.zones.invariant in
+    let name = known.args.name.now in
+    let nothing = NothingFor known.args.self.now known.args.now in
+    let (walked, short) = known.zones.invariant in
     let key_is = known.deref.ensures.value ∙ known.referral_key.ensures.value in
     let none_here = rw (known.in-None.is, key_is) at known.look.ensures.value in
-    let is = rw known.in_ok-zone.is at known.after_first-zone.ensures.value in
-    let (less, fuel_is, all) = zone_next fuel known.zones.zone.now known.in_ok-zone.field-0.now enough is in
-    let step = goes {𝓁} _ _ is in
-    let shorter : suc (length known.in_ok-zone.field-0.now) ≤ length known.zones.zone.now =
-      omega (ap length step.is, ap length step.left, length-drop step.size step.more) in
-    (less, omega (shorter, enough, fuel_is),
-      ap (λ n. drop n zones) known.above.is ∙ drop_one zones known.zones.above (left ∙ all),
-      omega (shorter, short, known.above.is),
-      λ n zone before there.
-        let which : (n < known.zones.above) ⊎ (n ≡ known.zones.above) = omega (before, known.above.is) in
-        elim which [
-          | inl earlier ↦ none_so_far n zone earlier there
-          | inr here ↦ rw (at_same here there (is_next zones known.zones.above fuel known.zones.zone.now enough left)) none_here
-        ])
+    let next = rw known.in_ok-zone.is at known.after_first-zone.ensures.value in
+    (subst (λ n. Walked nothing name known.in_ok-zone.field-0.now n) (sym known.above.is)
+        (walk_goes_on nothing name walked none_here next),
+      omega (shorter next, short, known.above.is))
 
 pub cache-impl-Cache-referral-zones-smaller : needs.cache-impl-Cache-referral-zones-smaller-goal
 cache-impl-Cache-referral-zones-smaller known =
-    let step = goes {𝓁} _ _ (rw known.in_ok-zone.is at known.after_first-zone.ensures.value) in
-    omega (ap length step.is, ap length step.left, length-drop step.size step.more)
+    shorter (rw known.in_ok-zone.is at known.after_first-zone.ensures.value)
 
 -- ---- proof
 

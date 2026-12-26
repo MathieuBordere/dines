@@ -2,17 +2,19 @@ from RattleGenerated.Prelude use ThisTarget
 mod Key {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.cache.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.cache.specs.Keys use
-    after_first, entry_key, escaped, first_label, labels_in, ordered, ordered_labels, plain, proof_key, referral_key
+    entry_key, escaped, first_label, labels_in, ordered, ordered_labels, plain, proof_key, referral_key
+from Rattle.packet.specs.Lemmas.Above use Goes, goes
+from Rattle.packet.specs.Tree use after_first
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
 from Rattle.packet.specs.Canonical use lower
 from Rattle.packet.specs.Messages use two_bytes
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
 from native.List use drop, get_elem?, length, length-drop, take
-from std.Bool use Bool, false, true, ◌||◌
+from std.Bool use false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -51,52 +53,6 @@ key-proof_key-returns known =
     equal_appends known.extend_from_slice.ensures.value
     ∙ ap (λ l. known.proof_prefix-key.result ++ l) (known.deref.ensures.value ∙ known.ordered.ensures.value)
     ∙ ap (λ l. l ++ ordered known.args.name.now) known.proof_prefix-key.ensures.value
-
--- ---- The first label
-
-root_ends : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → (size ≡ 0) ⊎ (length name - 1 < size)
-    → after_first name ≡ none
-unfolding after_first if◌then◌else◌
-root_ends {name = []} is _ = absurd (cc only is)
-root_ends {name = x ∷ more} {size} is ends =
-    let same : x ≡ size = cc only is in
-    let over : (x == 0 || length more <? x) ≡ true = elim ends [
-      | inl is_zero ↦ grind only (same, is_zero)
-      | inr short ↦ grind only (same, short)
-    ] in
-    rw over refl
-
-no_name : (name : List ℕ) → length name ≡ 0 → after_first name ≡ none
-unfolding after_first
-no_name [] _ = refl
-no_name (_ ∷ _) is = absurd (omega only is)
-
-goes_on : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → ¬ (size ≡ 0) → size ≤ length name - 1
-    → after_first name ≡ some (drop (1 + size) name)
-unfolding after_first if◌then◌else◌
-goes_on {name = []} is _ _ = absurd (cc only is)
-goes_on {name = x ∷ more} {size} is some_size fits =
-    let same : x ≡ size = cc only is in
-    let under : (x == 0 || length more <? x) ≡ false = grind only (same, some_size, fits) in
-    let next : 1 + size ≡ suc x = omega same in
-    rw (under, next) refl
-
-pub key-after_first-returns-then-is_empty : needs.key-after_first-returns-then-is_empty-goal
-key-after_first-returns-then-is_empty known =
-    no_name known.args.name.now (grind only (known.is_empty.ensures.value, known.if-is_empty.is))
-
-pub key-after_first-returns-then-len-size : needs.key-after_first-returns-then-len-size-goal
-key-after_first-returns-then-len-size known =
-    root_ends known.element-name.is elim known.after-if-size-eq0-2.branch [
-      | inl way ↦ inl (omega (way.if-size-eq0.is, known.size.is))
-      | inr way ↦ inr (omega (way.if-len-size.is, way.len.ensures.value, known.size.is))
-    ]
-
-pub key-after_first-returns : needs.key-after_first-returns-goal
-key-after_first-returns known =
-    goes_on known.element-name.is (λ zero. known.if-size-eq0.is (known.size.is ∙ zero))
-      (omega (known.if-len-size.is, known.len.ensures.value, known.size.is))
-    ∙ ap some (ap (λ n. drop (1 + n) known.args.name.now) (sym known.size.is) ∙ sym known.index.ensures.value)
 
 -- ---- The order of names
 
@@ -137,25 +93,6 @@ unfolding escaped
 key-escaped-returns known =
     known.push-2.ensures.value
     ∙ sym (rw (rw known.in-None.is at known.next.ensures.value.lower).0 at known.loop-byte.invariant)
-
--- What a name with another one above it looks like.
-pub record Goes (name rest : List ℕ) : Type 0 where
-  pub size : ℕ
-  pub more : List ℕ
-  pub is : name ≡ size ∷ more
-  pub left : rest ≡ drop size more
-  pub fits : size ≤ length more
-
-pub goes : (name rest : List ℕ) → after_first name ≡ some rest → Goes name rest
-unfolding after_first if◌then◌else◌
-goes [] _ is = absurd (cc only is)
-goes (size ∷ more) rest is = go (size == 0 || length more <? size) refl
-  where
-    go : (ends : Bool) → (size == 0 || length more <? size) ≡ ends → Goes (size ∷ more) rest
-    go true over = let never : none ≡ some rest = rw over at is in absurd (cc only never)
-    go false under =
-        let same : some (drop size more) ≡ some rest = rw under at is in
-        record { size = size; more = more; is = refl; left = sym (cc only same); fits = grind only under; }
 
 at_least_one : (size fuel : ℕ) → suc size ≤ fuel → (less : ℕ) × (fuel ≡ suc less)
 at_least_one _ zero never = absurd (omega only never)

@@ -3,8 +3,9 @@ mod Store {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.cache.crate.needs {𝓁} as needs
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.packet.specs.Lemmas.Above use at_same
 from Rattle.cache.crate.proofs.Entries use encode_size
-from Rattle.cache.crate.proofs.Slots use at_same, cut, gap_miss, index_size
+from Rattle.cache.crate.proofs.Slots use cut, gap_miss, index_size
 from Rattle.cache.crate.proofs.Stores use
     Indexed, added, all_after, closed, dropped, entries_are, find_at, count_with_new, count_with_old, few_with, first_here, first_sized, knows_key,
     head_of, index_hit, index_miss, index_with, index_without, is_sound, last_before, last_is_same, less_up_to,

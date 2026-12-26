@@ -1,12 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.packet.crate.given use
     canonical-label_count-given, canonical-lowered-given, canonical-signed_form-given, canonical-signed_order-given,
     canonical-without_labels-given, canonical-without_repeats-given,
     message-one_options-given, message-questions-given, message-records-given, message-without_options-given,
-    name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given,
+    name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given, tree-is_within-given, tree-moved-given,
     writer-are_small-given, writer-find_end-given, writer-remember-given, writer-write_questions-given,
     writer-write_records-given
 from Rattle.packet.crate.proofs.Fields use OptionsLeft, WindowsLeft
@@ -20,6 +20,7 @@ from Rattle.packet.specs.Messages use Question, Record, are_small, one_options, 
 from Rattle.packet.specs.Names use most_steps, name
 from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout_in
 from Rattle.packet.specs.Reader use times
+from Rattle.packet.specs.Tree use from_first, is_among, is_within, names_above, upwards
 from native.List use drop, length, take
 from std.Bool use true
 from std.List use List, ◌++◌
@@ -146,4 +147,22 @@ canonical-label_count = record {
       (label_count now.name.now ≡ now.count + label_count now.rest.now)
       × (now.count + length now.rest.now ≤ length now.name.now);
   labels-measure = λ now. length now.rest;
+}
+
+-- The names that are left decide.
+abbrev pub tree-is_within {𝓁} : tree-is_within-given {𝓁, _}
+tree-is_within = record {
+  above = λ now.
+      (fuel : ℕ) × (length now.rest.now < fuel)
+      × (is_within now.args.name.now now.args.zone.now ≡ is_among (upwards fuel now.rest.now) now.args.zone.now);
+  above-measure = λ now. length now.rest;
+}
+
+abbrev pub tree-moved {𝓁} : tree-moved-given {𝓁, _}
+tree-moved = record {
+  above = λ now.
+      (fuel : ℕ) × (length now.rest.now < fuel) × (length now.rest.now ≤ length now.args.name.now)
+      × (from_first (names_above now.args.name.now) now.args.from.now
+        ≡ from_first (upwards fuel now.rest.now) now.args.from.now);
+  above-measure = λ now. length now.rest;
 }

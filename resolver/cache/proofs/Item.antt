@@ -3,7 +3,6 @@ mod Item {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.cache.crate.needs {𝓁} as needs
 from Rattle.cache.specs.Items use is_valid, item, item_of, label_of, nature_of, rank
-from Rattle.cache.crate.proofs.Slots use at_dropped
 from Rattle.cache.specs.Items use Item, Label, Nature, byte_at
 from Rattle.cache.specs.Life use four_at
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
@@ -15,6 +14,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.packet.specs.Lemmas.Above use at_dropped
 from Rattle.packet.specs.Reader use and_then, if◌then◌else◌, ◌<?◌
 
 pub item-impl-Item-is_valid-returns : needs.item-impl-Item-is_valid-returns-goal

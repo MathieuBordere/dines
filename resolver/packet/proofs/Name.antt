@@ -1,19 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Name {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.packet.crate.needs {𝓁} as needs
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ◌+◌
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.packet.crate.proofs.Names use
-    IsBegun, Part, begun_ends, cut_off, part_ends, part_fails, part_label, part_pointer, part_too_long, pointer_cut_off,
+    begun_ends, cut_off, part_ends, part_fails, part_label, part_pointer, part_too_long, pointer_cut_off,
     pointer_wrong, label_cut_off, reserved, runs_out, starts
 from Rattle.packet.crate.proofs.Reading use after_byte, picked
-from Rattle.packet.specs.Names use name
-from Rattle.packet.specs.Reader use number
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Reader use and_then, if◌then◌else◌, ◌==◌
 from native.List use drop, length, take
-from std.List use ◌++◌
+from std.Bool use false, true, ◌&&◌
 from std.Logic use inl, inr
-from std.Option use some
-from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub name-name-labels-init : needs.name-name-labels-init-goal
 name-name-labels-init known =
@@ -96,3 +95,32 @@ name-name-labels-preserved-2 known =
 
 pub name-name-returns : needs.name-name-returns-goal
 name-name-returns known = sym (runs_out known.labels.invariant known.labels-test.is)
+
+-- ---- whole_name
+
+pub name-whole_name-returns-in_err-found : needs.name-whole_name-returns-in_err-found-goal
+unfolding whole_name and_then
+name-whole_name-returns-in_err-found known =
+    let nothing = sym known.name-found.ensures.value ∙ known.in_err-found.is in
+    rw nothing refl
+
+pub name-whole_name-returns-then-len-end : needs.name-whole_name-returns-then-len-end-goal
+unfolding whole_name and_then if◌then◌else◌
+name-whole_name-returns-then-len-end known =
+    let read = sym known.name-found.ensures.value ∙ known.in_ok-found.is in
+    let (found, end) = known.in_ok-found.field-0 in
+    let wrong : (end == length known.args.bytes.now && length found == end) ≡ false = elim known.after-if-end-len-2.branch [
+      | inl way ↦ grind only (way.if-end-len.is, known.len.ensures.value)
+      | inr way ↦ grind only (way.if-len-end.is, way.len-else-end-len.ensures.value, known.fields_of-found.is)
+    ] in
+    rw (read, wrong) refl
+
+pub name-whole_name-returns : needs.name-whole_name-returns-goal
+unfolding whole_name and_then if◌then◌else◌
+name-whole_name-returns known =
+    let read = sym known.name-found.ensures.value ∙ known.in_ok-found.is in
+    let (found, end) = known.in_ok-found.field-0 in
+    let right : (end == length known.args.bytes.now && length found == end) ≡ true =
+      grind only (known.if-end-len.is, known.len.ensures.value, known.if-len-end.is,
+        known.len-else-end-len.ensures.value, known.fields_of-found.is) in
+    rw (read, right) refl

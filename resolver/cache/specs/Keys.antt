@@ -6,11 +6,11 @@ from Rattle.cache.specs.Items use Label, Nature
 from Rattle.cache.types use Failure, Insecure, MissingName, Secure, Unchecked
 from Rattle.packet.specs.Canonical use lower
 from Rattle.packet.specs.Messages use two_bytes
+from Rattle.packet.specs.Tree use after_first, names_above
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
-from native.List use drop, length, take
-from std.Bool use ◌||◌
+from native.List use length, take
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from std.Option use none, some
 
 unfoldable pub plain : (space kind : ℕ) (name : List ℕ) → List ℕ
 plain space kind name = space ∷ (two_bytes kind ++ lower name)
@@ -33,11 +33,6 @@ unfoldable pub referral_key : (zone : List ℕ) → List ℕ
 referral_key zone = plain 4 0 zone
 
 -- ---- Proofs, in the order of names (RFC 4034, section 6.1)
-
--- The name above this one, unless this is the root.
-unfoldable pub after_first : (name : List ℕ) → Option (List ℕ)
-after_first [] = none
-after_first (size ∷ more) = if size == 0 || length more <? size then none else some (drop size more)
 
 unfoldable pub first_label : (name : List ℕ) → List ℕ
 first_label [] = []
@@ -67,13 +62,5 @@ proof_key zone kind name = plain 5 kind zone ++ ordered name
 
 -- ---- Referrals
 
-unfoldable pub upwards : (fuel : ℕ) → (name : List ℕ) → List (List ℕ)
-upwards zero _ = []
-upwards (suc fuel) name = name ∷ elim (after_first name) [ none ↦ [] | some rest ↦ upwards fuel rest ]
-
--- A name and all names above it, the longest first.
-abbrev pub zones_above : (name : List ℕ) → List (List ℕ)
-zones_above name = upwards (suc (length name)) name
-
 abbrev pub referral_keys : (name : List ℕ) → List (List ℕ)
-referral_keys name = map referral_key (zones_above name)
+referral_keys name = map referral_key (names_above name)

@@ -1,6 +1,7 @@
 -- How the index follows the entries. Nothing here mentions the program.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.packet.specs.Lemmas.Above use at_dropped, at_same
 from Rattle.cache.crate.proofs.Entries use start_end, start_inside, start_next, start_rises, start_same
 from Rattle.cache.specs.Store use
     Entry, HasAt, IsIndex, IsNewest, Slot, Splits, by_key, encode, encode_all, places, start
@@ -25,15 +26,6 @@ mod _ {A : Type 0} where
         | inl inside ↦ inl (inside, sym (at_front front back i inside) ∙ is)
         | inr after ↦ inr (after, sym (at_back front back i (i - length front) (omega after)) ∙ is)
       ]
-
-  pub at_dropped : (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
-  at_dropped list zero i = ap (get_elem? list) omega
-  at_dropped [] (suc _) _ = refl
-  at_dropped (x ∷ rest) (suc n) i =
-      at_dropped rest n i ∙ (let next : suc (n + i) ≡ suc n + i = omega in ap (get_elem? (x ∷ rest)) next)
-
-  pub at_same : {list : List A} {i j : ℕ} {x y : A} → i ≡ j → HasAt list i x → HasAt list j y → x ≡ y
-  at_same {list} same one two = cc only (sym one ∙ ap (get_elem? list) same ∙ two)
 
   mod _ {B : Type 0} (f : A → B) where
     pub map_at : (list : List A) (i : ℕ) (x : A) → HasAt list i x → HasAt (map f list) i (f x)

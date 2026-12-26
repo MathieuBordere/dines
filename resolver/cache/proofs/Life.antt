@@ -3,11 +3,11 @@ mod Life {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.cache.crate.needs {𝓁} as needs
 from Prim.Native.Nat use min, ◌+◌
+from Rattle.packet.specs.Lemmas.Above use at_dropped
 from Rattle.cache.specs.Life use
     briefly, four_at, has_soa, lifetime, lowest, lowest_minimum, lowest_ttl, minimum_in, missing_life, record_life,
     ttl_of, until
 from Rattle.cache.crate.proofs.Lifetimes use by_kind, four_first, not_bogus
-from Rattle.cache.crate.proofs.Slots use at_dropped
 from Rattle.cache.types use Bogus, Failure, MissingName, MissingType, Records, item-Label as Label
 from Rattle.core.specs.Numbers.Bits use of_big_endian
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌

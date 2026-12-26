@@ -23,6 +23,20 @@ pub struct Record {
     ghost fits: { specs.Fits kind class rdata },
 }
 
+impl Record {
+    pub fn copy(&self) -> Record
+        ensures { result ≡ self.now }
+    {
+        Record {
+            owner: self.owner.copy(),
+            kind: self.kind,
+            class: self.class,
+            ttl: self.ttl,
+            rdata: self.rdata.to_vec(),
+        }
+    }
+}
+
 #[derive(Drop)]
 pub struct Message {
     pub id: u16,

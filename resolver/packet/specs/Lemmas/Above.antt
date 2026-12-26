@@ -1,0 +1,175 @@
+-- Lemmas on the names above a name, and what the tests of names mean.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.packet.specs.Canonical use SameName, lower
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use after_first, is_among, is_same, is_within, names_above, upwards
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-drop
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub at_dropped : (list : List A) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+  at_dropped list zero i = ap (get_elem? list) omega
+  at_dropped [] (suc _) _ = refl
+  at_dropped (x ∷ rest) (suc n) i =
+      at_dropped rest n i ∙ (let next : suc (n + i) ≡ suc n + i = omega in ap (get_elem? (x ∷ rest)) next)
+
+  pub at_same : {list : List A} {i j : ℕ} {x y : A} → i ≡ j → HasAt list i x → HasAt list j y → x ≡ y
+  at_same {list} same one two = cc only (sym one ∙ ap (get_elem? list) same ∙ two)
+
+-- What a name with another one above it looks like.
+pub record Goes (name rest : List ℕ) : Type 0 where
+  pub size : ℕ
+  pub more : List ℕ
+  pub is : name ≡ size ∷ more
+  pub left : rest ≡ drop size more
+  pub fits : size ≤ length more
+
+pub goes : (name rest : List ℕ) → after_first name ≡ some rest → Goes name rest
+unfolding after_first if◌then◌else◌
+goes [] _ is = absurd (cc only is)
+goes (size ∷ more) rest is = go (size == 0 || length more <? size) refl
+  where
+    go : (ends : Bool) → (size == 0 || length more <? size) ≡ ends → Goes (size ∷ more) rest
+    go true over = let never : none ≡ some rest = rw over at is in absurd (cc only never)
+    go false under =
+        let same : some (drop size more) ≡ some rest = rw under at is in
+        record { size = size; more = more; is = refl; left = sym (cc only same); fits = grind only under; }
+
+pub drop_one : {A : Type 0} (list : List A) (n : ℕ) {x : A} {rest : List A} → drop n list ≡ x ∷ rest → drop (n + 1) list ≡ rest
+drop_one [] zero is = absurd (cc only is)
+drop_one [] (suc _) is = absurd (cc only is)
+drop_one (_ ∷ _) zero is = cc only is
+drop_one (x ∷ more) (suc n) is =
+    ap (λ m. drop m (x ∷ more)) (let next : suc n + 1 ≡ suc (n + 1) = omega in next) ∙ drop_one more n is
+
+pub zone_first : (fuel : ℕ) (zone : List ℕ) → length zone < fuel → HasAt (upwards fuel zone) 0 zone
+unfolding upwards
+zone_first zero _ never = absurd (omega only never)
+zone_first (suc _) _ _ = refl
+
+pub zone_next : (fuel : ℕ) (zone above : List ℕ) → length zone < fuel → after_first zone ≡ some above
+    → (less : ℕ) × (fuel ≡ suc less) × (upwards fuel zone ≡ zone ∷ upwards less above)
+unfolding upwards
+zone_next zero _ _ never _ = absurd (omega only never)
+zone_next (suc less) _ _ _ is = (less, refl, rw is refl)
+
+pub zone_last : (fuel : ℕ) (zone : List ℕ) → length zone < fuel → after_first zone ≡ none → upwards fuel zone ≡ [ zone ]
+unfolding upwards
+zone_last zero _ never _ = absurd (omega only never)
+zone_last (suc _) _ _ is = rw is refl
+
+-- The current zone is the next one of the list.
+pub is_next : (zones : List (List ℕ)) (above fuel : ℕ) (zone : List ℕ) → length zone < fuel
+    → drop above zones ≡ upwards fuel zone → HasAt zones above zone
+is_next zones above fuel zone enough left =
+    ap (get_elem? zones) (let same : above ≡ above + 0 = omega in same) ∙ sym (at_dropped zones above 0)
+    ∙ ap (λ l. get_elem? l 0) left ∙ zone_first fuel zone enough
+
+-- ---- A walk up from a name
+
+pub shorter : {name rest : List ℕ} → after_first name ≡ some rest → suc (length rest) ≤ length name
+shorter {name} {rest} is =
+    let step = goes name rest is in
+    omega (ap length step.is, ap length step.left, length-drop step.size step.more)
+
+mod _ (Q : List ℕ → Type 0) (name : List ℕ) where
+  -- `rest` is `n` names above `name`, and all names before it have `Q`.
+  abbrev pub Walked : (rest : List ℕ) (n : ℕ) → Type 0
+  Walked rest n =
+      (fuel : ℕ) × (length rest < fuel) × (drop n (names_above name) ≡ upwards fuel rest)
+      × ((m : ℕ) (one : List ℕ) → m < n → HasAt (names_above name) m one → Q one)
+
+  pub walk_starts : Walked name 0
+  walk_starts = (suc (length name), omega, refl, λ m _ never _. absurd (omega only never))
+
+  pub walk_is_at : {rest : List ℕ} {n : ℕ} → Walked rest n → HasAt (names_above name) n rest
+  walk_is_at {rest} {n} (fuel, enough, left, _) = is_next (names_above name) n fuel rest enough left
+
+  before_or_here : {rest : List ℕ} {n : ℕ} → Walked rest n → Q rest
+      → (m : ℕ) (one : List ℕ) → m < n + 1 → HasAt (names_above name) m one → Q one
+  before_or_here {rest} {n} walked here m one before there =
+      let which : (m < n) ⊎ (m ≡ n) = omega only before in
+      elim which [
+        | inl earlier ↦ walked.3 m one earlier there
+        | inr same ↦ subst Q (at_same (sym same) (walk_is_at walked) there) here
+      ]
+
+  pub walk_goes_on : {rest more : List ℕ} {n : ℕ} → Walked rest n → Q rest → after_first rest ≡ some more
+      → Walked more (n + 1)
+  walk_goes_on {rest} {more} {n} walked here is =
+      let (fuel, enough, left, _) = walked in
+      let (less, fuel_is, all) = zone_next fuel rest more enough is in
+      (less, omega only (shorter is, enough, fuel_is), drop_one (names_above name) n (left ∙ all),
+        before_or_here walked here)
+
+  pub walk_ends : {rest : List ℕ} {n : ℕ} → Walked rest n → Q rest → after_first rest ≡ none
+      → (m : ℕ) (one : List ℕ) → HasAt (names_above name) m one → Q one
+  walk_ends {rest} {n} walked here is m one there =
+      let (fuel, enough, left, _) = walked in
+      let size = ap length (drop_one (names_above name) n (left ∙ zone_last fuel rest enough is)) in
+      before_or_here walked here m one
+        (omega (size, at_bound (names_above name) m there, length-drop (n + 1) (names_above name))) there
+
+-- ---- The tests say what they should
+
+lists_equal : (xs ys : List ℕ) → list_eq eqb xs ys ≡ true → xs ≡ ys
+lists_equal [] [] _ = refl
+lists_equal [] (_ ∷ _) never = absurd (cc only never)
+lists_equal (_ ∷ _) [] never = absurd (cc only never)
+lists_equal (x ∷ xs) (y ∷ ys) is =
+    let both : (x ≡ y) × (list_eq eqb xs ys ≡ true) = (grind only is, grind only is) in
+    λ i. both.0 i ∷ lists_equal xs ys both.1 i
+
+list_itself : (xs : List ℕ) → list_eq eqb xs xs ≡ true
+list_itself [] = refl
+list_itself (x ∷ xs) = grind only (list_itself xs)
+
+pub same_means : (one other : List ℕ) → is_same one other ≡ true ↔ SameName one other
+same_means one other =
+    (lists_equal (lower one) (lower other),
+      λ same. ap (list_eq eqb (lower one)) (sym same) ∙ list_itself (lower one))
+
+pub same_test : {one other : Bool} → one ≡ true ↔ other ≡ true → one ≡ other
+same_test {one = true} is = sym (is.0 refl)
+same_test {one = false} {other = true} is = is.1 refl
+same_test {one = false} {other = false} _ = refl
+
+-- A name is within a zone if the zone's name is its own or one above it.
+abbrev pub IsWithin : (name zone : List ℕ) → Type 0
+IsWithin name zone = (n : ℕ) × (above : List ℕ) × HasAt (names_above name) n above × SameName above zone
+
+among_then : (names : List (List ℕ)) (one : List ℕ) → is_among names one ≡ true
+    → (n : ℕ) × (above : List ℕ) × HasAt names n above × SameName above one
+among_then [] _ never = absurd (cc only never)
+among_then (first ∷ others) one is =
+    let which : (is_same first one ≡ true) ⊎ (is_among others one ≡ true) = grind only is in
+    elim which [
+      | inl here ↦ (0, first, refl, (same_means first one).0 here)
+      | inr later ↦
+          let (n, above, there, same) = among_then others one later in
+          (suc n, above, there, same)
+    ]
+
+then_among : (names : List (List ℕ)) (one : List ℕ) (n : ℕ) (above : List ℕ) → HasAt names n above → SameName above one
+    → is_among names one ≡ true
+then_among [] _ _ _ there _ = absurd (cc only there)
+then_among (first ∷ others) one zero above there same =
+    let is : first ≡ above = cc only there in
+    rw (is, (same_means above one).1 same) refl
+then_among (first ∷ others) one (suc n) above there same =
+    let later = then_among others one n above there same in grind only later
+
+pub within_means : (name zone : List ℕ) → is_within name zone ≡ true ↔ IsWithin name zone
+unfolding is_within
+within_means name zone =
+    (among_then (names_above name) zone,
+      λ is. then_among (names_above name) zone is.0 is.1 is.2 is.3)

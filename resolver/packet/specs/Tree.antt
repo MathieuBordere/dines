@@ -1,0 +1,50 @@
+-- Names as a tree, with the root on top.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.packet.specs.Canonical use lower
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, false, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- The name above this one, unless this is the root.
+unfoldable pub after_first : (name : List ℕ) → Option (List ℕ)
+after_first [] = none
+after_first (size ∷ more) = if size == 0 || length more <? size then none else some (drop size more)
+
+-- `fuel` only has to be large enough.
+unfoldable pub upwards : (fuel : ℕ) → (name : List ℕ) → List (List ℕ)
+upwards zero _ = []
+upwards (suc fuel) name = name ∷ elim (after_first name) [ none ↦ [] | some rest ↦ upwards fuel rest ]
+
+-- A name and all names above it, the longest first.
+abbrev pub names_above : (name : List ℕ) → List (List ℕ)
+names_above name = upwards (suc (length name)) name
+
+-- P7, as a test.
+abbrev pub is_same : (one other : List ℕ) → Bool
+is_same one other = list_eq eqb (lower one) (lower other)
+
+abbrev pub is_among : (names : List (List ℕ)) (one : List ℕ) → Bool
+is_among [] _ = false
+is_among (first ∷ others) one = is_same first one || is_among others one
+
+-- Whether the name is that of the zone, or lies below it.
+unfoldable pub is_within : (name zone : List ℕ) → Bool
+is_within name zone = is_among (names_above name) zone
+
+-- What is above the name and first the same as `one`.
+unfoldable pub from_first : (names : List (List ℕ)) (one : List ℕ) → Option (List ℕ)
+from_first [] _ = none
+from_first (first ∷ others) one = if is_same first one then some first else from_first others one
+
+-- The labels before `from` stay, and `to` comes after them (RFC 6672, section 2.2).
+unfoldable pub moved : (name from to : List ℕ) → Option (List ℕ)
+moved name from to = elim (from_first (names_above name) from) [
+  | none ↦ none
+  | some rest ↦ whole_name (take (length name - length rest) name ++ to)
+]

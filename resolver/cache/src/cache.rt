@@ -1,10 +1,10 @@
 //! Answers, failures, referrals and proofs, for as long as the rules allow.
 
 use crate::item::{pack, unpack, Item, Label, Nature};
-use crate::key::{after_first, answer_keys, entry_key, proof_key, proof_prefix, referral_key};
+use crate::key::{answer_keys, entry_key, proof_key, proof_prefix, referral_key};
 use crate::life::{briefly, lifetime};
 use crate::store::Store;
-use packet::{Name, Record};
+use packet::{after_first, Name, Record};
 use std::marker::Model;
 
 /// `now` is always the time by the calendar in seconds, at the moment the question arrived.

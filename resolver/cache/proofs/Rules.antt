@@ -1,8 +1,8 @@
 -- C1 to C11 of `docs/RULES.md`, as they follow from the contracts of `Cache`. C6 is up to the resolver: here each entry
 -- is only found while it is valid itself.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.packet.specs.Lemmas.Above use at_dropped
 from Rattle.cache.crate.proofs.Lifetimes use by_kind, by_label, lowest_each, lowest_low, minimum_each, minimum_low, not_bogus
-from Rattle.cache.crate.proofs.Slots use at_dropped
 from Rattle.cache.specs.Cache use Finds, FindsBest, Holds, IsOutranked, Puts, aged, answer_keys, failing, shown, with_ttl
 from Rattle.cache.specs.Items use Item, Label, Nature, is_valid, item, rank
 from Rattle.cache.specs.Keys use entry_key, plain, proof_key, referral_key, space_of

@@ -1,0 +1,169 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tree {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.packet.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Lemmas.Above use same_means, same_test, shorter, zone_last, zone_next
+from Rattle.packet.crate.proofs.Lowered use same_but_case
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use after_first, from_first, is_among, is_same, is_within, moved, upwards
+from native.List use drop, get_elem?, length, take
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The first label
+
+root_ends : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → (size ≡ 0) ⊎ (length name - 1 < size)
+    → after_first name ≡ none
+unfolding after_first if◌then◌else◌
+root_ends {name = []} is _ = absurd (cc only is)
+root_ends {name = x ∷ more} {size} is ends =
+    let same : x ≡ size = cc only is in
+    let over : (x == 0 || length more <? x) ≡ true = elim ends [
+      | inl is_zero ↦ grind only (same, is_zero)
+      | inr short ↦ grind only (same, short)
+    ] in
+    rw over refl
+
+no_name : (name : List ℕ) → length name ≡ 0 → after_first name ≡ none
+unfolding after_first
+no_name [] _ = refl
+no_name (_ ∷ _) is = absurd (omega only is)
+
+goes_on : {name : List ℕ} {size : ℕ} → get_elem? name 0 ≡ some size → ¬ (size ≡ 0) → size ≤ length name - 1
+    → after_first name ≡ some (drop (1 + size) name)
+unfolding after_first if◌then◌else◌
+goes_on {name = []} is _ _ = absurd (cc only is)
+goes_on {name = x ∷ more} {size} is some_size fits =
+    let same : x ≡ size = cc only is in
+    let under : (x == 0 || length more <? x) ≡ false = grind only (same, some_size, fits) in
+    let next : 1 + size ≡ suc x = omega same in
+    rw (under, next) refl
+
+pub tree-after_first-returns-then-is_empty : needs.tree-after_first-returns-then-is_empty-goal
+tree-after_first-returns-then-is_empty known =
+    no_name known.args.name.now (grind only (known.is_empty.ensures.value, known.if-is_empty.is))
+
+pub tree-after_first-returns-then-len-size : needs.tree-after_first-returns-then-len-size-goal
+tree-after_first-returns-then-len-size known =
+    root_ends known.element-name.is elim known.after-if-size-eq0-2.branch [
+      | inl way ↦ inl (omega (way.if-size-eq0.is, known.size.is))
+      | inr way ↦ inr (omega (way.if-len-size.is, way.len.ensures.value, known.size.is))
+    ]
+
+pub tree-after_first-returns : needs.tree-after_first-returns-goal
+tree-after_first-returns known =
+    goes_on known.element-name.is (λ zero. known.if-size-eq0.is (known.size.is ∙ zero))
+      (omega (known.if-len-size.is, known.len.ensures.value, known.size.is))
+    ∙ ap some (ap (λ n. drop (1 + n) known.args.name.now) (sym known.size.is) ∙ sym known.index.ensures.value)
+
+-- ---- Tests of names
+
+among_first : (fuel : ℕ) (rest zone : List ℕ) → length rest < fuel → is_same rest zone ≡ true
+    → is_among (upwards fuel rest) zone ≡ true
+unfolding upwards
+among_first zero _ _ never _ = absurd (omega only never)
+among_first (suc _) _ _ _ is = rw is refl
+
+pub tree-is_same-returns : needs.tree-is_same-returns-goal
+tree-is_same-returns known =
+    let one = known.args.one.now in
+    let other = known.args.other.now in
+    let test = known.eq_ignore_ascii_case.ensures.value in
+    let bytes = same_but_case one other in
+    let means = same_means one other in
+    same_test (λ is. means.1 (bytes.0 (test.0 is)), λ is. test.1 (bytes.1 (means.0 is)))
+
+pub tree-is_within-above-init : needs.tree-is_within-above-init-goal
+unfolding is_within
+tree-is_within-above-init known = (suc (length known.args.name.now), omega, refl)
+
+pub tree-is_within-returns-then-is_same : needs.tree-is_within-returns-then-is_same-goal
+tree-is_within-returns-then-is_same known =
+    let zone = known.args.zone.now in
+    let (fuel, enough, all) = known.above.invariant in
+    let here = sym known.is_same.ensures.value ∙ known.if-is_same.is in
+    sym (all ∙ among_first fuel known.above.rest.now zone enough here)
+
+pub tree-is_within-returns-in-None : needs.tree-is_within-returns-in-None-goal
+tree-is_within-returns-in-None known =
+    let (fuel, enough, all) = known.above.invariant in
+    let here = sym known.is_same.ensures.value ∙ known.if-is_same.is in
+    let ends = rw known.in-None.is at known.after_first.ensures.value in
+    sym (all ∙ ap (λ l. is_among l known.args.zone.now) (zone_last fuel known.above.rest.now enough ends) ∙ rw here refl)
+
+pub tree-is_within-above-preserved : needs.tree-is_within-above-preserved-goal
+tree-is_within-above-preserved known =
+    let zone = known.args.zone.now in
+    let (fuel, enough, all) = known.above.invariant in
+    let here = sym known.is_same.ensures.value ∙ known.if-is_same.is in
+    let next = rw known.in-Some.is at known.after_first.ensures.value in
+    let (less, fuel_is, names) = zone_next fuel known.above.rest.now known.in-Some.field-0.now enough next in
+    (less, omega (shorter next, enough, fuel_is), all ∙ ap (λ l. is_among l zone) names ∙ rw here refl)
+
+pub tree-is_within-above-smaller : needs.tree-is_within-above-smaller-goal
+tree-is_within-above-smaller known = shorter (rw known.in-Some.is at known.after_first.ensures.value)
+
+-- ---- moved
+
+from_here : (fuel : ℕ) (rest from : List ℕ) → length rest < fuel → is_same rest from ≡ true
+    → from_first (upwards fuel rest) from ≡ some rest
+unfolding from_first upwards if◌then◌else◌
+from_here zero _ _ never _ = absurd (omega only never)
+from_here (suc _) _ _ _ is = rw is refl
+
+pub tree-moved-above-init : needs.tree-moved-above-init-goal
+tree-moved-above-init known = (suc (length known.args.name.now), omega, omega, refl)
+
+pub tree-moved-returns-in_err-rest : needs.tree-moved-returns-in_err-rest-goal
+unfolding moved from_first if◌then◌else◌
+tree-moved-returns-in_err-rest known = 
+    let from = known.args.from.now in
+    let (fuel, enough, _, all) = known.above.invariant in
+    let here = sym known.is_same.ensures.value ∙ known.above-test.is in
+    let ends = rw known.in_err-rest.is at known.after_first-rest.ensures.value in
+    let last : from_first [ known.above.rest.now ] from ≡ none = rw here refl in
+    let nothing = all ∙ ap (λ l. from_first l from) (zone_last fuel known.above.rest.now enough ends) ∙ last in
+    rw nothing refl
+
+pub tree-moved-above-preserved : needs.tree-moved-above-preserved-goal
+unfolding from_first if◌then◌else◌
+tree-moved-above-preserved known =
+    let from = known.args.from.now in
+    let (fuel, enough, short, all) = known.above.invariant in
+    let here = sym known.is_same.ensures.value ∙ known.above-test.is in
+    let next = rw known.in_ok-rest.is at known.after_first-rest.ensures.value in
+    let (less, fuel_is, names) = zone_next fuel known.above.rest.now known.in_ok-rest.field-0.now enough next in
+    (less, omega (shorter next, enough, fuel_is), omega (shorter next, short),
+      all ∙ ap (λ l. from_first l from) names ∙ rw here refl)
+
+pub tree-moved-above-smaller : needs.tree-moved-above-smaller-goal
+tree-moved-above-smaller known = shorter (rw known.in_ok-rest.is at known.after_first-rest.ensures.value)
+
+pub tree-moved-overflow_sub-wire : needs.tree-moved-overflow_sub-wire-goal
+tree-moved-overflow_sub-wire known =
+    omega (known.len.ensures.value, known.len-2.ensures.value, known.above.invariant.2)
+
+pub tree-moved-index-requires : needs.tree-moved-index-requires-goal
+tree-moved-index-requires known = omega (known.len.ensures.value)
+
+pub tree-moved-returns : needs.tree-moved-returns-goal
+unfolding moved
+tree-moved-returns known =
+    let name = known.args.name.now in
+    let rest = known.above.rest.now in
+    let (fuel, enough, _, all) = known.above.invariant in
+    let here = sym known.is_same.ensures.value ∙ known.above-test.is in
+    let found = all ∙ from_here fuel rest known.args.from.now enough here in
+    let size : known.len.result - known.len-2.result ≡ length name - length rest =
+      omega (known.len.ensures.value, known.len-2.ensures.value) in
+    let start = equal_clones known.index.result.now known.to_vec-wire.result known.to_vec-wire.ensures.value
+      ∙ known.index.ensures.value ∙ ap (λ n. take n name) size in
+    let bytes = known.deref.ensures.value ∙ equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ l. l ++ known.args.to.now) start in
+    known.whole_name.ensures.value ∙ ap whole_name bytes ∙ rw found refl

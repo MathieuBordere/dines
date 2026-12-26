@@ -28,6 +28,23 @@ impl Name {
     {
         &self.wire
     }
+
+    pub fn copy(&self) -> Name
+        ensures { result ≡ self.now }
+    {
+        Name { wire: self.wire.to_vec() }
+    }
+}
+
+/// The name that these bytes are, or `None` if they are anything else.
+pub fn whole_name(bytes: &[u8]) -> Option<Name>
+    ensures { result ≡ specs.whole_name bytes.now }
+{
+    let (found, end) = name(bytes, 0)?;
+    if end != bytes.len() || found.wire.len() != end {
+        return None;
+    }
+    Some(found)
 }
 
 /// Reads the name at `at`, and gives the position after it.

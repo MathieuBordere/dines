@@ -1,13 +1,14 @@
 -- What the parts of the code do to a store's memory. Nothing here mentions the program.
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.packet.specs.Lemmas.Above use at_same
 from Rattle.cache.crate.proofs.Entries use
     AllSized, at_start, decode_all, drop_all, encode_append, encode_one, encode_size, key_of, key_size_of,
     start_inside,
     value_of, value_size_of
 from Rattle.cache.crate.proofs.Slots use
-    Gap, at_joined, at_same, cut, gap_hit, gap_miss, index_added, index_kept, index_removed, index_size, is_oldest,
-    key_equal, key_itself, offset_of, place_at, with_new
+    Gap, at_joined, cut, gap_hit, gap_miss, index_added, index_kept, index_removed, index_size, is_oldest, key_equal,
+    key_itself, offset_of, place_at, with_new
 from Rattle.cache.specs.Store use
     Entry, HasAt, HasDropped, HasNone, HasRoom, IsIndex, IsLastBefore, IsNewest, IsSized, IsSound, IsStored, Memory,
     Slot, Splits, by_key, count_keys, count_with, encode, encode_all, entries, has_key, key_size, places, start, value_size

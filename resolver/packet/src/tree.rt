@@ -1,0 +1,59 @@
+//! Names as a tree, with the root on top.
+
+use crate::name::{whole_name, Name};
+
+/// The name above this one, or `None` for the root.
+pub fn after_first(name: &[u8]) -> Option<&[u8]>
+    ensures {
+        elim result [
+            | None ↦ specs.after_first name.now ≡ None
+            | Some rest ↦ specs.after_first name.now ≡ Some rest.now
+        ]
+    }
+{
+    if name.is_empty() {
+        return None;
+    }
+    let size = name[0] as usize;
+    if size == 0 || name.len() - 1 < size {
+        return None;
+    }
+    Some(&name[1 + size..])
+}
+
+/// Whether two names only differ in the case of ASCII letters.
+pub fn is_same(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ specs.is_same one.now other.now }
+{
+    one.eq_ignore_ascii_case(other)
+}
+
+/// Whether a name is that of the zone, or lies below it.
+pub fn is_within(name: &[u8], zone: &[u8]) -> bool
+    ensures { result ≡ specs.is_within name.now zone.now }
+{
+    let mut rest = name;
+    'above: loop {
+        if is_same(rest, zone) {
+            return true;
+        }
+        match after_first(rest) {
+            Some(more) => rest = more,
+            None => return false,
+        }
+    }
+}
+
+/// The name with its end `from` replaced by `to`, as a DNAME record asks (RFC 6672, section 2.2). Gives `None` if it isn't
+/// within `from`, or if the new name is too long.
+pub fn moved(name: &[u8], from: &[u8], to: &[u8]) -> Option<Name>
+    ensures { result ≡ specs.moved name.now from.now to.now }
+{
+    let mut rest = name;
+    'above: while !is_same(rest, from) {
+        rest = after_first(rest)?;
+    }
+    let mut wire = name[..name.len() - rest.len()].to_vec();
+    wire.extend_from_slice(to);
+    whole_name(&wire)
+}

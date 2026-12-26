@@ -7,7 +7,7 @@ from Rattle.packet.specs.Reader use
 from native.List use length
 from std.Bool use ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use some
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- ---- P3: which names there are
@@ -56,3 +56,8 @@ name = do
   found ← name_from most_steps start
   require (length found ≤? 255)
   pure found
+
+-- The bytes are one name, without compression.
+unfoldable pub whole_name : (bytes : List ℕ) → Option (List ℕ)
+whole_name bytes =
+    and_then (name bytes 0) λ found end. if end == length bytes && length found == end then some found else none

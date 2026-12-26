@@ -1,6 +1,7 @@
 //! The keys under which data is kept.
 
 use crate::item::{Label, Nature};
+use packet::after_first;
 
 const ANSWERS: u8 = 0;
 const MISSING_NAMES: u8 = 1;
@@ -54,25 +55,6 @@ pub fn proof_key(zone: &[u8], kind: u16, name: &[u8]) -> Vec<u8>
     let mut key = proof_prefix(zone, kind);
     key.extend_from_slice(&ordered(name));
     key
-}
-
-/// The name above this one, or `None` for the root.
-pub fn after_first(name: &[u8]) -> Option<&[u8]>
-    ensures {
-        elim result [
-            | None ↦ specs.after_first name.now ≡ None
-            | Some rest ↦ specs.after_first name.now ≡ Some rest.now
-        ]
-    }
-{
-    if name.is_empty() {
-        return None;
-    }
-    let size = name[0] as usize;
-    if size == 0 || name.len() - 1 < size {
-        return None;
-    }
-    Some(&name[1 + size..])
 }
 
 fn space_of(label: Label, nature: Nature) -> u8

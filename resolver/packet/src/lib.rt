@@ -9,9 +9,11 @@ mod message;
 mod name;
 mod rdata;
 mod reader;
+mod tree;
 mod writer;
 
 pub use canonical::{is_same_name, signed_form, signed_order};
 pub use message::{message, Message, Question, Record};
-pub use name::Name;
+pub use name::{whole_name, Name};
+pub use tree::{after_first, is_same, is_within, moved};
 pub use writer::write;

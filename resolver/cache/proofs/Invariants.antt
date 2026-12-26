@@ -8,11 +8,12 @@ from Rattle.cache.crate.given use
     store-impl-Store-add-given, store-impl-Store-search-given
 from Rattle.cache.specs.Cache use Finds, FindsNone, answer_keys, with_ttl
 from Rattle.cache.specs.Items use Item, rank
-from Rattle.cache.specs.Keys use escaped, labels_in, ordered_labels, referral_key, upwards, zones_above
+from Rattle.cache.specs.Keys use escaped, labels_in, ordered_labels, referral_key
+from Rattle.packet.specs.Lemmas.Above use Walked
 from Rattle.cache.specs.Life use has_soa, lowest, lowest_minimum, lowest_ttl
 from Rattle.packet.specs.Canonical use lower
 from Rattle.cache.specs.Store use HasAt, HasDropped, Indexes, Less, Slot, by_key, entries, size_of
-from native.List use drop, length
+from native.List use length
 from std.List use List, ◌++◌
 from std.Option use none, some
 from std.Path use ◌≡◌
@@ -58,11 +59,9 @@ cache-impl-Cache-answer = record {
 abbrev pub cache-impl-Cache-referral {𝓁} : cache-impl-Cache-referral-given {𝓁, _}
 cache-impl-Cache-referral = record {
   zones = λ now.
-      (fuel : ℕ) × (length now.zone.now < fuel)
-      × (drop now.above (zones_above now.args.name.now) ≡ upwards fuel now.zone.now)
-      × (now.above + length now.zone.now ≤ length now.args.name.now)
-      × ((n : ℕ) (zone : List ℕ) → n < now.above → HasAt (zones_above now.args.name.now) n zone
-        → FindsNone now.args.self.now now.args.now (referral_key zone));
+      Walked (λ zone. FindsNone now.args.self.now now.args.now (referral_key zone))
+        now.args.name.now now.zone.now now.above
+      × (now.above + length now.zone.now ≤ length now.args.name.now);
   zones-measure = λ now. length now.zone;
 }
 
