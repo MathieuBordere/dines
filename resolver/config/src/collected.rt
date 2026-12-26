@@ -32,7 +32,8 @@ pub struct Mistake {
 pub fn read(text: &[u8]) -> Result<Config, Mistake>
     ensures {
         (it : _) → result ≡ Ok it
-        → (entries : List types.entry-Entry) × specs.AreRead (specs.lines text.now) entries × specs.IsMade entries it
+        → (entries : List types.entry-Entry) × specs.AreRead (specs.lines text.now) entries × specs.AreOnce entries
+          × specs.IsMade entries it
     }
 {
     let entries = entries(&lines(text))?;
@@ -45,7 +46,7 @@ pub fn read(text: &[u8]) -> Result<Config, Mistake>
 #[partial]
 #[never_panics]
 fn entries(lines: &[Vec<u8>]) -> Result<Vec<Entry>, Mistake>
-    ensures { (it : _) → result ≡ Ok it → specs.AreRead lines.now it }
+    ensures { (it : _) → result ≡ Ok it → specs.AreRead lines.now it × specs.AreOnce it }
 {
     let mut out = Vec::new();
     for i in 0..lines.len() {
@@ -79,12 +80,14 @@ fn sort(entry: &Entry) -> Option<u8>
     }
 }
 
-fn has_sort(entries: &[Entry], wanted: Option<u8>) -> bool {
+fn has_sort(entries: &[Entry], wanted: Option<u8>) -> bool
+    ensures { result ≡ false → specs.HasNoSort (length entries.now) entries.now wanted }
+{
     let Some(wanted) = wanted else {
         return false;
     };
-    for entry in entries {
-        if let Some(sort) = sort(entry) {
+    for i in 0..entries.len() {
+        if let Some(sort) = sort(&entries[i]) {
             if sort == wanted {
                 return true;
             }

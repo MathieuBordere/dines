@@ -4,12 +4,13 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌-◌, ◌≤◌
 from Rattle.config.crate.given use
     anchor-anchor-given, collected-anchors_in-given, collected-domains_in-given, collected-entries-given,
-    collected-four_in-given, collected-listen_in-given, collected-minimise_in-given, collected-networks_in-given,
-    collected-private_in-given, collected-roots_in-given, collected-sha1_in-given, collected-six_in-given,
-    collected-size_in-given, number-number-given, owner-owner-given, text-lines-given, text-words-given
+    collected-four_in-given, collected-has_sort-given, collected-listen_in-given, collected-minimise_in-given,
+    collected-networks_in-given, collected-private_in-given, collected-roots_in-given, collected-sha1_in-given,
+    collected-six_in-given, collected-size_in-given, number-number-given, owner-owner-given, text-lines-given,
+    text-words-given
 from Rattle.config.specs.Entries use
-    HaveEntries, HaveLines, anchors_in, domains_in, four_in, listen_in, minimise_in, networks_in, private_in, roots_in,
-    sha1_in, six_in, size_in
+    AreOnce, HasNoSort, HaveEntries, HaveLines, anchors_in, domains_in, four_in, listen_in, minimise_in, networks_in,
+    private_in, roots_in, sha1_in, six_in, size_in
 from Rattle.config.specs.Text use lines, lines_from, number_from, words, words_from
 from native.List use length
 from std.List use ◌++◌
@@ -41,8 +42,12 @@ anchor-anchor = record {
 
 abbrev pub collected-entries {𝓁} : collected-entries-given {𝓁, _}
 collected-entries = record {
-  loop-i = λ now. HaveLines now.args.lines.now now.out × HaveEntries now.i now.args.lines.now now.out;
+  loop-i = λ now.
+      HaveLines now.args.lines.now now.out × HaveEntries now.i now.args.lines.now now.out × AreOnce now.out;
 }
+
+abbrev pub collected-has_sort {𝓁} : collected-has_sort-given {𝓁, _}
+collected-has_sort = record { loop-i = λ now. HasNoSort now.i now.args.entries.now now.args.wanted; }
 
 abbrev pub collected-listen_in {𝓁} : collected-listen_in-given {𝓁, _}
 collected-listen_in = record { loop-entry = λ now. listen_in now.args.entries.now ≡ listen_in now.entry-iterator; }

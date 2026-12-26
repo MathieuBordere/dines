@@ -3,7 +3,7 @@ mod Entries {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.config.crate.needs {𝓁} as needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
-from Rattle.config.specs.Entries use HaveEntries, HaveLines, IsRead, Says
+from Rattle.config.specs.Entries use AreOnce, HasNoSort, HaveEntries, HaveLines, IsRead, Says, sort
 from Rattle.config.specs.Text use is_idle, words
 from Rattle.config.types use entry-Entry as Entry
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
@@ -104,6 +104,32 @@ mod _ (lines : List (List ℕ)) (entries : List Entry) (i : ℕ) (line : List �
             (length entries, it, new, subst (λ l. Says l it) (sym equal) says)
       ]
 
+mod _ (entries : List Entry) (it : Entry) (new : HasNoSort (length entries) entries (sort it)) where
+  -- A place in the longer list is one of the shorter list, or the last one.
+  old_or_last : (n : ℕ) (x : Entry) → HasAt (entries ++ [ it ]) n x
+      → ((n < length entries) × HasAt entries n x) ⊎ ((n ≡ length entries) × (x ≡ it))
+  old_or_last n x at =
+      let bound : n < length entries + 1 = omega only (at_bound (entries ++ [ it ]) n at, length-append entries [ it ]) in
+      elim (split n (length entries) bound) [
+        | inl before ↦ inl (before, sym (at_front entries [ it ] n before) ∙ at)
+        | inr last ↦ inr (last, cc only (at_back entries [ it ] n 0 omega, at))
+      ]
+    where
+      split : (n m : ℕ) → n < m + 1 → (n < m) ⊎ (n ≡ m)
+      split n m below = omega
+
+  once_more : AreOnce entries → AreOnce (entries ++ [ it ])
+  once_more once i j one other n here there its same = elim (old_or_last i one here) [
+      | inl (below, at) ↦ elim (old_or_last j other there) [
+        | inl (_, too) ↦ once i j one other n at too its same
+        | inr (_, last) ↦ absurd (new i one n below at its (ap sort (sym last) ∙ same))
+      ]
+      | inr (is, last) ↦ elim (old_or_last j other there) [
+        | inl (below, too) ↦ absurd (new j other n below too same (ap sort (sym last) ∙ its))
+        | inr (too, _) ↦ is ∙ sym too
+      ]
+    ]
+
 pub collected-entries-loop-i-preserved : needs.collected-entries-loop-i-preserved-goal
 collected-entries-loop-i-preserved known =
     let lines = known.args.lines.now in
@@ -113,16 +139,23 @@ collected-entries-loop-i-preserved known =
     let here : HasAt lines i line = cc only (known.element-lines.is, known.deref.ensures.value) in
     let next : (known.loop-i.i + 1) % address_space known.target ≡ i + 1 = grind in
     let read : IsRead line known.entry.result = known.entry.ensures.value in
-    let (known_lines, done) = known.loop-i.invariant in
+    let (known_lines, done, once) = known.loop-i.invariant in
     elim known.match-entry-in-Ok.branch [
       | inl way ↦
           let idle = subst (IsRead line) (known.in-Ok.is ∙ ap Ok way.in-None.is) read in
           let more = idle_line lines entries i line here idle done in
           (subst (HaveLines lines) (sym way.out-is) known_lines,
-            coe 0 1 (n. HaveEntries (sym next n) lines (sym way.out-is n)) more)
+            coe 0 1 (n. HaveEntries (sym next n) lines (sym way.out-is n)) more,
+            subst AreOnce (sym way.out-is) once)
       | inr way ↦
           let says = subst (IsRead line) (known.in-Ok.is ∙ ap Ok way.in-Some.is) read in
           let (all, more) = more_entries lines entries i line here way.in-Some.field-0 says known_lines done in
           let out = sym (way.out-is ∙ way.push.ensures.value) in
-          (subst (HaveLines lines) out all, coe 0 1 (n. HaveEntries (sym next n) lines (out n)) more)
+          let it = way.in-Some.field-0 in
+          let new : HasNoSort (length entries) entries (sort it) =
+            subst (λ l. HasNoSort (length l) l (sort it)) way.deref-in-Some.ensures.value
+              (subst (HasNoSort (length way.deref-in-Some.result.now) way.deref-in-Some.result.now)
+                way.sort.ensures.value (way.has_sort.ensures.value way.if-has_sort.is)) in
+          (subst (HaveLines lines) out all, coe 0 1 (n. HaveEntries (sym next n) lines (out n)) more,
+            subst AreOnce out (once_more entries it new once))
     ]

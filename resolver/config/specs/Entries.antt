@@ -14,11 +14,12 @@ from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.packet.specs.Messages use Record
 from Rattle.resolve.types use address-Address as Address
 from Rattle.std.specs.System.Net use IsIp, IsSocket, SocketV4, SocketV6
+from Rattle.std.specs.System.NetRanges use port_of
 from RattleGenerated.Prelude use Err, Ok, Result
 from native.List use length
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -28,7 +29,7 @@ switched false = NO
 
 -- What a key and its value say. The text of trust anchors and domains is left to the tests.
 abbrev pub Means : (key value : List ℕ) → Entry → Type 0
-Means key value (Listen socket) = (key ≡ LISTEN) × IsSocket value socket
+Means key value (Listen socket) = (key ≡ LISTEN) × IsSocket value socket × (port_of socket ≢ 0)
 Means key value (Allow network) = (key ≡ ALLOW) × IsNetwork value network
 Means key value (RootServer address) = (key ≡ ROOT_SERVER) × (ip : ℕ ⊎ ℕ) × IsIp value ip × (address ≡ address_of ip)
 Means key _ (TrustAnchor it) = (key ≡ TRUST_ANCHOR) × (it.class ≡ 1) × ((it.kind ≡ 43) ⊎ (it.kind ≡ 48))
@@ -78,6 +79,17 @@ sort (Four _) = some 3
 sort (Six _) = some 4
 sort (Minimise _) = some 5
 sort (CacheBytes _) = some 6
+
+-- No setting with a number is repeated.
+abbrev pub AreOnce : List Entry → Type 0
+AreOnce entries =
+    (i j : ℕ) (one other : Entry) (n : ℕ) → HasAt entries i one → HasAt entries j other
+    → sort one ≡ some n → sort other ≡ some n → i ≡ j
+
+-- None of the first entries has this number.
+abbrev pub HasNoSort : (count : ℕ) → List Entry → (wanted : Option ℕ) → Type 0
+HasNoSort count entries wanted =
+    (i : ℕ) (it : Entry) (n : ℕ) → i < count → HasAt entries i it → sort it ≡ some n → wanted ≢ some n
 
 abbrev pub listen_in : List Entry → Option (SocketV4 ⊎ SocketV6)
 listen_in [] = none
@@ -141,4 +153,4 @@ IsMade entries it =
     × (it.reach ≡ record {
         roots = roots_in entries; private = private_in entries; four = four_in entries; six = six_in entries;
       })
-    × (it.minimise ≡ minimise_in entries) × (it.cache_bytes ≡ size_in entries)
+    × (0 < length it.reach.roots) × (it.minimise ≡ minimise_in entries) × (it.cache_bytes ≡ size_in entries)

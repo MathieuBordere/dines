@@ -218,9 +218,9 @@ For Ed25519, *k* isn't reduced modulo the order, as in RFC 8032 (section 5.1.7).
 
 ## Configuration
 
-**Proven:** `read` never panics, whatever the text (O1). If it gives a configuration, then every line is empty, a comment or a known setting, and the settings are exactly those of the lines, or the usual value where none sets it. That goes for who may ask, the root servers, the address to listen on, every switch, and the size of the cache, with the text of addresses as Rattle's library defines it. `holds` tells exactly whether a network has a client: an IPv4 client is only in a network of IPv4, however either is written (N1). The proofs have no axioms.
+**Proven:** `read` never panics, whatever the text (O1). If it gives a configuration, then every line is empty, a comment or a known setting, and the settings are exactly those of the lines, or the usual value where none sets it. No setting that may occur once occurs twice, there is a root server, and the port to listen on isn't 0. That goes for who may ask, the root servers, the address to listen on, every switch, and the size of the cache, with the text of addresses as Rattle's library defines it. `holds` tells exactly whether a network has a client: an IPv4 client is only in a network of IPv4, however either is written (N1). The proofs have no axioms.
 
-**Not proven:** that trust anchors and domains say what their text says. For an anchor only its type and class are proven. Neither is that a right text is accepted, that a repeated setting is refused, or that the reason and line of a mistake are right. Rattle's library doesn't promise that its reader for addresses ends, so nor does `read`.
+**Not proven:** that trust anchors and domains say what their text says. For an anchor only its type and class are proven. Neither is that a right text is accepted, or that the reason and line of a mistake are right. Rattle's library doesn't promise that its reader for addresses ends, so nor does `read`.
 
 **Tested:** `configtest` compares with the reader of the frozen tests: on the configurations of all scenarios, on random ones, and on random ones with damage. It lists the few points where ours is stricter. It also has a case for each kind of mistake.
 

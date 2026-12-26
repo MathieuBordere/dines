@@ -4,6 +4,7 @@ pub mod Networks
 pub mod Entries
 pub from Rattle.core.specs.Sequences.Slice use HasAt
 pub from Rattle.std.specs.System.Net use IsIp, IsSocket
+pub from Rattle.std.specs.System.NetRanges use port_of
 pub from Text use *
 pub from Networks use *
 pub from Entries use *
