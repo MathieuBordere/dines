@@ -1,0 +1,133 @@
+-- Which numbers the elements of a field stand for. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.crypto.crate.proofs.Comparing use AreWords, value_fits
+from Rattle.crypto.crate.proofs.Congruence use plus_same, times_same, weight_power
+from Rattle.crypto.specs.Field use IsIn, minus, number, plus, unkeep
+from Rattle.crypto.specs.Modular use Keeps
+from Rattle.crypto.specs.Number use value, weight
+from Rattle.crypto.types use field-Element as Element
+from native.List use length, replicate, set
+from native.Nat use add-mod_right, mod-eq_of_lt, mod-lt, mod-mod, pow-suc
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+undone : (m k : ℕ) → m % 2 ≡ 1 → 2 ^ k * ((m + 1) / 2) ^ k % m ≡ 1 % m
+undone m zero odd =
+    let one : 1 * ((m + 1) / 2) ^ 0 ≡ 1 = omega in
+    ap (λ n. n % m) one
+undone m (suc k) odd =
+    let h = (m + 1) / 2 in
+    let whole : 2 * h ≡ 1 + m = omega only odd in
+    let turned : 2 ^ suc k * h ^ suc k ≡ 2 ^ k * h ^ k * (2 * h) =
+      ap (λ p. p * h ^ suc k) (pow-suc 2 k) ∙ ap (λ p. 2 ^ k * 2 * p) (pow-suc h k) ∙ omega in
+    ap (λ n. n % m) turned
+    ∙ times_same m (2 ^ k * h ^ k) (2 * h) 1 1 (undone m k odd) (ap (λ n. n % m) whole ∙ add-mod_right 1 m)
+
+unkept : (modulus : List ℕ) (x : ℕ)
+    → value modulus % 2 ≡ 1 → x * weight (length modulus) * unkeep modulus % value modulus ≡ x % value modulus
+unkept modulus x odd =
+    let m = value modulus in
+    let k = 64 * length modulus in
+    let turned : x * 2 ^ k * unkeep modulus ≡ x * (2 ^ k * unkeep modulus) = omega in
+    let same : x * 1 ≡ x = omega in
+    ap (λ w. x * w * unkeep modulus % m) (weight_power (length modulus))
+    ∙ ap (λ n. n % m) turned
+    ∙ times_same m x (2 ^ k * unkeep modulus) x 1 refl (undone m k odd)
+    ∙ ap (λ n. n % m) same
+
+pub kept_number : (modulus : List ℕ) (element : Element) (x : ℕ)
+    → value modulus % 2 ≡ 1 → Keeps modulus x element.words → number modulus element ≡ x % value modulus
+unfolding number
+kept_number modulus element x odd (_, is) =
+    let m = value modulus in
+    let w = weight (length modulus) in
+    times_same m (value element.words) (unkeep modulus) (x * w) (unkeep modulus)
+      (ap (λ n. n % m) is ∙ mod-mod (x * w) m) refl
+    ∙ unkept modulus x odd
+
+pub below : (modulus : List ℕ) (element : Element) → 1 < value modulus → number modulus element < value modulus
+unfolding number
+below modulus element above = mod-lt (value element.words * unkeep modulus) (omega only above)
+
+pub keeps_number : (modulus : List ℕ) (element : Element)
+    → value modulus % 2 ≡ 1 → IsIn modulus element → Keeps modulus (number modulus element) element.words
+unfolding number
+keeps_number modulus element odd (size, small) =
+    let m = value modulus in
+    let w = weight (length modulus) in
+    let h = unkeep modulus in
+    let v = value element.words in
+    let turned : v * h * w ≡ v * w * h = omega in
+    (size,
+      sym (mod-eq_of_lt small) ∙ sym (unkept modulus v odd) ∙ ap (λ n. n % m) (sym turned)
+      ∙ times_same m (v * h) w (v * h % m) w (sym (mod-mod (v * h) m)) refl)
+
+pub added : (modulus : List ℕ) (a b result : Element)
+    → value result.words ≡ (value a.words + value b.words) % value modulus
+    → number modulus result ≡ plus (value modulus) (number modulus a) (number modulus b)
+unfolding number
+added modulus a b result is =
+    let m = value modulus in
+    let h = unkeep modulus in
+    let x = value a.words in
+    let y = value b.words in
+    let spread : (x + y) * h ≡ x * h + y * h = omega in
+    times_same m (value result.words) h (x + y) h (ap (λ n. n % m) is ∙ mod-mod (x + y) m) refl
+    ∙ ap (λ n. n % m) spread
+    ∙ plus_same m (x * h) (y * h) (x * h % m) (y * h % m) (sym (mod-mod (x * h) m)) (sym (mod-mod (y * h) m))
+
+undo_plus : (m r a b : ℕ) → r < m → a < m → b < m → (r + b) % m ≡ a → r ≡ minus m a b
+undo_plus m r a b small_r small_a small_b is =
+    sym (mod-eq_of_lt small_r) ∙ sym (add-mod_right r m)
+    ∙ ap (λ n. n % m) whole
+    ∙ plus_same m (r + b) (m - b) a (m - b) (is ∙ sym (mod-eq_of_lt small_a)) refl
+  where
+    whole : r + m ≡ r + b + (m - b)
+    whole = omega only small_b
+
+pub taken : (modulus : List ℕ) (a b result : Element)
+    → 1 < value modulus
+    → (value result.words + value b.words) % value modulus ≡ value a.words
+    → number modulus result ≡ minus (value modulus) (number modulus a) (number modulus b)
+taken modulus a b result above is =
+    undo_plus (value modulus) (number modulus result) (number modulus a) (number modulus b)
+      (below modulus result above) (below modulus a above) (below modulus b above) (sym (added modulus result b a (sym is)))
+
+pub same_number : (modulus : List ℕ) (a b : Element)
+    → value modulus % 2 ≡ 1 → IsIn modulus a → IsIn modulus b
+    → number modulus a ≡ number modulus b → value a.words ≡ value b.words
+same_number modulus a b odd in_a in_b same =
+    (keeps_number modulus a odd in_a).1
+    ∙ ap (λ x. x * weight (length modulus) % value modulus) same
+    ∙ sym (keeps_number modulus b odd in_b).1
+
+-- What is left after taking away a number that isn't larger, in words.
+pub left_over : (rest old other : List ℕ) (under : Bool)
+    → AreWords rest
+    → length rest ≡ length old
+    → value rest + value other ≡ value old + cond under (weight (length old)) 0
+    → value other ≤ value old
+    → value rest ≡ value old - value other
+left_over rest old other false _ _ is _ = omega only is
+left_over rest old other true words size is room =
+    let small : value rest < weight (length old) =
+      subst (λ n. value rest < weight n) size (value_fits rest words) in
+    absurd (omega only (small, is, room))
+
+pub wrapped : (m x r : ℕ) → m ≤ x → x < 2 * m → r ≡ x - m → (r < m) × (r ≡ x % m)
+wrapped m x r above small is =
+    let less : r < m = omega only (above, small, is) in
+    let whole : r + m ≡ x = omega only (above, is) in
+    (less, sym (mod-eq_of_lt less) ∙ sym (add-mod_right r m) ∙ ap (λ n. n % m) whole)
+
+zeros : (n : ℕ) → value (replicate n 0) ≡ 0
+unfolding replicate
+zeros zero = refl
+zeros (suc n) = omega only (zeros n)
+
+pub small_is : (n x : ℕ) → 0 < n → value (set (replicate n 0) 0 x) ≡ x
+unfolding replicate set
+small_is zero _ some_words = absurd omega
+small_is (suc n) _ _ = omega only (zeros n)

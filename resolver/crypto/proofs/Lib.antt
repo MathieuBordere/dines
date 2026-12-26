@@ -6,6 +6,7 @@ pub mod Comparing
 pub mod Congruence
 pub mod Reducing
 pub mod Kept
+pub mod Elements
 pub mod Bits
 pub mod Bytes
 pub mod Examples
@@ -17,6 +18,9 @@ pub mod Number
 pub mod Modular
 pub mod Rsa
 pub mod Checks
+pub mod Field
+pub mod Curve
+pub mod Ecdsa
 pub mod Sha1
 pub mod Sha256
 pub mod Sha512

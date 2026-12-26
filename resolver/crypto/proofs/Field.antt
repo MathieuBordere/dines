@@ -1,0 +1,127 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Field {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.crypto.crate.proofs.Comparing use AreWords
+from Rattle.crypto.crate.proofs.Elements use added, below, keeps_number, kept_number, left_over, same_number, taken, wrapped
+from Rattle.crypto.specs.Field use number, unkeep
+from Rattle.crypto.specs.Modular use IsReduced
+from Rattle.crypto.specs.Number use value
+from native.List use length
+from native.Nat use mod-eq_of_lt, mul-mod-mod
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub field-impl-Modulus-element-returns : needs.field-impl-Modulus-element-returns-goal
+field-impl-Modulus-element-returns known =
+    let ready = known.ranges.self-invariant.ready in
+    kept_number known.args.self.now.words _ (value known.args.number.now) ready.0.1 known.enter.ensures.value
+    ∙ mod-eq_of_lt known.requires.1
+
+pub field-impl-Modulus-plain-returns : needs.field-impl-Modulus-plain-returns-goal
+field-impl-Modulus-plain-returns known =
+    let words = known.args.self.now.words in
+    let element = known.args.element.now in
+    let ready = known.ranges.self-invariant.ready in
+    known.leave.ensures.value (number words element)
+      (rw known.deref.ensures.value (keeps_number words element ready.0.1 known.requires))
+    ∙ mod-eq_of_lt (below words element ready.0.2)
+
+pub field-impl-Modulus-product-returns : needs.field-impl-Modulus-product-returns-goal
+field-impl-Modulus-product-returns known =
+    let words = known.args.self.now.words in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let odd = known.ranges.self-invariant.ready.0.1 in
+    kept_number words _ (number words a * number words b) odd
+      (known.times.ensures.value (number words a) (number words b)
+        (rw known.deref.ensures.value (keeps_number words a odd known.requires.0))
+        (rw known.deref-2.ensures.value (keeps_number words b odd known.requires.1)))
+
+pub field-impl-Modulus-sum-returns : needs.field-impl-Modulus-sum-returns-goal
+field-impl-Modulus-sum-returns known =
+    let words = known.args.self.now.words in
+    added words known.args.a.now known.args.b.now _
+      (known.plus.ensures.value
+        ∙ ap (λ x. (x + value known.deref-2.result.now) % value words) (ap value known.deref.ensures.value)
+        ∙ ap (λ y. (value known.args.a.now.words + y) % value words) (ap value known.deref-2.ensures.value))
+
+pub field-impl-Modulus-difference-returns : needs.field-impl-Modulus-difference-returns-goal
+field-impl-Modulus-difference-returns known =
+    let words = known.args.self.now.words in
+    taken words known.args.a.now known.args.b.now _ known.ranges.self-invariant.ready.0.2
+      (ap (λ y. (value known.minus.result + y) % value words) (sym (ap value known.deref-2.ensures.value))
+        ∙ known.minus.ensures.value ∙ ap value known.deref.ensures.value)
+
+pub field-impl-Modulus-is_same-returns : needs.field-impl-Modulus-is_same-returns-goal
+unfolding number
+field-impl-Modulus-is_same-returns known =
+    let words = known.args.self.now.words in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let odd = known.ranges.self-invariant.ready.0.1 in
+    let first = ap value known.deref.ensures.value in
+    let second = ap value known.deref-2.ensures.value in
+    let is = known.is_equal.ensures.value in
+    (λ yes. ap (λ v. v * unkeep words % value words) (sym first ∙ is.0 yes ∙ second),
+      λ same. is.1 (first ∙ same_number words a b odd known.requires.0 known.requires.1 same ∙ sym second))
+
+pub field-impl-Modulus-quotient-returns : needs.field-impl-Modulus-quotient-returns-goal
+field-impl-Modulus-quotient-returns known =
+    let m = value known.args.self.now.words in
+    let x = value known.args.x.now in
+    let y = value known.args.y.now in
+    let less = ap value known.deref.ensures.value ∙ known.less_two.ensures.value in
+    let inverse : value known.power-inverse.result ≡ y ^ (m - 2) % m =
+      known.power-inverse.ensures.value ∙ ap (λ e. y ^ e % m) less in
+    known.plain.ensures.value ∙ known.product.ensures.value
+    ∙ ap (λ a. a * number known.args.self.now.words known.element-2.result % m) known.element.ensures.value
+    ∙ ap (λ b. x * b % m) (known.element-2.ensures.value ∙ ap value known.deref-2.ensures.value ∙ inverse)
+    ∙ mul-mod-mod x (y ^ (m - 2)) m
+
+pub field-impl-Modulus-less_two-short-requires : needs.field-impl-Modulus-less_two-short-requires-goal
+field-impl-Modulus-less_two-short-requires known =
+    omega only (known.len.ensures.value, ap length known.words-2.ensures.value, known.ranges.self-invariant.ready.0.0)
+
+pub field-impl-Modulus-less_two-returns : needs.field-impl-Modulus-less_two-returns-goal
+field-impl-Modulus-less_two-returns known =
+    let two = ap value known.deref.ensures.value ∙ known.short.ensures.value in
+    let old =
+      ap value (known.deref_mut.ensures.before ∙ equal_clones _ _ known.to_vec-less.ensures.value
+        ∙ known.words.ensures.value) in
+    ap value (sym known.deref_mut.ensures.after)
+    ∙ left_over known.deref_mut.result.new known.deref_mut.result.old known.deref.result.now known.subtract.result
+        (subst AreWords (sym known.deref_mut.ensures.after) known.ranges-returned-less.less-facts.1)
+        known.subtract.ensures.length known.subtract.ensures.value (omega only (two, old, known.requires))
+    ∙ omega only (two, old)
+
+pub field-impl-Modulus-wrap-returns-then-is_less : needs.field-impl-Modulus-wrap-returns-then-is_less-goal
+field-impl-Modulus-wrap-returns-then-is_less known =
+    let small = known.is_less.ensures.value.0 known.if-is_less.is in
+    ap value (equal_clones _ _ known.to_vec-rest.ensures.value)
+    ∙ sym (mod-eq_of_lt (omega only (small, ap value known.words.ensures.value)))
+
+wrap_is : (known : needs.field-impl-Modulus-wrap-known-6)
+    → IsReduced known.args.self.now.words known.borrow-deref_mut.new
+      × (value known.borrow-deref_mut.new ≡ value known.args.number.now % value known.args.self.now.words)
+wrap_is known =
+    let words = known.args.self.now.words in
+    let number = known.args.number.now in
+    let old = known.deref_mut.ensures.before ∙ equal_clones _ _ known.to_vec-rest.ensures.value in
+    let modulus = ap value known.words-2.ensures.value in
+    let new = sym known.deref_mut.ensures.after in
+    let large : value words ≤ value number = grind only (known.is_less.ensures.value, known.if-is_less.is, ap value known.words.ensures.value) in
+    let rest =
+      left_over known.deref_mut.result.new known.deref_mut.result.old known.words-2.result.now known.subtract.result
+        (subst AreWords new known.ranges-returned-rest.rest-facts.1) known.subtract.ensures.length known.subtract.ensures.value
+        (omega only (modulus, ap value old, large)) in
+    let is = wrapped (value words) (value number) (value known.borrow-deref_mut.new) large known.requires.1
+        (ap value new ∙ rest ∙ omega only (modulus, ap value old)) in
+    ((ap length new ∙ known.subtract.ensures.length ∙ ap length old ∙ known.requires.0, is.0), is.1)
+
+pub field-impl-Modulus-wrap-returns-clause-reduced : needs.field-impl-Modulus-wrap-returns-clause-reduced-goal
+field-impl-Modulus-wrap-returns-clause-reduced known = (wrap_is known).0
+
+pub field-impl-Modulus-wrap-returns : needs.field-impl-Modulus-wrap-returns-goal
+field-impl-Modulus-wrap-returns known = (wrap_is known).1

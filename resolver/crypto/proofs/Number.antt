@@ -8,6 +8,7 @@ from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.crypto.crate.proofs.Bits use bit_there
 from Rattle.crypto.crate.proofs.Bytes use IsReading, leading_zeros, reads_nothing, reads_on
 from Rattle.crypto.crate.proofs.Comparing use IsSubtracting, IsSumming, decided, same_down, subtracts_on, sums_on
+from Rattle.crypto.crate.proofs.Elements use small_is
 from Rattle.crypto.crate.proofs.Steps512 use eight_bytes
 from Rattle.crypto.crate.proofs.Values use
     IsAdding, IsMultiplying, adds_on, given_back, lent, multiplied, multiplies_on, replaced
@@ -192,3 +193,9 @@ number-from_bytes-returns known =
     ∙ ap (λ n. of_big_endian (drop n padded)) last
     ∙ ap of_big_endian is
     ∙ leading_zeros n bytes
+
+pub number-short-returns : needs.number-short-returns-goal
+number-short-returns known =
+    ap value (sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ l. set l 0 known.args.word) (known.deref_mut.ensures.before ∙ known.zeroed-words.ensures.elements))
+    ∙ small_is known.args.count known.args.word known.requires

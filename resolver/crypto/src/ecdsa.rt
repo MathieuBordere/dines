@@ -1,0 +1,208 @@
+//! ECDSA signatures (FIPS 186-5, section 6.4.2) on P-256 and P-384, and keys as DNSKEY records have them (RFC 6605).
+
+use crate::curve::{Point, add, is_on, multiple, small};
+use crate::field::Element;
+use crate::modular::Modulus;
+use crate::number::{from_bytes, is_equal, is_less, is_zero};
+
+#[derive(Drop)]
+pub(crate) struct Curve {
+    /// Bytes of a coordinate, and of the order.
+    size: usize,
+    field: Modulus,
+    b: Element,
+    base: Point,
+    order: Modulus,
+    ghost ready: { specs.ecdsa.IsSound size field b base order },
+}
+
+pub(crate) fn p256() -> Curve
+    ensures { specs.ecdsa.meant result ≡ specs.ecdsa.p256 }
+{
+    curve(
+        32,
+        &[0xffffffffffffffff, 0x00000000ffffffff, 0x0000000000000000, 0xffffffff00000001],
+        &[0x3bce3c3e27d2604b, 0x651d06b0cc53b0f6, 0xb3ebbd55769886bc, 0x5ac635d8aa3a93e7],
+        &[0xf4a13945d898c296, 0x77037d812deb33a0, 0xf8bce6e563a440f2, 0x6b17d1f2e12c4247],
+        &[0xcbb6406837bf51f5, 0x2bce33576b315ece, 0x8ee7eb4a7c0f9e16, 0x4fe342e2fe1a7f9b],
+        &[0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000],
+    )
+}
+
+pub(crate) fn p384() -> Curve
+    ensures { specs.ecdsa.meant result ≡ specs.ecdsa.p384 }
+{
+    curve(
+        48,
+        &[
+            0x00000000ffffffff,
+            0xffffffff00000000,
+            0xfffffffffffffffe,
+            0xffffffffffffffff,
+            0xffffffffffffffff,
+            0xffffffffffffffff,
+        ],
+        &[
+            0x2a85c8edd3ec2aef,
+            0xc656398d8a2ed19d,
+            0x0314088f5013875a,
+            0x181d9c6efe814112,
+            0x988e056be3f82d19,
+            0xb3312fa7e23ee7e4,
+        ],
+        &[
+            0x3a545e3872760ab7,
+            0x5502f25dbf55296c,
+            0x59f741e082542a38,
+            0x6e1d3b628ba79b98,
+            0x8eb1c71ef320ad74,
+            0xaa87ca22be8b0537,
+        ],
+        &[
+            0x7a431d7c90ea0e5f,
+            0x0a60b1ce1d7e819d,
+            0xe9da3113b5f0b8c0,
+            0xf8f41dbd289a147c,
+            0x5d9e98bf9292dc29,
+            0x3617de4a96262c6f,
+        ],
+        &[
+            0xecec196accc52973,
+            0x581a0db248b0a77a,
+            0xc7634d81f4372ddf,
+            0xffffffffffffffff,
+            0xffffffffffffffff,
+            0xffffffffffffffff,
+        ],
+    )
+}
+
+fn curve(size: usize, prime: &[u64], b: &[u64], x: &[u64], y: &[u64], order: &[u64]) -> Curve
+    requires { specs.ecdsa.AreConstants size prime.now b.now x.now y.now order.now }
+    ensures { specs.ecdsa.meant result ≡ specs.ecdsa.made size prime.now b.now x.now y.now order.now }
+{
+    let field = Modulus::new(prime.to_vec());
+    let b = field.element(b);
+    let base = point(&field, x, y);
+    Curve { size, field, b, base, order: Modulus::new(order.to_vec()) }
+}
+
+fn point(field: &Modulus, x: &[u64], y: &[u64]) -> Point
+    requires {
+        specs.modular.IsReduced field.now.words x.now × specs.modular.IsReduced field.now.words y.now
+    }
+    ensures inside { specs.curve.AreIn field.now.words result }
+    ensures value {
+        specs.curve.spot field.now.words result ≡ (specs.number.value x.now, specs.number.value y.now, 1)
+    }
+{
+    Point { x: field.element(x), y: field.element(y), z: small(field, 1) }
+}
+
+/// Whether this is a signature of the digest, which is as long as a coordinate.
+pub(crate) fn fits(curve: &Curve, digest: &[u8], key: &[u8], signature: &[u8]) -> bool
+    requires { length digest.now ≡ curve.now.size }
+    ensures { result ≡ specs.ecdsa.fits (specs.ecdsa.meant curve.now) digest.now key.now signature.now }
+{
+    let size = curve.size;
+    if key.len() != 2 * size || signature.len() != 2 * size {
+        return false;
+    }
+    let count = size / 8;
+    fits_numbers(
+        curve,
+        &from_bytes(digest, count),
+        &from_bytes(&key[..size], count),
+        &from_bytes(&key[size..], count),
+        &from_bytes(&signature[..size], count),
+        &from_bytes(&signature[size..], count),
+    )
+}
+
+fn fits_numbers(curve: &Curve, digest: &[u64], x: &[u64], y: &[u64], r: &[u64], s: &[u64]) -> bool
+    requires {
+        (8 * length digest.now ≡ curve.now.size)
+        × (8 * length x.now ≡ curve.now.size)
+        × (8 * length y.now ≡ curve.now.size)
+        × (8 * length r.now ≡ curve.now.size)
+        × (8 * length s.now ≡ curve.now.size)
+    }
+    ensures {
+        result
+        ≡ specs.ecdsa.fits_numbers (specs.ecdsa.meant curve.now) (specs.number.value digest.now)
+            (specs.number.value x.now) (specs.number.value y.now) (specs.number.value r.now) (specs.number.value s.now)
+    }
+{
+    if !is_key(curve, x, y) || !in_range(curve, r) || !in_range(curve, s) {
+        return false;
+    }
+    reaches(curve, digest, x, y, r, s)
+}
+
+fn is_key(curve: &Curve, x: &[u64], y: &[u64]) -> bool
+    requires { (8 * length x.now ≡ curve.now.size) × (8 * length y.now ≡ curve.now.size) }
+    ensures {
+        result
+        ≡ specs.ecdsa.is_key (specs.ecdsa.meant curve.now) (specs.number.value x.now) (specs.number.value y.now)
+    }
+{
+    let field = &curve.field;
+    if !is_less(x, field.words()) || !is_less(y, field.words()) {
+        return false;
+    }
+    is_on(field, &curve.b, &field.element(x), &field.element(y))
+}
+
+fn in_range(curve: &Curve, number: &[u64]) -> bool
+    requires { 8 * length number.now ≡ curve.now.size }
+    ensures { result ≡ specs.ecdsa.in_range (specs.ecdsa.meant curve.now) (specs.number.value number.now) }
+{
+    !is_zero(number) && is_less(number, curve.order.words())
+}
+
+/// The formula of FIPS 186-5: whether the first coordinate of `(e / s) * G + (r / s) * (x, y)` is `r`.
+fn reaches(curve: &Curve, digest: &[u64], x: &[u64], y: &[u64], r: &[u64], s: &[u64]) -> bool
+    requires {
+        (8 * length digest.now ≡ curve.now.size)
+        × specs.modular.IsReduced curve.now.field.words x.now
+        × specs.modular.IsReduced curve.now.field.words y.now
+        × specs.modular.IsReduced curve.now.order.words r.now
+        × specs.modular.IsReduced curve.now.order.words s.now
+    }
+    ensures {
+        result
+        ≡ specs.ecdsa.reaches (specs.ecdsa.meant curve.now) (specs.number.value digest.now)
+            (specs.number.value x.now) (specs.number.value y.now) (specs.number.value r.now) (specs.number.value s.now)
+    }
+{
+    let field = &curve.field;
+    let sum = combined(curve, digest, x, y, r, s);
+    let z = field.plain(&sum.z);
+    if is_zero(&z) {
+        return false;
+    }
+    let x = field.quotient(&field.plain(&sum.x), &z);
+    is_equal(&curve.order.wrap(&x), r)
+}
+
+fn combined(curve: &Curve, digest: &[u64], x: &[u64], y: &[u64], r: &[u64], s: &[u64]) -> Point
+    requires {
+        (8 * length digest.now ≡ curve.now.size)
+        × specs.modular.IsReduced curve.now.field.words x.now
+        × specs.modular.IsReduced curve.now.field.words y.now
+        × specs.modular.IsReduced curve.now.order.words r.now
+        × specs.modular.IsReduced curve.now.order.words s.now
+    }
+    ensures inside { specs.curve.AreIn curve.now.field.words result }
+    ensures value {
+        specs.curve.spot curve.now.field.words result
+        ≡ specs.ecdsa.combined (specs.ecdsa.meant curve.now) (specs.number.value digest.now)
+            (specs.number.value x.now) (specs.number.value y.now) (specs.number.value r.now) (specs.number.value s.now)
+    }
+{
+    let field = &curve.field;
+    let order = &curve.order;
+    let first = multiple(field, &curve.b, &curve.base, &order.quotient(&order.wrap(digest), s));
+    let second = multiple(field, &curve.b, &point(field, x, y), &order.quotient(r, s));
+    add(field, &curve.b, &first, &second)
+}

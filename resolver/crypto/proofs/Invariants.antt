@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.crypto.crate.given use
-    modular-highest_bit-given, modular-impl-Modulus-2-power-given, modular-impl-Modulus-leave-given,
+    curve-multiple-given, modular-highest_bit-given, modular-impl-Modulus-2-power-given, modular-impl-Modulus-leave-given,
     number-from_bytes-given, rsa-padded-given, modular-inverse_of-given, modular-reduce-given, modular-square_of-given,
     number-add-given, number-add_multiple-given, number-is_less-given, number-is_zero-given, number-multiply-given,
     number-subtract-given,
@@ -11,6 +11,8 @@ from Rattle.crypto.crate.given use
     sha256-schedule-given, sha256-sha256-given, sha512-compress-given, sha512-last_state-given, sha512-pad-given,
     sha512-schedule-given
 from Rattle.crypto.crate.proofs.Bytes use IsReading
+from Rattle.crypto.specs.Curve use AreIn, added, multiple, neutral, spot
+from Rattle.crypto.specs.Field use number
 from Rattle.crypto.crate.proofs.Comparing use IsSubtracting, IsSumming
 from Rattle.crypto.crate.proofs.Congruence use right_bits
 from Rattle.crypto.crate.proofs.Reducing use IsReducing
@@ -116,6 +118,19 @@ modular-impl-Modulus-2-power = record {
   bits = λ now.
       (now.i < 64 * length now.exponent.now)
       × Keeps now.self.now.words (value now.base.now ^ (value now.exponent.now / 2 ^ now.i)) now.power;
+  bits-measure = λ now. now.i;
+}
+
+-- ---- Curves
+
+abbrev pub curve-multiple {𝓁} : curve-multiple-given {𝓁, _}
+curve-multiple = record {
+  bits = λ now.
+      (now.i ≤ 64 * length now.k.now)
+      × AreIn now.field.now.words now.sum
+      × (spot now.field.now.words now.sum
+        ≡ multiple (added (value now.field.now.words) (number now.field.now.words now.b.now)) neutral
+            (spot now.field.now.words now.point.now) (64 * length now.k.now - now.i) (value now.k.now / 2 ^ now.i));
   bits-measure = λ now. now.i;
 }
 

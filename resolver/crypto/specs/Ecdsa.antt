@@ -1,0 +1,125 @@
+-- ECDSA on P-256 and P-384: K4 and K5 of `docs/RULES.md`.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.crypto.specs.Curve use AreIn, Spot, added, is_on, multiple, neutral
+from Rattle.crypto.specs.Field use IsIn, number, quotient
+from Rattle.crypto.specs.Modular use IsModulus, IsReduced
+from Rattle.crypto.specs.Number use value, weight
+from Rattle.crypto.types use
+    curve-Point as Point, ecdsa-Curve as Curve, field-Element as Element, modular-Modulus as Modulus
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, not, ◌&&◌
+from std.List use List
+from std.Path use ◌≡◌
+
+pub record Constants : Type 0 where
+  -- Bytes of a coordinate, and of the order
+  pub size : ℕ
+  pub prime : ℕ
+  pub b : ℕ
+  -- The base point G
+  pub x : ℕ
+  pub y : ℕ
+  pub order : ℕ
+
+-- SP 800-186, section 3.2.1.3
+abbrev pub p256 : Constants
+p256 = record {
+  size = 32;
+  prime = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff;
+  b = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b;
+  x = 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296;
+  y = 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5;
+  order = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551;
+}
+
+-- SP 800-186, section 3.2.1.4
+abbrev pub p384 : Constants
+p384 = record {
+  size = 48;
+  prime = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff;
+  b = 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef;
+  x = 0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7;
+  y = 0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f;
+  order = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973;
+}
+
+abbrev pub mul : Constants → (k x y : ℕ) → Spot
+mul curve k x y = multiple (added curve.prime curve.b) neutral (x, y, 1) (8 * curve.size) k
+
+-- FIPS 186-5, section 6.4.2, for the number e that the digest stands for: (e / s) G + (r / s) Q.
+abbrev pub combined : Constants → (e x y r s : ℕ) → Spot
+combined curve e x y r s =
+    added curve.prime curve.b
+      (mul curve (quotient curve.order e s) curve.x curve.y) (mul curve (quotient curve.order r s) x y)
+
+-- That sum isn't the neutral point, and its first coordinate is r, modulo the order.
+unfoldable pub gives : Constants → (sum : Spot) (r : ℕ) → Bool
+gives curve sum r = not (eqb sum.2 0) && eqb (quotient curve.prime sum.0 sum.2 % curve.order) r
+
+abbrev pub reaches : Constants → (e x y r s : ℕ) → Bool
+reaches curve e x y r s = gives curve (combined curve e x y r s) r
+
+-- K4 (SP 800-186, appendix D.1.1.1). The neutral point can't be written like this.
+unfoldable pub is_key : Constants → (x y : ℕ) → Bool
+is_key curve x y = ltb x curve.prime && ltb y curve.prime && is_on curve.prime curve.b x y
+
+unfoldable pub in_range : Constants → ℕ → Bool
+in_range curve n = leb 1 n && ltb n curve.order
+
+unfoldable pub fits_numbers : Constants → (e x y r s : ℕ) → Bool
+fits_numbers curve e x y r s =
+    is_key curve x y && in_range curve r && in_range curve s && reaches curve e x y r s
+
+abbrev pub first : (size : ℕ) → List ℕ → ℕ
+first size bytes = of_big_endian (take size bytes)
+
+abbrev pub second : (size : ℕ) → List ℕ → ℕ
+second size bytes = of_big_endian (drop size bytes)
+
+-- Keys and signatures are two numbers of `size` bytes each (RFC 6605, section 4).
+unfoldable pub fits : Constants → (digest key signature : List ℕ) → Bool
+fits curve digest key signature =
+    let size = curve.size in
+    eqb (length key) (2 * size) && eqb (length signature) (2 * size)
+    && fits_numbers curve (of_big_endian digest) (first size key) (second size key) (first size signature) (second size signature)
+
+-- ---- What the program works with
+
+abbrev pub AreConstants : (size : ℕ) (prime b x y order : List ℕ) → Type 0
+AreConstants size prime b x y order =
+    IsModulus prime × IsModulus order × IsReduced prime b × IsReduced prime x × IsReduced prime y
+    × (8 * length prime ≡ size) × (8 * length order ≡ size) × (size ≤ 48)
+    × (2 < value prime) × (2 < value order) × (value prime < 2 * value order)
+    × (weight (length order) ≤ 2 * value order)
+
+abbrev pub made : (size : ℕ) (prime b x y order : List ℕ) → Constants
+made size prime b x y order = record {
+  size = size;
+  prime = value prime;
+  b = value b;
+  x = value x;
+  y = value y;
+  order = value order;
+}
+
+abbrev pub IsSound : (size : ℕ) → Modulus → Element → Point → Modulus → Type 0
+IsSound size field b base order =
+    IsIn field.words b × AreIn field.words base × (number field.words base.z ≡ 1)
+    × (8 * length field.words ≡ size) × (8 * length order.words ≡ size) × (size ≤ 48)
+    × (2 < value field.words) × (2 < value order.words) × (value field.words < 2 * value order.words)
+    × (weight (length order.words) ≤ 2 * value order.words)
+
+abbrev pub meant : Curve → Constants
+meant curve =
+    let words = curve.field.words in
+    record {
+      size = curve.size;
+      prime = value words;
+      b = number words curve.b;
+      x = number words curve.base.x;
+      y = number words curve.base.y;
+      order = value curve.order.words;
+    }

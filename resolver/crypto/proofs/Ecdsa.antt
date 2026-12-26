@@ -1,0 +1,257 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ecdsa {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.crypto.crate.proofs.Comparing use value_fits
+from Rattle.crypto.crate.proofs.Congruence use times_same
+from Rattle.crypto.specs.Curve use Spot, added, is_on, multiple, neutral, spot
+from Rattle.crypto.specs.Ecdsa use Constants, first, fits, fits_numbers, gives, in_range, is_key, meant, mul, second
+from Rattle.crypto.specs.Field use number, quotient
+from Rattle.crypto.specs.Number use value, weight
+from native.List use length
+from native.Nat use mod-mod
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ecdsa-in_range-returns : needs.ecdsa-in_range-returns-goal
+unfolding in_range
+ecdsa-in_range-returns known = grind_qf
+
+not_x : (c : Constants) (x y : ℕ) → ¬ (x < c.prime) → false ≡ is_key c x y
+unfolding is_key
+not_x _ _ _ other = grind only other
+
+not_y : (c : Constants) (x y : ℕ) → ¬ (y < c.prime) → false ≡ is_key c x y
+unfolding is_key
+not_y _ _ _ other = grind only other
+
+pub ecdsa-is_key-returns-then-not-is_less : needs.ecdsa-is_key-returns-then-not-is_less-goal
+ecdsa-is_key-returns-then-not-is_less known =
+    let curve = known.args.curve.now in
+    let x = value known.args.x.now in
+    let y = value known.args.y.now in
+    elim known.after-if-not-is_less-2.branch
+      [ inl way ↦
+          let other : ¬ (x < value curve.field.words) = λ below. grind only
+              (known.is_less.ensures.value.1 (omega only (below, ap value known.words.ensures.value)),
+                way.if-not-is_less.is) in
+          not_x (meant curve) x y other
+      | inr way ↦
+          let other : ¬ (y < value curve.field.words) = λ below. grind only
+              (way.is_less-else-not-is_less.ensures.value.1
+                  (omega only (below, ap value way.words-else-not-is_less.ensures.value)),
+                way.if-not-is_less-else-not-is_less.is) in
+          not_y (meant curve) x y other ]
+
+both : (c : Constants) (x y : ℕ) → x < c.prime → y < c.prime → is_on c.prime c.b x y ≡ is_key c x y
+unfolding is_key
+both _ _ _ first second = grind only (first, second)
+
+pub ecdsa-is_key-returns : needs.ecdsa-is_key-returns-goal
+ecdsa-is_key-returns known =
+    let curve = known.args.curve.now in
+    let words = curve.field.words in
+    let p = value words in
+    let b = number words curve.b in
+    let x = value known.args.x.now in
+    let y = value known.args.y.now in
+    known.is_on.ensures.value
+    ∙ ap (λ v. is_on p b v (number words known.element-2.result)) known.element.ensures.value
+    ∙ ap (λ v. is_on p b x v) known.element-2.ensures.value
+    ∙ both (meant curve) x y
+        (omega only (known.is_less.ensures.value.0 known.if-not-is_less.is, ap value known.words.ensures.value))
+        (omega only (known.is_less-else-not-is_less.ensures.value.0 known.if-not-is_less-else-not-is_less.is,
+          ap value known.words-else-not-is_less.ensures.value))
+
+not_first : (c : Constants) (e x y r s : ℕ) → is_key c x y ≡ false → false ≡ fits_numbers c e x y r s
+unfolding fits_numbers
+not_first _ _ _ _ _ _ is = grind only is
+
+not_second : (c : Constants) (e x y r s : ℕ) → in_range c r ≡ false → false ≡ fits_numbers c e x y r s
+unfolding fits_numbers
+not_second _ _ _ _ _ _ is = grind only is
+
+not_third : (c : Constants) (e x y r s : ℕ) → in_range c s ≡ false → false ≡ fits_numbers c e x y r s
+unfolding fits_numbers
+not_third _ _ _ _ _ _ is = grind only is
+
+pub ecdsa-fits_numbers-returns-then-not-in_range : needs.ecdsa-fits_numbers-returns-then-not-in_range-goal
+ecdsa-fits_numbers-returns-then-not-in_range known =
+    elim known.after-if-not-is_key-2.branch
+      [ inl way ↦ elim way.after-if-not-is_key-3.branch
+          [ inl way ↦ not_first _ _ _ _ _ _ (sym known.is_key.ensures.value ∙ way.if-not-is_key.is)
+          | inr way ↦ not_second _ _ _ _ _ _ (sym way.in_range.ensures.value ∙ way.if-not-in_range.is) ]
+      | inr way ↦ not_third _ _ _ _ _ _
+          (sym way.in_range-else-not-in_range.ensures.value ∙ way.if-not-in_range-else-not-in_range.is) ]
+
+checked : (c : Constants) (x y : ℕ) → is_key c x y ≡ true → (x < c.prime) × (y < c.prime)
+unfolding is_key
+checked c x y is = grind only is
+
+ranged : (c : Constants) (n : ℕ) → in_range c n ≡ true → n < c.order
+unfolding in_range
+ranged c n is = grind only is
+
+pub ecdsa-fits_numbers-reaches-requires : needs.ecdsa-fits_numbers-reaches-requires-goal
+ecdsa-fits_numbers-reaches-requires known =
+    let curve = known.args.curve.now in
+    let ready = known.ranges.curve-invariant.ready in
+    let requires = known.requires in
+    let key = checked (meant curve) _ _ (sym known.is_key.ensures.value ∙ known.if-not-is_key.is) in
+    let r = ranged (meant curve) _ (sym known.in_range.ensures.value ∙ known.if-not-in_range.is) in
+    let s =
+      ranged (meant curve) _
+        (sym known.in_range-else-not-in_range.ensures.value ∙ known.if-not-in_range-else-not-in_range.is) in
+    (requires.0,
+      (omega only (requires.1, ready.3), key.0), (omega only (requires.2, ready.3), key.1),
+      (omega only (requires.3, ready.4), r), (omega only (requires.4, ready.4), s))
+
+pub ecdsa-fits_numbers-returns : needs.ecdsa-fits_numbers-returns-goal
+unfolding fits_numbers
+ecdsa-fits_numbers-returns known =
+    grind only
+      (known.reaches.ensures.value,
+        sym known.is_key.ensures.value ∙ known.if-not-is_key.is,
+        sym known.in_range.ensures.value ∙ known.if-not-in_range.is,
+        sym known.in_range-else-not-in_range.ensures.value ∙ known.if-not-in_range-else-not-in_range.is)
+
+wrong_length : (c : Constants) (digest key signature : List ℕ)
+    → ¬ ((length key ≡ 2 * c.size) × (length signature ≡ 2 * c.size)) → false ≡ fits c digest key signature
+unfolding fits
+wrong_length _ _ _ _ other = grind only other
+
+pub ecdsa-fits-returns-then-len-size : needs.ecdsa-fits-returns-then-len-size-goal
+ecdsa-fits-returns-then-len-size known =
+    wrong_length (meant known.args.curve.now) _ _ _
+      (λ same. elim known.after-if-len-size-2.branch
+        [ inl way ↦ way.if-len-size.is (known.len.ensures.value ∙ same.0)
+        | inr way ↦ way.if-len-size-else-len-size.is (way.len-else-len-size.ensures.value ∙ same.1) ])
+
+right_length : (c : Constants) (digest key signature : List ℕ)
+    → length key ≡ 2 * c.size
+    → length signature ≡ 2 * c.size
+    → fits_numbers c (of_big_endian digest) (first c.size key) (second c.size key) (first c.size signature)
+        (second c.size signature)
+      ≡ fits c digest key signature
+unfolding fits
+right_length _ _ _ _ first_is second_is = grind only (first_is, second_is)
+
+pub ecdsa-fits-returns : needs.ecdsa-fits-returns-goal
+ecdsa-fits-returns known =
+    let c = meant known.args.curve.now in
+    let digest = known.args.digest.now in
+    let key = known.args.key.now in
+    let signature = known.args.signature.now in
+    let size = c.size in
+    let e = ap value known.deref.ensures.value ∙ known.from_bytes.ensures.value in
+    let x : value known.deref-2.result.now ≡ first size key =
+      ap value known.deref-2.ensures.value ∙ known.from_bytes-2.ensures.value ∙ ap of_big_endian known.index.ensures.value in
+    let y : value known.deref-3.result.now ≡ second size key =
+      ap value known.deref-3.ensures.value ∙ known.from_bytes-3.ensures.value
+      ∙ ap of_big_endian known.index-2.ensures.value in
+    let r : value known.deref-4.result.now ≡ first size signature =
+      ap value known.deref-4.ensures.value ∙ known.from_bytes-4.ensures.value
+      ∙ ap of_big_endian known.index-3.ensures.value in
+    let s : value known.deref-5.result.now ≡ second size signature =
+      ap value known.deref-5.ensures.value ∙ known.from_bytes-5.ensures.value
+      ∙ ap of_big_endian known.index-4.ensures.value in
+    known.fits_numbers.ensures.value
+    ∙ (rw (e, x, y, r, s) refl)
+    ∙ right_length c digest key signature
+        (sym known.len.ensures.value ∙ known.if-len-size.is)
+        (sym known.len-else-len-size.ensures.value ∙ known.if-len-size-else-len-size.is)
+
+-- ---- The formula
+
+pub ecdsa-combined-wrap-requires : needs.ecdsa-combined-wrap-requires-goal
+ecdsa-combined-wrap-requires known =
+    let ready = known.ranges.curve-invariant.ready in
+    let digest = known.args.digest.now in
+    let order = known.args.curve.now.order.words in
+    let size : length digest ≡ length order = omega only (known.requires.0, ready.4) in
+    let small : value digest < weight (length order) =
+      subst (λ n. value digest < weight n) size (value_fits digest known.ranges.digest-items) in
+    (size, omega only (small, ready.9))
+
+divided : (m e s : ℕ) → quotient m (e % m) s ≡ quotient m e s
+divided m e s = times_same m (e % m) (s ^ (m - 2)) e (s ^ (m - 2)) (mod-mod e m) refl
+
+pub ecdsa-combined-returns : needs.ecdsa-combined-returns-goal
+ecdsa-combined-returns known =
+    let curve = known.args.curve.now in
+    let words = curve.field.words in
+    let ready = known.ranges.curve-invariant.ready in
+    let add = added (value words) (number words curve.b) in
+    let c = meant curve in
+    let e = value known.args.digest.now in
+    let s = value known.args.s.now in
+    let r = value known.args.r.now in
+    let x = value known.args.x.now in
+    let y = value known.args.y.now in
+    let n = value curve.order.words in
+    let u : value known.deref-2.result.now ≡ quotient n e s =
+      ap value known.deref-2.ensures.value ∙ known.quotient.ensures.value
+      ∙ ap (λ d. quotient n d s) (ap value known.deref.ensures.value ∙ known.wrap.ensures.value) ∙ divided n e s in
+    let v : value known.deref-3.result.now ≡ quotient n r s =
+      ap value known.deref-3.ensures.value ∙ known.quotient-2.ensures.value in
+    let bits_u : 64 * length known.deref-2.result.now ≡ 8 * curve.size =
+      omega only (ap length known.deref-2.ensures.value, known.quotient.ensures.reduced.0, ready.4) in
+    let bits_v : 64 * length known.deref-3.result.now ≡ 8 * curve.size =
+      omega only (ap length known.deref-3.ensures.value, known.quotient-2.ensures.reduced.0, ready.4) in
+    let base : spot words curve.base ≡ (c.x, c.y, 1) = ap (λ z. (c.x, c.y, z)) ready.2 in
+    let first : spot words known.multiple-first.result ≡ mul c (quotient n e s) c.x c.y =
+      known.multiple-first.ensures.value
+      ∙ ap (λ p. multiple add neutral p (64 * length known.deref-2.result.now) (value known.deref-2.result.now)) base
+      ∙ ap (λ b. multiple add neutral (c.x, c.y, 1) b (value known.deref-2.result.now)) bits_u
+      ∙ ap (multiple add neutral (c.x, c.y, 1) (8 * curve.size)) u in
+    let second : spot words known.multiple-second.result ≡ mul c (quotient n r s) x y =
+      known.multiple-second.ensures.value
+      ∙ ap (λ p. multiple add neutral p (64 * length known.deref-3.result.now) (value known.deref-3.result.now))
+          known.point.ensures.value
+      ∙ ap (λ b. multiple add neutral (x, y, 1) b (value known.deref-3.result.now)) bits_v
+      ∙ ap (multiple add neutral (x, y, 1) (8 * curve.size)) v in
+    known.add.ensures.value
+    ∙ ap (λ p. add p (spot words known.multiple-second.result)) first
+    ∙ ap (add (mul c (quotient n e s) c.x c.y)) second
+
+nothing : (c : Constants) (sum : Spot) (r : ℕ) → sum.2 ≡ 0 → false ≡ gives c sum r
+unfolding gives
+nothing c sum r is = grind only is
+
+something : (c : Constants) (sum : Spot) (r : ℕ) (answer : Bool)
+    → ¬ (sum.2 ≡ 0) → (answer ≡ true) ↔ (quotient c.prime sum.0 sum.2 % c.order ≡ r) → answer ≡ gives c sum r
+unfolding gives
+something c sum r true some is = grind only (some, is.0 refl)
+something c sum r false some is = grind only (some, is.1)
+
+pub ecdsa-reaches-returns-then-is_zero : needs.ecdsa-reaches-returns-then-is_zero-goal
+ecdsa-reaches-returns-then-is_zero known =
+    let words = known.args.curve.now.field.words in
+    nothing (meant known.args.curve.now) (spot words known.combined-sum.result) (value known.args.r.now)
+      (sym known.plain-z.ensures.value ∙ sym (ap value known.deref.ensures.value)
+        ∙ known.is_zero.ensures.value.0 known.if-is_zero.is)
+    ∙ ap (λ p. gives (meant known.args.curve.now) p (value known.args.r.now)) known.combined-sum.ensures.value
+
+pub ecdsa-reaches-returns : needs.ecdsa-reaches-returns-goal
+ecdsa-reaches-returns known =
+    let curve = known.args.curve.now in
+    let c = meant curve in
+    let r = value known.args.r.now in
+    let sum = spot curve.field.words known.combined-sum.result in
+    let z = known.plain-z.ensures.value in
+    let some : ¬ (sum.2 ≡ 0) = λ none. grind only
+        (known.is_zero.ensures.value.1 (ap value known.deref.ensures.value ∙ z ∙ none), known.if-is_zero.is) in
+    let x : value known.deref-5.result.now ≡ quotient c.prime sum.0 sum.2 % c.order =
+      ap value known.deref-5.ensures.value ∙ known.wrap.ensures.value
+      ∙ ap (λ v. v % c.order)
+          (ap value known.deref-4.ensures.value ∙ known.quotient-x.ensures.value
+            ∙ ap (λ v. quotient c.prime v (value known.deref-3.result.now))
+                (ap value known.deref-2.ensures.value ∙ known.plain.ensures.value)
+            ∙ ap (quotient c.prime sum.0) (ap value known.deref-3.ensures.value ∙ z)) in
+    let is = known.is_equal.ensures.value in
+    something c sum r known.is_equal.result some (λ yes. sym x ∙ is.0 yes, λ same. is.1 (x ∙ same))
+    ∙ ap (λ p. gives c p r) known.combined-sum.ensures.value

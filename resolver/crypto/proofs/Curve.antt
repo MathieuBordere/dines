@@ -1,0 +1,58 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Curve {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.crypto.crate.proofs.Bits use multiple_all, multiple_none, multiple_on
+from Rattle.crypto.specs.Curve use added, multiple, neutral, spot
+from Rattle.crypto.specs.Field use number
+from Rattle.crypto.specs.Number use value
+from native.List use length
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub curve-multiple-bits-init : needs.curve-multiple-bits-init-goal
+curve-multiple-bits-init known =
+    let words = known.args.field.now.words in
+    let add = added (value words) (number words known.args.b.now) in
+    let point = spot words known.args.point.now in
+    let k = known.args.k.now in
+    let size : known.i.result ≡ 64 * length k = known.i.is ∙ ap (λ n. 64 * n) known.len.ensures.value in
+    (omega only size, known.neutral-sum.ensures.inside,
+      known.neutral-sum.ensures.value ∙ multiple_none add neutral point (64 * length k) (value k / 2 ^ known.i.result)
+      ∙ ap (λ i. multiple add neutral point (64 * length k - i) (value k / 2 ^ known.i.result)) (sym size))
+
+pub curve-multiple-bits-preserved : needs.curve-multiple-bits-preserved-goal
+curve-multiple-bits-preserved known =
+    let words = known.args.field.now.words in
+    let add = added (value words) (number words known.args.b.now) in
+    let point = spot words known.args.point.now in
+    let k = known.args.k.now in
+    let i = known.i-2.result in
+    let after : known.bits.i ≡ i + 1 = omega only (known.i-2.is, known.bits-test.is) in
+    (omega only (known.bits.invariant.0, after), known.next-sum.ensures.inside,
+      multiple_on add neutral point (spot words known.bits.sum) (spot words known.next-sum.result) (64 * length k) i
+        (value k) known.has_bit.result (omega only (known.bits.invariant.0, after)) known.has_bit.ensures.value
+        (known.bits.invariant.2 ∙ ap (λ j. multiple add neutral point (64 * length k - j) (value k / 2 ^ j)) after)
+        known.next-sum.ensures.value)
+
+pub curve-multiple-returns : needs.curve-multiple-returns-goal
+curve-multiple-returns known =
+    let words = known.args.field.now.words in
+    known.bits.invariant.2
+    ∙ multiple_all (added (value words) (number words known.args.b.now)) neutral (spot words known.args.point.now)
+        (64 * length known.args.k.now) known.bits.i (value known.args.k.now) known.bits-test.is
+
+pub curve-small-short-requires : needs.curve-small-short-requires-goal
+curve-small-short-requires known =
+    omega only (known.len.ensures.value, ap length known.words.ensures.value, known.ranges.field-invariant.ready.0.0)
+
+pub curve-small-element-requires : needs.curve-small-element-requires-goal
+curve-small-element-requires known =
+    (ap length known.deref.ensures.value ∙ known.short.ensures.length ∙ known.len.ensures.value
+        ∙ ap length known.words.ensures.value,
+      omega only (ap value known.deref.ensures.value, known.short.ensures.value, known.requires,
+        known.ranges.field-invariant.ready.0.2))
+
+pub curve-small-returns : needs.curve-small-returns-goal
+curve-small-returns known =
+    known.element.ensures.value ∙ ap value known.deref.ensures.value ∙ known.short.ensures.value

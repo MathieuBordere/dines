@@ -1,0 +1,118 @@
+//! Numbers modulo an odd number, as the curves use them: always in Montgomery's form, and below the modulus.
+
+use crate::modular::Modulus;
+use crate::number::{is_equal, is_less, short, subtract};
+
+#[derive(Drop)]
+pub(crate) struct Element {
+    words: Vec<u64>,
+}
+
+impl Modulus {
+    pub(crate) fn element(&self, number: &[u64]) -> Element
+        requires { specs.modular.IsReduced self.now.words number.now }
+        ensures inside { specs.field.IsIn self.now.words result }
+        ensures value { specs.field.number self.now.words result ≡ specs.number.value number.now }
+    {
+        Element { words: self.enter(number) }
+    }
+
+    pub(crate) fn plain(&self, element: &Element) -> Vec<u64>
+        requires { specs.field.IsIn self.now.words element.now }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value { specs.number.value result ≡ specs.field.number self.now.words element.now }
+    {
+        self.leave(&element.words)
+    }
+
+    pub(crate) fn product(&self, a: &Element, b: &Element) -> Element
+        requires { specs.field.IsIn self.now.words a.now × specs.field.IsIn self.now.words b.now }
+        ensures inside { specs.field.IsIn self.now.words result }
+        ensures value {
+            specs.field.number self.now.words result
+            ≡ specs.field.times (specs.number.value self.now.words) (specs.field.number self.now.words a.now)
+                (specs.field.number self.now.words b.now)
+        }
+    {
+        Element { words: self.times(&a.words, &b.words) }
+    }
+
+    pub(crate) fn sum(&self, a: &Element, b: &Element) -> Element
+        requires { specs.field.IsIn self.now.words a.now × specs.field.IsIn self.now.words b.now }
+        ensures inside { specs.field.IsIn self.now.words result }
+        ensures value {
+            specs.field.number self.now.words result
+            ≡ specs.field.plus (specs.number.value self.now.words) (specs.field.number self.now.words a.now)
+                (specs.field.number self.now.words b.now)
+        }
+    {
+        Element { words: self.plus(&a.words, &b.words) }
+    }
+
+    pub(crate) fn difference(&self, a: &Element, b: &Element) -> Element
+        requires { specs.field.IsIn self.now.words a.now × specs.field.IsIn self.now.words b.now }
+        ensures inside { specs.field.IsIn self.now.words result }
+        ensures value {
+            specs.field.number self.now.words result
+            ≡ specs.field.minus (specs.number.value self.now.words) (specs.field.number self.now.words a.now)
+                (specs.field.number self.now.words b.now)
+        }
+    {
+        Element { words: self.minus(&a.words, &b.words) }
+    }
+
+    pub(crate) fn is_same(&self, a: &Element, b: &Element) -> bool
+        requires { specs.field.IsIn self.now.words a.now × specs.field.IsIn self.now.words b.now }
+        ensures {
+            result ≡ true ↔ specs.field.number self.now.words a.now ≡ specs.field.number self.now.words b.now
+        }
+    {
+        is_equal(&a.words, &b.words)
+    }
+
+    /// `x / y` for a prime modulus. All three are plain numbers.
+    pub(crate) fn quotient(&self, x: &[u64], y: &[u64]) -> Vec<u64>
+        requires {
+            specs.modular.IsReduced self.now.words x.now
+            × specs.modular.IsReduced self.now.words y.now
+            × (2 < specs.number.value self.now.words)
+            × (length self.now.words < 2 ^ 32)
+        }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value {
+            specs.number.value result
+            ≡ specs.field.quotient (specs.number.value self.now.words) (specs.number.value x.now)
+                (specs.number.value y.now)
+        }
+    {
+        let inverse = self.power(y, &self.less_two());
+        self.plain(&self.product(&self.element(x), &self.element(&inverse)))
+    }
+
+    fn less_two(&self) -> Vec<u64>
+        requires { 2 < specs.number.value self.now.words }
+        ensures length { length result ≡ length self.now.words }
+        ensures value { specs.number.value result ≡ specs.number.value self.now.words - 2 }
+    {
+        let mut less = self.words().to_vec();
+        subtract(&mut less, &short(self.words().len(), 2));
+        less
+    }
+
+    /// Takes the modulus away once if the number isn't below it.
+    pub(crate) fn wrap(&self, number: &[u64]) -> Vec<u64>
+        requires {
+            (length number.now ≡ length self.now.words)
+            × (specs.number.value number.now < 2 * specs.number.value self.now.words)
+        }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value { specs.number.value result ≡ specs.number.value number.now % specs.number.value self.now.words }
+    {
+        let mut rest = number.to_vec();
+        if is_less(number, self.words()) {
+            return rest;
+        }
+        subtract(&mut rest, self.words());
+        rest
+    }
+}

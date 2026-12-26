@@ -1,0 +1,62 @@
+-- The curves y^2 = x^3 - 3x + b of FIPS 186-5 and SP 800-186, with points (x : y : z) that stand for (x / z, y / z). The
+-- neutral point is the one with z = 0.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌
+from Rattle.crypto.specs.Field use IsIn, minus, number, plus, times
+from Rattle.crypto.types use curve-Point as Point
+from native.Bool use eqb
+from std.Bool use Bool, cond
+from std.List use List
+
+abbrev pub Spot : Type 0
+Spot = ℕ × ℕ × ℕ
+
+abbrev pub neutral : Spot
+neutral = (0, 1, 0)
+
+abbrev pub triple : (p x : ℕ) → ℕ
+triple p x = plus p (plus p x x) x
+
+-- a1 b2 + b1 a2
+abbrev pub crossed : (p a1 b1 a2 b2 : ℕ) → ℕ
+crossed p a1 b1 a2 b2 = plus p (times p a1 b2) (times p b1 a2)
+
+abbrev pub paired : (p a b c d : ℕ) → ℕ
+paired p a b c d = plus p (times p a b) (times p c d)
+
+-- The sum of any two points, equal, opposite and neutral ones too, on a curve with an odd number of points (Renes,
+-- Costello and Batina, "Complete addition formulas for prime order elliptic curves", 2015, section 3.2).
+abbrev pub added : (p b : ℕ) → Spot → Spot → Spot
+added p b (x1, y1, z1) (x2, y2, z2) =
+    let xx = times p x1 x2 in
+    let yy = times p y1 y2 in
+    let zz = times p z1 z2 in
+    let xy = crossed p x1 y1 x2 y2 in
+    let xz = crossed p x1 z1 x2 z2 in
+    let yz = crossed p y1 z1 y2 z2 in
+    let s = triple p (minus p xz (times p b zz)) in
+    let t = triple p (minus p (minus p (times p b xz) xx) (triple p zz)) in
+    let m = triple p (minus p xx zz) in
+    let u = minus p yy s in
+    let v = plus p yy s in
+    (minus p (times p xy v) (times p yz t), paired p v u m t, paired p yz u xy m)
+
+-- Twice the sum, and the point if the bit is set.
+abbrev pub next : {A : Type 0} (add : A → A → A) (point : A) (bit : Bool) (sum : A) → A
+next add point bit sum = cond bit (add (add sum sum) point) (add sum sum)
+
+-- k * point for a `k` of so many bits: twice the multiple for k / 2, and the point once more if `k` is odd.
+abbrev pub multiple : {A : Type 0} (add : A → A → A) (nothing point : A) (bits k : ℕ) → A
+multiple add nothing point zero k = nothing
+multiple add nothing point (suc bits) k =
+    next add point (eqb (k % 2) 1) (multiple add nothing point bits (k / 2))
+
+abbrev pub is_on : (p b x y : ℕ) → Bool
+is_on p b x y =
+    eqb (times p y y) (plus p (minus p (times p (times p x x) x) (triple p x)) b)
+
+abbrev pub AreIn : (prime : List ℕ) → Point → Type 0
+AreIn prime point = IsIn prime point.x × IsIn prime point.y × IsIn prime point.z
+
+abbrev pub spot : (prime : List ℕ) → Point → Spot
+spot prime point = (number prime point.x, number prime point.y, number prime point.z)

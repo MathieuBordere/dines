@@ -4,6 +4,9 @@
 #![total]
 
 mod checks;
+mod curve;
+mod ecdsa;
+mod field;
 mod modular;
 mod number;
 mod rsa;

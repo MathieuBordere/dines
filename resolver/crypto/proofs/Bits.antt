@@ -1,9 +1,11 @@
 -- Bits of big numbers. Nothing here mentions the program.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.crypto.crate.proofs.Comparing use AreWords, below_fits, parted
 from Rattle.crypto.crate.proofs.Congruence use weight_power
+from Rattle.crypto.specs.Curve use multiple, next
 from Rattle.crypto.specs.Number use value, weight
+from native.Bool use eqb
 from native.List use drop, get_elem?, take
 from native.Nat use add-mul-div_left, add-mul-mod_self_left, div-div-eq-div-mul, div-eq_of_lt, pow-add, pow-suc
 from std.Bool use Bool, cond, false, true
@@ -72,3 +74,39 @@ next_power b e i false is =
     let k = e / 2 ^ (i + 1) in
     let even : k + k ≡ e / 2 ^ i = grind only (halves e i, is.1) in
     sym (pow-add b k k) ∙ ap (λ n. b ^ n) even
+
+-- ---- Multiples, by the bits from the highest
+
+pub multiple_none : {A : Type 0} (add : A → A → A) (nothing point : A) (n k : ℕ)
+    → nothing ≡ multiple add nothing point (n - n) k
+multiple_none add nothing point n k =
+    let none : 0 ≡ n - n = omega in ap (λ b. multiple add nothing point b k) none
+
+pub multiple_on : {A : Type 0} (add : A → A → A) (nothing point sum new : A) (n i k : ℕ) (bit : Bool)
+    → i < n
+    → (bit ≡ true) ↔ (k / 2 ^ i % 2 ≡ 1)
+    → sum ≡ multiple add nothing point (n - (i + 1)) (k / 2 ^ (i + 1))
+    → new ≡ next add point bit sum
+    → new ≡ multiple add nothing point (n - i) (k / 2 ^ i)
+multiple_on add nothing point sum new n i k bit below is before step =
+    let more : suc (n - (i + 1)) ≡ n - i = omega only below in
+    let halved : k / 2 ^ (i + 1) ≡ k / 2 ^ i / 2 =
+      ap (λ p. k / p) (pow-add 2 i 1) ∙ sym (div-div-eq-div-mul k (2 ^ i) 2) in
+    let same : bit ≡ eqb (k / 2 ^ i % 2) 1 = as_eqb bit (k / 2 ^ i % 2) is in
+    step ∙ ap (λ b. next add point b sum) same
+    ∙ ap (λ s. next add point (eqb (k / 2 ^ i % 2) 1) s)
+        (before ∙ ap (multiple add nothing point (n - (i + 1))) halved)
+    ∙ ap (λ b. multiple add nothing point b (k / 2 ^ i)) more
+  where
+    as_eqb : (bit : Bool) (x : ℕ) → (bit ≡ true) ↔ (x ≡ 1) → bit ≡ eqb x 1
+    as_eqb true x is = grind only (is.0 refl)
+    as_eqb false x is = grind only is.1
+
+pub multiple_all : {A : Type 0} (add : A → A → A) (nothing point : A) (n i k : ℕ)
+    → i ≤ 0 → multiple add nothing point (n - i) (k / 2 ^ i) ≡ multiple add nothing point n k
+multiple_all add nothing point n i k end =
+    let zero_is : i ≡ 0 = omega only end in
+    let whole : n - 0 ≡ n = omega in
+    let one : k / 2 ^ 0 ≡ k = omega in
+    ap (λ j. multiple add nothing point (n - j) (k / 2 ^ j)) zero_is
+    ∙ ap (λ b. multiple add nothing point b (k / 2 ^ 0)) whole ∙ ap (multiple add nothing point n) one

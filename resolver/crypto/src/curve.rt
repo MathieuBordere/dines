@@ -1,0 +1,155 @@
+//! The curves y^2 = x^3 - 3x + b. Points have coordinates `(x : y : z)`, which stand for `(x / z, y / z)`. One formula
+//! adds any two points, so there are no special cases that a signature could aim at.
+
+use crate::field::Element;
+use crate::modular::Modulus;
+use crate::number::{has_bit, short};
+
+#[derive(Drop)]
+pub(crate) struct Point {
+    pub(crate) x: Element,
+    pub(crate) y: Element,
+    pub(crate) z: Element,
+}
+
+fn triple(field: &Modulus, x: &Element) -> Element
+    requires { specs.field.IsIn field.now.words x.now }
+    ensures inside { specs.field.IsIn field.now.words result }
+    ensures value {
+        specs.field.number field.now.words result
+        ≡ specs.curve.triple (specs.number.value field.now.words) (specs.field.number field.now.words x.now)
+    }
+{
+    field.sum(&field.sum(x, x), x)
+}
+
+/// `a * b + c * d`
+fn paired(field: &Modulus, a: &Element, b: &Element, c: &Element, d: &Element) -> Element
+    requires {
+        specs.field.IsIn field.now.words a.now
+        × specs.field.IsIn field.now.words b.now
+        × specs.field.IsIn field.now.words c.now
+        × specs.field.IsIn field.now.words d.now
+    }
+    ensures inside { specs.field.IsIn field.now.words result }
+    ensures value {
+        specs.field.number field.now.words result
+        ≡ specs.curve.paired (specs.number.value field.now.words) (specs.field.number field.now.words a.now)
+            (specs.field.number field.now.words b.now) (specs.field.number field.now.words c.now)
+            (specs.field.number field.now.words d.now)
+    }
+{
+    field.sum(&field.product(a, b), &field.product(c, d))
+}
+
+pub(crate) fn add(field: &Modulus, b: &Element, first: &Point, second: &Point) -> Point
+    requires {
+        specs.field.IsIn field.now.words b.now
+        × specs.curve.AreIn field.now.words first.now
+        × specs.curve.AreIn field.now.words second.now
+    }
+    ensures inside { specs.curve.AreIn field.now.words result }
+    ensures value {
+        specs.curve.spot field.now.words result
+        ≡ specs.curve.added (specs.number.value field.now.words) (specs.field.number field.now.words b.now)
+            (specs.curve.spot field.now.words first.now) (specs.curve.spot field.now.words second.now)
+    }
+{
+    let xx = field.product(&first.x, &second.x);
+    let yy = field.product(&first.y, &second.y);
+    let zz = field.product(&first.z, &second.z);
+    let xy = paired(field, &first.x, &second.y, &first.y, &second.x);
+    let xz = paired(field, &first.x, &second.z, &first.z, &second.x);
+    let yz = paired(field, &first.y, &second.z, &first.z, &second.y);
+    let s = triple(field, &field.difference(&xz, &field.product(b, &zz)));
+    let t = triple(field, &field.difference(&field.difference(&field.product(b, &xz), &xx), &triple(field, &zz)));
+    let m = triple(field, &field.difference(&xx, &zz));
+    let u = field.difference(&yy, &s);
+    let v = field.sum(&yy, &s);
+    Point {
+        x: field.difference(&field.product(&xy, &v), &field.product(&yz, &t)),
+        y: paired(field, &v, &u, &m, &t),
+        z: paired(field, &yz, &u, &xy, &m),
+    }
+}
+
+/// `k` times the point.
+pub(crate) fn multiple(field: &Modulus, b: &Element, point: &Point, k: &[u64]) -> Point
+    requires {
+        specs.field.IsIn field.now.words b.now
+        × specs.curve.AreIn field.now.words point.now
+        × (length k.now < 2 ^ 32)
+    }
+    ensures inside { specs.curve.AreIn field.now.words result }
+    ensures value {
+        specs.curve.spot field.now.words result
+        ≡ specs.curve.multiple
+            (specs.curve.added (specs.number.value field.now.words) (specs.field.number field.now.words b.now))
+            specs.curve.neutral (specs.curve.spot field.now.words point.now) (64 * length k.now)
+            (specs.number.value k.now)
+    }
+{
+    let mut sum = neutral(field);
+    let mut i = 64 * k.len();
+    'bits: while i > 0 {
+        i -= 1;
+        sum = next(field, b, &sum, point, has_bit(k, i));
+    }
+    sum
+}
+
+/// Twice the sum, and the point if `bit` is set.
+fn next(field: &Modulus, b: &Element, sum: &Point, point: &Point, bit: bool) -> Point
+    requires {
+        specs.field.IsIn field.now.words b.now
+        × specs.curve.AreIn field.now.words sum.now
+        × specs.curve.AreIn field.now.words point.now
+    }
+    ensures inside { specs.curve.AreIn field.now.words result }
+    ensures value {
+        specs.curve.spot field.now.words result
+        ≡ specs.curve.next
+            (specs.curve.added (specs.number.value field.now.words) (specs.field.number field.now.words b.now))
+            (specs.curve.spot field.now.words point.now) bit (specs.curve.spot field.now.words sum.now)
+    }
+{
+    let twice = add(field, b, sum, sum);
+    if bit {
+        return add(field, b, &twice, point);
+    }
+    twice
+}
+
+fn neutral(field: &Modulus) -> Point
+    ensures inside { specs.curve.AreIn field.now.words result }
+    ensures value { specs.curve.spot field.now.words result ≡ specs.curve.neutral }
+{
+    Point { x: small(field, 0), y: small(field, 1), z: small(field, 0) }
+}
+
+/// 0 or 1
+pub(crate) fn small(field: &Modulus, number: u64) -> Element
+    requires { number < 2 }
+    ensures inside { specs.field.IsIn field.now.words result }
+    ensures value { specs.field.number field.now.words result ≡ number }
+{
+    field.element(&short(field.words().len(), number))
+}
+
+/// Whether `(x, y)` is on the curve.
+pub(crate) fn is_on(field: &Modulus, b: &Element, x: &Element, y: &Element) -> bool
+    requires {
+        specs.field.IsIn field.now.words b.now
+        × specs.field.IsIn field.now.words x.now
+        × specs.field.IsIn field.now.words y.now
+    }
+    ensures {
+        result
+        ≡ specs.curve.is_on (specs.number.value field.now.words) (specs.field.number field.now.words b.now)
+            (specs.field.number field.now.words x.now) (specs.field.number field.now.words y.now)
+    }
+{
+    let cube = field.product(&field.product(x, x), x);
+    let right = field.sum(&field.difference(&cube, &triple(field, x)), b);
+    field.is_same(&field.product(y, y), &right)
+}

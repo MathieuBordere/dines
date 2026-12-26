@@ -1,0 +1,33 @@
+-- Numbers modulo an odd number, as the curves use them. The program keeps them in Montgomery's form, and these say which
+-- numbers they stand for.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.crypto.specs.Modular use IsReduced
+from Rattle.crypto.specs.Number use value
+from Rattle.crypto.types use field-Element as Element
+from native.List use length
+from std.List use List
+
+-- 1 / (the weight of the word above the modulus), as (m + 1) / 2 is 1 / 2.
+abbrev pub unkeep : (modulus : List ℕ) → ℕ
+unkeep modulus = ((value modulus + 1) / 2) ^ (64 * length modulus)
+
+abbrev pub IsIn : (modulus : List ℕ) → Element → Type 0
+IsIn modulus element = IsReduced modulus element.words
+
+unfoldable pub number : (modulus : List ℕ) → Element → ℕ
+number modulus element = value element.words * unkeep modulus % value modulus
+
+abbrev pub plus : (modulus x y : ℕ) → ℕ
+plus modulus x y = (x + y) % modulus
+
+-- For `y` below the modulus.
+abbrev pub minus : (modulus x y : ℕ) → ℕ
+minus modulus x y = (x + (modulus - y)) % modulus
+
+abbrev pub times : (modulus x y : ℕ) → ℕ
+times modulus x y = x * y % modulus
+
+-- x / y for a prime modulus, as y ^ (m - 2) is 1 / y by Fermat's little theorem. Dividing by 0 gives 0.
+abbrev pub quotient : (modulus x y : ℕ) → ℕ
+quotient modulus x y = x * y ^ (modulus - 2) % modulus

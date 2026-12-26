@@ -1,10 +1,16 @@
 pub mod Number
 pub mod Modular
+pub mod Field
+pub mod Curve
+pub mod Ecdsa
 pub mod Rsa
 pub mod Sha256
 pub mod Sha1
 pub mod Sha512
 pub mod Checks
+pub use Rattle.crypto.specs.Curve as curve
+pub use Rattle.crypto.specs.Ecdsa as ecdsa
+pub use Rattle.crypto.specs.Field as field
 pub use Rattle.crypto.specs.Modular as modular
 pub use Rattle.crypto.specs.Number as number
 pub use Rattle.crypto.specs.Rsa as rsa

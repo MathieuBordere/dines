@@ -103,6 +103,17 @@ pub(crate) fn subtract(rest: &mut [u64], other: &[u64]) -> bool
     borrow
 }
 
+/// A number of one word, written in `count` words.
+pub(crate) fn short(count: usize, word: u64) -> Vec<u64>
+    requires { 0 < count }
+    ensures length { length result ≡ count }
+    ensures value { specs.number.value result ≡ word }
+{
+    let mut words = Vec::zeroed(count);
+    words[0] = word;
+    words
+}
+
 /// Whether two numbers are equal.
 pub(crate) fn is_equal(a: &[u64], b: &[u64]) -> bool
     requires { length a.now ≡ length b.now }

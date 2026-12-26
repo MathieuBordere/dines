@@ -1,5 +1,6 @@
 //! What `dnssec` asks for: whether a signature fits a key, and digests of keys.
 
+use crate::ecdsa;
 use crate::rsa;
 use crate::sha1::sha1;
 use crate::sha256::sha256;
@@ -14,6 +15,8 @@ pub fn fits(algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool
         5 | 7 => rsa::fits(64, &rsa::SHA1_PREFIX, &sha1(signed), key, signature),
         8 => rsa::fits(64, &rsa::SHA256_PREFIX, &sha256(signed), key, signature),
         10 => rsa::fits(128, &rsa::SHA512_PREFIX, &sha512(signed), key, signature),
+        13 => ecdsa::fits(&ecdsa::p256(), &sha256(signed), key, signature),
+        14 => ecdsa::fits(&ecdsa::p384(), &sha384(signed), key, signature),
         _ => false,
     }
 }
