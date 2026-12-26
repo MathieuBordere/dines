@@ -43,8 +43,8 @@ func (p *program) output() string {
 	return p.log.String()
 }
 
-// start runs the program with these extra settings, and at most so many open files if files isn't 0.
-func start(t *testing.T, path string, files int, settings string) *program {
+// start runs the program with these extra settings and open files, and at most so many files if files isn't 0.
+func start(t *testing.T, path string, files int, settings string, inherited ...*os.File) *program {
 	t.Helper()
 	// Another program may take the port in between, but this network has no others than these tests.
 	free, err := net.Listen("tcp", "127.0.0.1:0")
@@ -63,7 +63,7 @@ func start(t *testing.T, path string, files int, settings string) *program {
 	}
 	c := exec.Command("sh", "-c", `ulimit -n "$1" && exec "$2" "$3"`, "sh", fmt.Sprint(files), path, config)
 	p := &program{T: t, command: c, address: address, ended: make(chan struct{})}
-	c.Stdout, c.Stderr = p, p
+	c.Stdout, c.Stderr, c.ExtraFiles = p, p, inherited
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -86,7 +86,7 @@ fn serve<W: World>(config: Config) -> io::Result<()>
     if files < MOST_UPSTREAMS + OTHER_FILES {
         log::few_files(files, MOST_UPSTREAMS + OTHER_FILES);
     }
-    if validation.anchors.is_empty() {
+    if !validation.anchors.iter().any(|it| validation.is_anchor(it)) {
         log::no_validation();
     }
     let upstreams = (files - OTHER_FILES).min(MOST_UPSTREAMS) as usize;

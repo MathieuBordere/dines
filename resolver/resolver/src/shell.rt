@@ -2,7 +2,7 @@
 
 use crate::inbox::Inbox;
 use crate::log;
-use crate::system::{random, Epoll, Event, GONE, IN, OUT};
+use crate::system::{is_exhausted, random, Epoll, Event, GONE, IN, OUT};
 use crate::upstream::Upstream;
 use lookup::Moment;
 use serve::{Actions, Server};
@@ -57,6 +57,8 @@ pub struct Shell<W: World> {
     signals: Signals,
     inbox: Inbox,
     listener: TcpListener,
+    /// There were no files for a connection. Epoll would report it again and again, so it leaves the listener alone.
+    is_full: bool,
     server: Server<W>,
     clients: Vec<Client>,
     upstreams: Vec<Upstream>,
@@ -95,6 +97,7 @@ impl<W: World> Shell<W> {
             signals,
             inbox: Inbox::new(datagrams),
             listener,
+            is_full: false,
             server,
             clients: Vec::new(),
             upstreams: Vec::new(),
@@ -116,6 +119,7 @@ impl<W: World> Shell<W> {
         let mut is_busy = true;
         loop {
             let events = self.epoll.wait(if is_busy { 0 } else { self.patience() })?;
+            let was_full = self.is_full;
             self.now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
             self.calendar = calendar();
             for event in events {
@@ -129,6 +133,11 @@ impl<W: World> Shell<W> {
             is_busy = self.go_on(&mut buffer)?;
             self.server.sweep(self.now);
             is_busy |= self.settle() | !self.inbox.is_empty();
+            if was_full {
+                // Files may be free again by now.
+                self.epoll.change(self.listener.as_raw_fd(), IN, LISTENER)?;
+                self.is_full = false;
+            }
             if self.now - released.min(self.now) >= RELEASE {
                 released = self.now;
                 std::alloc::release_kept();
@@ -165,8 +174,7 @@ impl<W: World> Shell<W> {
             return Ok(());
         }
         if event.token == LISTENER {
-            self.accept();
-            return Ok(());
+            return self.accept();
         }
         // `DATAGRAMS`: the inbox is filled after each event.
         Ok(())
@@ -190,10 +198,17 @@ impl<W: World> Shell<W> {
 
     #[unconfined]
     #[partial]
-    fn accept(&mut self) {
+    fn accept(&mut self) -> io::Result<()> {
         for _ in 0..ACCEPTS {
-            let Ok((stream, from)) = self.listener.accept() else {
-                return;
+            let (stream, from) = match self.listener.accept() {
+                Ok(it) => it,
+                Err(error) => {
+                    if is_exhausted(&error) {
+                        self.epoll.change(self.listener.as_raw_fd(), 0, LISTENER)?;
+                        self.is_full = true;
+                    }
+                    return Ok(());
+                }
             };
             // Else the stream closes here.
             if let Some(number) = self.server.connected(self.now, from.ip()) {
@@ -204,6 +219,7 @@ impl<W: World> Shell<W> {
                 }
             }
         }
+        Ok(())
     }
 
     #[unconfined]

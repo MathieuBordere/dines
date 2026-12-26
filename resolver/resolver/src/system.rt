@@ -27,6 +27,15 @@ const EBADF: i32 = 9;
 const EINPROGRESS: i32 = 115;
 const RLIMIT_NOFILE: u32 = 7;
 
+/// Whether there are no files or memory for another connection.
+pub fn is_exhausted(error: &io::Error) -> bool {
+    match error.raw_os_error() {
+        // ENOMEM, ENFILE, EMFILE and ENOBUFS.
+        Some(12 | 23 | 24 | 105) => true,
+        _ => false,
+    }
+}
+
 fn checked(answer: isize) -> io::Result<usize> {
     // Linux's error numbers are at most 4095.
     if answer >= -4095 && answer < 0 {

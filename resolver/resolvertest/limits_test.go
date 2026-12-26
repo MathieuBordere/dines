@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -245,6 +246,49 @@ func TestFilesAreLimited(t *testing.T) {
 	}
 }
 
+// used gives the processor time of the program.
+func (p *program) used() time.Duration {
+	p.Helper()
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", p.command.Process.Pid))
+	if err != nil {
+		p.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(b), ") ")
+	f := strings.Fields(rest)
+	user, _ := strconv.Atoi(f[11])
+	system, _ := strconv.Atoi(f[12])
+	return time.Duration(user+system) * 10 * time.Millisecond
+}
+
+// Files that the program inherits take those that it keeps for clients. It has to wait for others then, without using
+// up the processor.
+func TestItRestsWithoutFiles(t *testing.T) {
+	t.Parallel()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	p := start(t, *path, 201, "", slices.Repeat([]*os.File{null}, 100)...).ready()
+	var all []net.Conn
+	for range 120 {
+		all = append(all, p.dial())
+	}
+	last := all[len(all)-1]
+	p.send(last, question(1, known))
+	before := p.used()
+	if _, err := reply(last, 3*time.Second); err == nil {
+		t.Fatal("there are files for all connections")
+	}
+	if used := p.used() - before; used > 300*time.Millisecond {
+		t.Errorf("it used %v of 3 seconds", used)
+	}
+	for _, c := range all[:60] {
+		c.Close()
+	}
+	p.expect(last, 1, 2*soon)
+}
+
 func TestTheLog(t *testing.T) {
 	t.Parallel()
 	p := start(t, *path, 0, "").ready()
@@ -254,6 +298,12 @@ func TestTheLog(t *testing.T) {
 	want := "level=INFO event=start listen=" + p.address + "\nlevel=WARN event=no-validation\nlevel=INFO event=stop\n"
 	if p.output() != want {
 		t.Errorf("%q instead of %q", p.output(), want)
+	}
+	// Algorithm 3 isn't supported, so this anchor doesn't count.
+	p = start(t, *path, 0, "trust-anchor . IN DS 1 3 2 "+strings.Repeat("00", 32)+"\n").ready()
+	time.Sleep(100 * time.Millisecond)
+	if !strings.Contains(p.output(), "event=no-validation") {
+		t.Errorf("no warning about an anchor that doesn't count: %q", p.output())
 	}
 	p = start(t, *path, 0, "ipv7 yes\n")
 	if p.status() == 0 || p.output() != "level=ERROR event=invalid-config line=4 why=\"unknown setting\"\n" {
