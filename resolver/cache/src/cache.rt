@@ -224,6 +224,21 @@ impl Cache {
     }
 }
 
+/// New data as `Cache` would give it back at once, also if its lifetime is 0.
+pub fn fresh(now: u64, label: Label, nature: Nature, answers: Vec<Record>, authority: Vec<Record>) -> Item
+    ensures { result ≡ specs.fresh now label nature answers authority }
+{
+    let lifetime = lifetime(now, label, nature, &answers, &authority);
+    Item {
+        arrived: now,
+        lifetime,
+        label,
+        nature,
+        answers: with_ttl(lifetime, answers),
+        authority: with_ttl(lifetime, authority),
+    }
+}
+
 /// Only shows data to a client that may use it.
 fn shown(checking_disabled: bool, now: u64, item: Item) -> Item
     requires { specs.is_valid now item ≡ true }

@@ -57,3 +57,31 @@ pub fn moved(name: &[u8], from: &[u8], to: &[u8]) -> Option<Name>
     wire.extend_from_slice(to);
     whole_name(&wire)
 }
+
+/// The number of labels, without the root.
+pub fn labels(name: &[u8]) -> usize
+    ensures { result ≡ specs.labels name.now }
+{
+    let mut rest = name;
+    let mut count = 0;
+    'above: loop {
+        match after_first(rest) {
+            Some(more) => rest = more,
+            None => return count,
+        }
+        count += 1;
+    }
+}
+
+/// The end of a name with so many labels, or the whole name if it hasn't more.
+pub fn ending(name: &Name, count: usize) -> Name
+    ensures { result ≡ specs.ending name.now count }
+{
+    let mut rest = name.copy();
+    let mut left = labels(name.bytes()).saturating_sub(count);
+    while left > 0 {
+        rest = rest.above();
+        left -= 1;
+    }
+    rest
+}

@@ -1,6 +1,7 @@
 //! Domain names.
 
 use crate::reader::byte;
+use crate::tree::after_first;
 use std::marker::Model;
 
 const LONGEST: usize = 255;
@@ -33,6 +34,16 @@ impl Name {
         ensures { result ≡ self.now }
     {
         Name { wire: self.wire.to_vec() }
+    }
+
+    /// The name above this one, or the root itself.
+    pub fn above(&self) -> Name
+        ensures { result ≡ specs.above self.now }
+    {
+        match after_first(&self.wire) {
+            Some(rest) => Name { wire: rest.to_vec() },
+            None => self.copy(),
+        }
     }
 }
 

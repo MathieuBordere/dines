@@ -116,3 +116,16 @@ FindsProof memory now prefix key it =
     × IsLastBefore (entries memory) key (record { key = found; value = value; })
     × ((n : ℕ) × IsNewest (entries memory) n (record { key = found; value = value; }))
     × (item value ≡ some it) × (is_valid now it ≡ true)
+
+-- New data as the cache would give it back at once.
+unfoldable pub fresh : (now : ℕ) → Label → Nature → (answers authority : List Record) → Item
+fresh now label nature answers authority =
+    let life = lifetime now label nature answers authority in
+    record {
+      arrived = now;
+      lifetime = life;
+      label = label;
+      nature = nature;
+      answers = with_ttl life answers;
+      authority = with_ttl life authority;
+    }

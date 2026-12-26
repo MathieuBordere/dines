@@ -6,7 +6,7 @@ from Rattle.packet.crate.given use
     canonical-label_count-given, canonical-lowered-given, canonical-signed_form-given, canonical-signed_order-given,
     canonical-without_labels-given, canonical-without_repeats-given,
     message-one_options-given, message-questions-given, message-records-given, message-without_options-given,
-    name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given, tree-is_within-given, tree-moved-given,
+    name-name-given, rdata-are_options-given, rdata-is_bitmap-given, rdata-rdata-given, tree-ending-given, tree-is_within-given, tree-labels-given, tree-moved-given,
     writer-are_small-given, writer-find_end-given, writer-remember-given, writer-write_questions-given,
     writer-write_records-given
 from Rattle.packet.crate.proofs.Fields use OptionsLeft, WindowsLeft
@@ -20,7 +20,7 @@ from Rattle.packet.specs.Messages use Question, Record, are_small, one_options, 
 from Rattle.packet.specs.Names use most_steps, name
 from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout_in
 from Rattle.packet.specs.Reader use times
-from Rattle.packet.specs.Tree use from_first, is_among, is_within, names_above, upwards
+from Rattle.packet.specs.Tree use above_by, ending, from_first, is_among, is_within, labels, names_above, upwards
 from native.List use drop, length, take
 from std.Bool use true
 from std.List use List, ◌++◌
@@ -165,4 +165,19 @@ tree-moved = record {
       × (from_first (names_above now.args.name.now) now.args.from.now
         ≡ from_first (upwards fuel now.rest.now) now.args.from.now);
   above-measure = λ now. length now.rest;
+}
+
+-- The labels so far and those above are all.
+abbrev pub tree-labels {𝓁} : tree-labels-given {𝓁, _}
+tree-labels = record {
+  above = λ now.
+      (labels now.args.name.now ≡ now.count + labels now.rest.now)
+      × (now.count + length now.rest.now ≤ length now.args.name.now);
+  above-measure = λ now. length now.rest;
+}
+
+abbrev pub tree-ending {𝓁} : tree-ending-given {𝓁, _}
+tree-ending = record {
+  loop-left = λ now. ending now.args.name.now now.args.count ≡ above_by now.left now.rest;
+  loop-left-measure = λ now. now.left;
 }

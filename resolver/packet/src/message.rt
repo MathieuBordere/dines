@@ -4,6 +4,7 @@ use crate::name::{name, Name};
 use crate::rdata::rdata;
 use crate::reader::{pair, quad};
 
+const IN: u16 = 1;
 const OPT: u16 = 41;
 
 #[derive(Drop)]
@@ -35,6 +36,22 @@ impl Record {
             rdata: self.rdata.to_vec(),
         }
     }
+}
+
+/// A record of class IN with this data, or `None` if the data doesn't fit the type.
+pub fn new_record(owner: Name, kind: u16, ttl: u32, data: &[u8]) -> Option<Record>
+    ensures {
+        elim result [
+            | None ↦ ¬ (specs.Fits kind 1 data.now)
+            | Some it ↦ it ≡ record { owner = owner; kind = kind; class = 1; ttl = ttl; rdata = data.now; }
+        ]
+    }
+{
+    let (found, end) = rdata(kind, IN, data, 0, data.len())?;
+    if end != data.len() || found != data {
+        return None;
+    }
+    Some(Record { owner, kind, class: IN, ttl, rdata: found })
 }
 
 #[derive(Drop)]

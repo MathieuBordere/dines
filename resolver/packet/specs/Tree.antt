@@ -48,3 +48,23 @@ moved name from to = elim (from_first (names_above name) from) [
   | none ↦ none
   | some rest ↦ whole_name (take (length name - length rest) name ++ to)
 ]
+
+-- The name above this one, or the root itself.
+unfoldable pub above : (name : List ℕ) → List ℕ
+above name = elim (after_first name) [ none ↦ name | some rest ↦ rest ]
+
+abbrev pub above_by : (count : ℕ) → (name : List ℕ) → List ℕ
+above_by zero name = name
+above_by (suc count) name = above_by count (above name)
+
+-- The number of labels, without the root. `fuel` only has to be large enough.
+unfoldable pub labels_up : (fuel : ℕ) → (name : List ℕ) → ℕ
+labels_up zero _ = 0
+labels_up (suc fuel) name = elim (after_first name) [ none ↦ 0 | some rest ↦ suc (labels_up fuel rest) ]
+
+abbrev pub labels : (name : List ℕ) → ℕ
+labels name = labels_up (length name) name
+
+-- The end of the name with `count` labels, or the whole name if it hasn't more.
+abbrev pub ending : (name : List ℕ) (count : ℕ) → List ℕ
+ending name count = above_by (labels name - count) name

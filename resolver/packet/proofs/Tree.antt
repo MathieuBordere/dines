@@ -4,17 +4,18 @@ mod Tree {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.packet.crate.needs {𝓁} as needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
-from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Names use IsName, whole_name, written
 from Rattle.packet.specs.Lemmas.Above use same_means, same_test, shorter, zone_last, zone_next
 from Rattle.packet.crate.proofs.Lowered use same_but_case
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
-from Rattle.packet.specs.Tree use after_first, from_first, is_among, is_same, is_within, moved, upwards
-from native.List use drop, get_elem?, length, take
+from Rattle.packet.specs.Tree use
+    above, above_by, after_first, ending, from_first, is_among, is_same, is_within, labels, labels_up, moved, upwards
+from native.List use drop, drop-append_of_le, drop-length, get_elem?, length, length-append, take
 from std.Bool use false, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none, some
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- The first label
 
@@ -167,3 +168,105 @@ tree-moved-returns known =
     let bytes = known.deref.ensures.value ∙ equal_appends known.extend_from_slice.ensures.value
       ∙ ap (λ l. l ++ known.args.to.now) start in
     known.whole_name.ensures.value ∙ ap whole_name bytes ∙ rw found refl
+
+-- ---- labels
+
+fuel_enough : (fuel other : ℕ) (name : List ℕ) → length name ≤ fuel → length name ≤ other
+    → labels_up fuel name ≡ labels_up other name
+unfolding labels_up
+fuel_enough zero zero _ _ _ = refl
+fuel_enough zero (suc other) name short _ = rw (no_name name omega) refl
+fuel_enough (suc fuel) zero name _ short = rw (no_name name omega) refl
+fuel_enough (suc fuel) (suc other) name one two =
+    go (after_first name) (λ rest is. fuel_enough fuel other rest (omega (shorter is, one)) (omega (shorter is, two)))
+  where
+    go : (next : Option (List ℕ)) → ((rest : List ℕ) → next ≡ some rest → labels_up fuel rest ≡ labels_up other rest)
+        → elim next [ none ↦ 0 | some rest ↦ suc (labels_up fuel rest) ]
+          ≡ elim next [ none ↦ 0 | some rest ↦ suc (labels_up other rest) ]
+    go none _ = refl
+    go (some rest) same = ap suc (same rest refl)
+
+one_label : {name rest : List ℕ} → after_first name ≡ some rest → labels name ≡ suc (labels rest)
+unfolding labels_up
+one_label {name} {rest} is =
+    fuel_enough (length name) (suc (length name)) name omega omega
+    ∙ ap (elim [ none ↦ 0 | some rest ↦ suc (labels_up (length name) rest) ]) is
+    ∙ ap suc (fuel_enough (length name) (length rest) rest (omega (shorter is)) omega)
+
+no_label : {name : List ℕ} → after_first name ≡ none → labels name ≡ 0
+unfolding labels_up
+no_label {name} is =
+    fuel_enough (length name) (suc (length name)) name omega omega
+    ∙ ap (elim [ none ↦ 0 | some rest ↦ suc (labels_up (length name) rest) ]) is
+
+pub tree-labels-above-init : needs.tree-labels-above-init-goal
+tree-labels-above-init known = (omega, omega)
+
+pub tree-labels-returns-in-None : needs.tree-labels-returns-in-None-goal
+tree-labels-returns-in-None known =
+    known_none (no_label (rw known.in-None.is at known.after_first.ensures.value))
+  where
+    known_none : labels known.above.rest.now ≡ 0 → known.above.count ≡ labels known.args.name.now
+    known_none is = omega (is, known.above.invariant.0)
+
+pub tree-labels-overflow_add-count : needs.tree-labels-overflow_add-count-goal
+tree-labels-overflow_add-count known =
+    omega (shorter (rw known.in-Some.is at known.after_first.ensures.value), known.above.invariant.1, known.ranges.name-length,
+      known.target-width)
+
+pub tree-labels-above-preserved : needs.tree-labels-above-preserved-goal
+tree-labels-above-preserved known =
+    let next = rw known.in-Some.is at known.after_first.ensures.value in
+    let (all, short) = known.above.invariant in
+    (omega (all, one_label next, known.count.is), omega (short, shorter next, known.count.is))
+
+pub tree-labels-above-smaller : needs.tree-labels-above-smaller-goal
+tree-labels-above-smaller known = shorter (rw known.in-Some.is at known.after_first.ensures.value)
+
+-- ---- above and ending
+
+label_first : (label more : List ℕ) → 1 ≤ length label → after_first (length label ∷ (label ++ more)) ≡ some more
+unfolding after_first if◌then◌else◌
+label_first label more some_label =
+    let fits : (length label == 0 || length (label ++ more) <? length label) ≡ false =
+      grind only (some_label, length-append label more) in
+    rw fits (ap some (drop-append_of_le (length label) label more omega ∙ ap (λ l. l ++ more) (drop-length label)))
+
+only_root : after_first [ 0 ] ≡ none
+unfolding after_first if◌then◌else◌
+only_root = refl
+
+pub still_name : {name rest : List ℕ} → IsName name → after_first name ≡ some rest → IsName rest
+still_name ([], _, is, _) next = absurd (cc only (next, ap after_first is, root_last))
+  where
+    root_last : after_first [ 0 ] ≡ none
+    root_last = only_root
+still_name {rest} (label ∷ labels, sizes, is, short) next =
+    let same : rest ≡ written labels =
+      cc only (next, ap after_first is, label_first label (written labels) sizes.0) in
+    (labels, sizes.2, same, omega (shorter next, short))
+
+pub name-impl-Name-above-invariant_of-result : needs.name-impl-Name-above-invariant_of-result-goal
+name-impl-Name-above-invariant_of-result known =
+    let next = rw known.in-Some.is at known.after_first.ensures.value in
+    let same : known.to_vec.result ≡ known.in-Some.field-0.now =
+      equal_clones known.in-Some.field-0.now known.to_vec.result known.to_vec.ensures.value in
+    record {
+      valid = subst IsName (sym same)
+        (still_name (subst IsName (sym known.deref.ensures.value) known.invariant_of-self.valid) next);
+    }
+
+pub name-impl-Name-above-returns : needs.name-impl-Name-above-returns-goal
+unfolding above
+name-impl-Name-above-returns known =
+    let wire : known.deref.result.now ≡ known.args.self.now = known.deref.ensures.value ∙ sym known.fields_of-self.is in
+    elim known.match-after_first.branch [
+      | inl way ↦
+          let next = rw way.in-Some.is at known.after_first.ensures.value in
+          let same : way.to_vec.result ≡ way.in-Some.field-0.now =
+            equal_clones way.in-Some.field-0.now way.to_vec.result way.to_vec.ensures.value in
+          rw (sym (ap after_first wire) ∙ next) (way.value-is ∙ same)
+      | inr way ↦
+          let last = rw way.in-None.is at known.after_first.ensures.value in
+          rw (sym (ap after_first wire) ∙ last) (way.value-is ∙ way.copy.ensures.value)
+    ]

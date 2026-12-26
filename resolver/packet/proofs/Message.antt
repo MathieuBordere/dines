@@ -1,7 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Message {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.packet.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.packet.crate.proofs.Back use gives_fitting
 from Rattle.packet.crate.proofs.Edns use
@@ -10,13 +11,14 @@ from Rattle.packet.crate.proofs.Reading use
     err, failed, gave, joined_starts, ok, refused, required, times_end, times_fail, times_go_on
 from Rattle.packet.specs.Messages use
     contents, message, one_options, question, resource, without_options
+from Rattle.packet.specs.Rdata use rdata
 from Rattle.packet.specs.Reader use and_then, if◌then◌else◌, ◌==◌
 from RattleLanguage.Target use address_space
 from native.List use drop, drop_of_length-le, length
 from std.Bool use false, true, ◌&&◌
-from std.List use []
+from std.List use List, []
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
+from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- question
@@ -365,3 +367,36 @@ message-one_options-returns known =
     let none_left : drop known.loop-i.i known.args.records.now ≡ [] =
       drop_of_length-le known.args.records.now grind_qf in
     sym (rw none_left at known.loop-i.invariant)
+
+-- ---- new_record
+
+pub message-new_record-returns-then-not-eq : needs.message-new_record-returns-then-not-eq-goal
+message-new_record-returns-then-not-eq known fits =
+    let gave : ◌≡◌ {A = Option (List ℕ × ℕ)} (some (known.in_ok-found.field-0.0, known.in_ok-found.field-0.1))
+        (some (known.args.data.now, length known.args.data.now)) =
+      sym known.in_ok-found.is ∙ known.rdata-found.ensures.value ∙ ap (λ n. rdata known.args.kind 1 n known.args.data.now 0) known.len.ensures.value ∙ fits in
+    elim known.after-if-end-len-2.branch [
+      | inl way ↦ way.if-end-len.is (ap end_of gave ∙ sym known.len-2.ensures.value)
+      | inr way ↦
+          let same : way.deref.result.now ≡ known.args.data.now = way.deref.ensures.value ∙ ap data_of gave in
+          absurd (cc only (way.eq.ensures.value, way.if-not-eq.is, (same_bytes way.deref.result.now known.args.data.now).1 same))
+    ]
+  where
+    data_of : Option (List ℕ × ℕ) → List ℕ
+    data_of none = []
+    data_of (some pair) = pair.0
+
+    end_of : Option (List ℕ × ℕ) → ℕ
+    end_of none = 0
+    end_of (some pair) = pair.1
+
+pub message-new_record-invariant_of-result : needs.message-new_record-invariant_of-result-goal
+message-new_record-invariant_of-result known =
+    record { fits = gives_fitting (sym known.rdata-found.ensures.value ∙ known.in_ok-found.is) }
+
+pub message-new_record-returns : needs.message-new_record-returns-goal
+message-new_record-returns known =
+    let same : known.in_ok-found.field-0.0 ≡ known.args.data.now =
+      sym known.deref.ensures.value
+      ∙ (same_bytes known.deref.result.now known.args.data.now).0 (sym known.eq.ensures.value ∙ known.if-not-eq.is) in
+    ap (λ it. record { owner = known.args.owner; kind = known.args.kind; class = 1; ttl = known.args.ttl; rdata = it; }) same

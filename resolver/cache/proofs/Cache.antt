@@ -9,6 +9,7 @@ from Rattle.cache.crate.proofs.Entries use take_all
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Lemmas.Traits.Cmp use by_ordering, flipped, text_total
 from Rattle.core.specs.Traits.Cmp use Greater, Less, is_eq, list_eq, nat_cmp
+from Rattle.cache.specs.Cache use fresh
 from Rattle.cache.specs.Cache use FindsNone, FindsProof, with_ttl
 from Rattle.cache.specs.Items use Item, is_valid, item
 from Rattle.cache.specs.Keys use plain, proof_key, referral_key
@@ -19,7 +20,7 @@ from std.Bool use true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
-from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Time
 
@@ -215,3 +216,11 @@ cache-impl-Cache-proof-returns known =
         (known.in_ok-key.field-0.0, known.in_ok-key.field-0.1,
           (rest, sym known.deref-2.ensures.value ∙ starts_it ∙ ap (λ l. l ++ rest) prefix), last, newest, means, valid),
         known.aged.ensures.value)
+
+-- ---- fresh
+
+pub cache-fresh-returns : needs.cache-fresh-returns-goal
+unfolding fresh
+cache-fresh-returns known =
+    rw (known.with_ttl.ensures.value, known.with_ttl-2.ensures.value, known.lifetime-lifetime.ensures.value,
+      known.deref.ensures.value, known.deref-2.ensures.value) refl
