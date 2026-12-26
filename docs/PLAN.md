@@ -63,7 +63,7 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 2. **Rules:** write what each component guarantees, in plain language next to the formal version, with the RFC sections. This also settles unclear cases, such as Ed25519's edge cases. *Result: rules that the owner approved; proofs rely on nothing else.*
 3. **Resolver with its proofs:** packets, cache, resolving, DNSSEC, network, then operation. Each is proven as it is written, because code that was only written to pass tests is hard to prove later. Crypto gets its first group of proofs. *Result: all frozen tests pass, and the main rules hold if the crypto is right.*
 4. **The rest of the crypto proofs:** RSA, ECDSA, Ed25519. *Result: that condition is gone.*
-5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes.
+5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes. See its [design](THEOREM.md).
 6. **Use:** a comparison with Unbound on real domains, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
 
 From step 3 on, the frozen tests of the finished parts run after every change. If one looks wrong, work stops until the owner decides.

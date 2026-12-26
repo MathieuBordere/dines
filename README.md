@@ -19,6 +19,7 @@ The language is [Rattle](https://github.com/anthropics/rattle), which looks like
 | | |
 |---|---|
 | [Plan](docs/PLAN.md) | The design, what will be proven, and in which order |
+| [Theorem](docs/THEOREM.md) | What will be proven about the whole program, and what that assumes. A draft |
 | [Contract](docs/CONTRACT.md) | What the resolver must do, and how the tests start and configure it |
 | [Rules](docs/RULES.md) | What the proofs will guarantee, in plain language. A draft, of which the decisions are approved |
 | [Test plan](docs/TESTPLAN.md) | What is tested, how the tests themselves are checked, and what is frozen |
