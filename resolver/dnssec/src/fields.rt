@@ -1,0 +1,100 @@
+//! The fields of DNSSEC records (RFC 4034 and RFC 5155). The packet reader has checked their form, so what is missing
+//! here never matters, and counts as 0 or as empty.
+
+use packet::{name, Name};
+
+pub fn byte_at(bytes: &[u8], at: usize) -> u8
+    ensures { result ≡ specs.byte_at bytes.now at }
+{
+    if at >= bytes.len() {
+        return 0;
+    }
+    bytes[at]
+}
+
+pub fn pair_at(bytes: &[u8], at: usize) -> u16
+    requires { at < 65536 }
+    ensures { result ≡ specs.pair_at bytes.now at }
+{
+    byte_at(bytes, at) as u16 * 256 + byte_at(bytes, at + 1) as u16
+}
+
+pub fn quad_at(bytes: &[u8], at: usize) -> u32
+    requires { at < 65534 }
+    ensures { result ≡ specs.quad_at bytes.now at }
+{
+    pair_at(bytes, at) as u32 * 65_536 + pair_at(bytes, at + 2) as u32
+}
+
+/// Everything from `at` on.
+pub fn from(bytes: &[u8], at: usize) -> &[u8]
+    ensures { result.now ≡ specs.drop at bytes.now }
+{
+    if at >= bytes.len() {
+        return &bytes[bytes.len()..];
+    }
+    &bytes[at..]
+}
+
+/// What comes after a field that starts with its size.
+pub fn after_sized(bytes: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.after_sized bytes.now }
+{
+    from(bytes, 1 + byte_at(bytes, 0) as usize)
+}
+
+/// What such a field holds.
+pub fn sized(bytes: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.sized bytes.now }
+{
+    let rest = from(bytes, 1);
+    let size = byte_at(bytes, 0) as usize;
+    if size >= rest.len() {
+        return rest;
+    }
+    &rest[..size]
+}
+
+/// The name in a record at this place, and what follows.
+pub fn name_at(bytes: &[u8], at: usize) -> Option<(Name, &[u8])>
+    ensures {
+        elim result [
+            | None ↦ specs.name_at bytes.now at ≡ None
+            | Some found ↦ specs.name_at bytes.now at ≡ Some (found.0, found.1.now)
+        ]
+    }
+{
+    let (found, end) = name(bytes, at)?;
+    Some((found, from(bytes, end)))
+}
+
+/// Whether the types of an NSEC or NSEC3 record have this one (RFC 4034, section 4.1.2).
+pub fn lists(types: &[u8], kind: u16) -> bool
+    ensures { result ≡ specs.lists types.now kind }
+{
+    let mut rest = types;
+    'windows: while rest.len() >= 2 {
+        let after = from(rest, 2);
+        let size = rest[1] as usize;
+        if rest[0] as u16 == kind / 256 {
+            return window_has(after, size, kind);
+        }
+        rest = from(after, size);
+    }
+    false
+}
+
+fn window_has(bits: &[u8], size: usize, kind: u16) -> bool
+    ensures { result ≡ specs.window_has bits.now size kind }
+{
+    let place = (kind % 256 / 8) as usize;
+    place < size && has_bit(byte_at(bits, place), (kind % 8) as u8)
+}
+
+/// Bits count from the highest one.
+fn has_bit(byte: u8, number: u8) -> bool
+    requires { number < 8 }
+    ensures { result ≡ specs.has_bit byte number }
+{
+    (byte >> (7 - number)) % 2 == 1
+}

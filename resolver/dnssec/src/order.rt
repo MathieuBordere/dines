@@ -1,0 +1,41 @@
+//! The order of names (RFC 4034, section 6.1).
+
+use packet::after_first;
+use std::cmp::Ordering;
+
+pub fn compare(one: &[u8], other: &[u8]) -> Ordering
+    ensures { result ≡ specs.compare one.now other.now }
+{
+    labels_down(one).cmp(&labels_down(other))
+}
+
+pub fn is_before(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ specs.is_before one.now other.now }
+{
+    match compare(one, other) {
+        Ordering::Less => true,
+        _ => false,
+    }
+}
+
+/// The labels in lowercase, the one next to the root first.
+fn labels_down(name: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.labels_down name.now }
+{
+    let mut out = Vec::new();
+    let mut rest = name;
+    'labels: while let Some(more) = after_first(rest) {
+        out.push(first_label(rest));
+        rest = more;
+    }
+    out.reverse();
+    out
+}
+
+fn first_label(name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lower (specs.sized name.now) }
+{
+    let mut label = crate::fields::sized(name).to_vec();
+    label.make_ascii_lowercase();
+    label
+}

@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Signature {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.dnssec.specs.Signatures use key_tag, tag_sum
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+tag_next : (weight byte : ℕ) (others : List ℕ)
+    → tag_sum weight (byte ∷ others) ≡ byte * weight + tag_sum (257 - weight) others
+unfolding tag_sum
+tag_next _ _ _ = refl
+
+tag_ends : (weight : ℕ) → tag_sum weight [] ≡ 0
+unfolding tag_sum
+tag_ends _ = refl
+
+pub signature-key_tag-loop-byte-preserved : needs.signature-key_tag-loop-byte-preserved-goal
+signature-key_tag-loop-byte-preserved known =
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (weights, sums, most) = known.loop-byte.invariant in
+    let weight = known.loop-byte.weight in
+    let byte = known.in-Some.field-0.now in
+    let others = known.borrow-next.new in
+    let step = ap (tag_sum weight) next ∙ tag_next weight byte others in
+    (elim weights [ | inl is ↦ inr (omega (is, known.weight.is)) | inr is ↦ inl (omega (is, known.weight.is)) ],
+      sums ∙ omega (step, known.sum.is, ap (λ w. tag_sum w others) known.weight.is),
+      grind only (most, ap length next, known.sum.is, weights, known.next.range-variants, known.in-Some.is))
+
+pub signature-key_tag-returns : needs.signature-key_tag-returns-goal
+signature-key_tag-returns known =
+    let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let (_, sums, _) = known.loop-byte.invariant in
+    let is : tag_sum 256 known.args.key.now ≡ known.loop-byte.sum =
+      sums ∙ omega (ap (tag_sum known.loop-byte.weight) nothing, tag_ends known.loop-byte.weight) in
+    ap (λ n. (n + n / 65536) % 65536) (sym is)
+
+pub signature-is_about-returns : needs.signature-is_about-returns-goal
+unfolding if◌then◌else◌
+signature-is_about-returns known = grind_qf

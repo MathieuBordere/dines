@@ -1,0 +1,241 @@
+//! Which signatures count: D1.
+
+use crate::checker::{Checker, Crypto};
+use crate::fields::{byte_at, from, name_at, pair_at, quad_at};
+use crate::settings::Settings;
+use packet::{is_same, signed_form, signed_order, Record};
+
+const IN: u16 = 1;
+const RRSIG: u16 = 46;
+const DNSKEY: u16 = 48;
+
+/// Whether these are records of class IN with one owner and type.
+pub fn is_set(records: &[Record]) -> bool
+    ensures { result ≡ specs.is_set records.now }
+{
+    if records.is_empty() {
+        return false;
+    }
+    for record in records {
+        if !fits_first(&records[0], record) {
+            return false;
+        }
+    }
+    true
+}
+
+fn fits_first(first: &Record, other: &Record) -> bool
+    ensures { result ≡ specs.fits_first first.now other.now }
+{
+    other.kind == first.kind && other.class == IN && is_same(other.owner.bytes(), first.owner.bytes())
+}
+
+/// The place of a signature that one of these keys made for this set, or `None` if there is none or the checks ran out.
+/// `zone` is the owner of the keys.
+pub fn signed_by<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    keys: &[Record],
+    set: &[Record],
+    signatures: &[Record],
+) -> Option<usize>
+    ensures right {
+        (n : ℕ) → result ≡ Some n
+        → specs.IsSigned C-Crypto.does settings.now now zone.now keys.now set.now signatures.now n
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    if !is_set(set) {
+        return None;
+    }
+    let first = &set[0];
+    let items = signed_order(set);
+    for i in 0..signatures.len() {
+        if signs::<C>(checker, settings, now, zone, keys, first, &items, &signatures[i]) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Whether one of these keys made this signature for a set with this data.
+fn signs<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    keys: &[Record],
+    first: &Record,
+    items: &[Vec<u8>],
+    signature: &Record,
+) -> bool
+    ensures right {
+        result ≡ true
+        → specs.SignsItems C-Crypto.does settings.now now zone.now keys.now first.now items.now signature.now
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    if !is_about(settings, now, zone, first, signature) {
+        return false;
+    }
+    match text_of(first, signature, items) {
+        Some(text) => fits_any::<C>(checker, settings, zone, keys, signature, &text),
+        None => false,
+    }
+}
+
+/// Whether one of these keys made this signature for this text.
+fn fits_any<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    zone: &[u8],
+    keys: &[Record],
+    signature: &Record,
+    text: &[u8],
+) -> bool
+    ensures right {
+        result ≡ true → specs.FitsAny C-Crypto.does settings.now zone.now keys.now signature.now text.now
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    for i in 0..keys.len() {
+        if fits_key::<C>(checker, settings, zone, &keys[i], signature, text) {
+            return true;
+        }
+    }
+    false
+}
+
+fn fits_key<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    zone: &[u8],
+    key: &Record,
+    signature: &Record,
+    text: &[u8],
+) -> bool
+    ensures right {
+        result ≡ true → specs.FitsKey C-Crypto.does settings.now zone.now key.now signature.now text.now
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    let algorithm = byte_at(&signature.rdata, 2);
+    // These are free, and most keys stop here.
+    if !may_sign(settings, zone, key) {
+        return false;
+    }
+    if !has_tag(pair_at(&signature.rdata, 16), algorithm, key) {
+        return false;
+    }
+    checker.fits::<C>(algorithm, from(&key.rdata, 4), text, signature_bytes(signature))
+}
+
+/// Whether a record is a key of this zone that may sign.
+pub fn may_sign(settings: &Settings, zone: &[u8], key: &Record) -> bool
+    ensures { result ≡ specs.may_sign settings.now zone.now key.now }
+{
+    let flags = pair_at(&key.rdata, 0);
+    key.kind == DNSKEY
+        && key.class == IN
+        && is_same(key.owner.bytes(), zone)
+        && flags / 256 % 2 == 1
+        && flags / 128 % 2 == 0
+        && byte_at(&key.rdata, 2) == 3
+        && settings.supports(byte_at(&key.rdata, 3))
+        && key.rdata.len() < 65_536
+}
+
+pub fn has_tag(tag: u16, algorithm: u8, key: &Record) -> bool
+    requires { length key.now.rdata < 65536 }
+    ensures { result ≡ specs.has_tag tag algorithm key.now }
+{
+    byte_at(&key.rdata, 3) == algorithm && key_tag(&key.rdata) == tag
+}
+
+/// RFC 4034, appendix B.
+fn key_tag(key: &[u8]) -> u16
+    requires { length key.now < 65536 }
+    ensures { result ≡ specs.key_tag key.now }
+{
+    let mut sum: u32 = 0;
+    let mut weight: u32 = 256;
+    for byte in key {
+        sum += *byte as u32 * weight;
+        weight = 257 - weight;
+    }
+    ((sum + sum / 65_536) % 65_536) as u16
+}
+
+/// Everything that D1 asks of a signature without looking at keys.
+fn is_about(settings: &Settings, now: u64, zone: &[u8], first: &Record, signature: &Record) -> bool
+    ensures { result ≡ specs.is_about settings.now now zone.now first.now signature.now }
+{
+    signature.kind == RRSIG
+        && signature.class == IN
+        && is_same(signature.owner.bytes(), first.owner.bytes())
+        && pair_at(&signature.rdata, 0) == first.kind
+        && settings.supports(byte_at(&signature.rdata, 2))
+        && not_after(quad_at(&signature.rdata, 12) as u64, now)
+        && not_after(now, quad_at(&signature.rdata, 8) as u64)
+        && is_signer(signature, zone)
+        && (first.kind != DNSKEY || is_same(first.owner.bytes(), zone))
+        && settings.may_speak(zone, first.owner.bytes(), first.kind)
+}
+
+/// Whether the first time isn't after the second, in the circular way of RFC 1982.
+fn not_after(one: u64, other: u64) -> bool
+    ensures { result ≡ specs.not_after one other }
+{
+    (other % 4_294_967_296 + 4_294_967_296 - one % 4_294_967_296) % 4_294_967_296 < 2_147_483_648
+}
+
+fn is_signer(signature: &Record, zone: &[u8]) -> bool
+    ensures { result ≡ specs.is_same (specs.signer signature.now) zone.now }
+{
+    match name_at(&signature.rdata, 18) {
+        Some((name, _)) => is_same(name.bytes(), zone),
+        None => is_same(&[], zone),
+    }
+}
+
+fn signature_bytes(signature: &Record) -> &[u8]
+    ensures { result.now ≡ specs.signature_bytes signature.now }
+{
+    match name_at(&signature.rdata, 18) {
+        Some((_, bytes)) => bytes,
+        None => &[],
+    }
+}
+
+/// What the signature covers, or `None` if it counts more labels than the owner has.
+fn text_of(first: &Record, signature: &Record, items: &[Vec<u8>]) -> Option<Vec<u8>>
+    ensures {
+        (whole : List ℕ) → result ≡ Some whole
+        → (text : List ℕ) × (whole ≡ specs.signed_text signature.now text)
+          × (specs.signed_form first.now.owner first.now.kind 1 (specs.quad_at signature.now.rdata 4)
+            (specs.byte_at signature.now.rdata 3) items.now ≡ Some text)
+    }
+{
+    let ttl = quad_at(&signature.rdata, 4);
+    let labels = byte_at(&signature.rdata, 3);
+    let set = signed_form(&first.owner, first.kind, IN, ttl, labels, items)?;
+    let mut text = head(signature);
+    text.extend_from_slice(&set);
+    Some(text)
+}
+
+/// The fields of the signature itself, with the signer in lowercase.
+fn head(signature: &Record) -> Vec<u8>
+    ensures { result ≡ specs.take 18 signature.now.rdata ++ specs.lower (specs.signer signature.now) }
+{
+    let fields = &signature.rdata[..signature.rdata.len().min(18)];
+    let mut text = fields.to_vec();
+    if let Some((name, _)) = name_at(&signature.rdata, 18) {
+        let mut signer = name.bytes().to_vec();
+        signer.make_ascii_lowercase();
+        text.extend_from_slice(&signer);
+    }
+    text
+}

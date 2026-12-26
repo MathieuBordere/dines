@@ -1,0 +1,114 @@
+//! What the configuration says about validation, and which zone may speak for a name.
+
+use crate::fields::{byte_at, pair_at};
+use packet::{is_same, is_within, labels, Name, Record};
+
+const DS: u16 = 43;
+const DNSKEY: u16 = 48;
+
+/// None of this changes while the resolver runs.
+#[derive(Drop)]
+pub struct Settings {
+    /// DS and DNSKEY records.
+    pub anchors: Vec<Record>,
+    pub insecure: Vec<Name>,
+    /// Whether signatures with SHA-1 count.
+    pub sha1: bool,
+}
+
+impl Settings {
+    pub fn supports(&self, algorithm: u8) -> bool
+        ensures { result ≡ specs.supports self.now algorithm }
+    {
+        match algorithm {
+            8 | 10 | 13 | 14 | 15 => true,
+            5 | 7 => self.sha1,
+            _ => false,
+        }
+    }
+
+    /// Whether a DS record has an algorithm and a digest that we know.
+    pub fn supports_digest(&self, data: &[u8]) -> bool
+        ensures { result ≡ specs.supports_digest self.now data.now }
+    {
+        match byte_at(data, 3) {
+            1 | 2 | 4 => self.supports(byte_at(data, 2)),
+            _ => false,
+        }
+    }
+
+    /// Other trust anchors are as good as absent.
+    pub fn is_anchor(&self, record: &Record) -> bool
+        ensures { result ≡ specs.is_anchor self.now record.now }
+    {
+        match record.kind {
+            DS => self.supports_digest(&record.rdata),
+            DNSKEY => self.supports(byte_at(&record.rdata, 3)),
+            _ => false,
+        }
+    }
+
+    fn closer(&self, anchor: &Record, name: &[u8], kind: u16, best: Option<usize>) -> Option<usize>
+        ensures { result ≡ specs.closer self.now name.now kind anchor.now best }
+    {
+        if !self.is_anchor(anchor) {
+            return best;
+        }
+        if !is_over(anchor.owner.bytes(), name, kind) {
+            return best;
+        }
+        Some(larger(labels(anchor.owner.bytes()), best))
+    }
+
+    /// The labels of the closest trust anchor.
+    pub fn closest_anchor(&self, name: &[u8], kind: u16) -> Option<usize>
+        ensures { result ≡ specs.closest_anchor self.now name.now kind }
+    {
+        let mut best = None;
+        for anchor in &self.anchors {
+            best = self.closer(anchor, name, kind, best);
+        }
+        best
+    }
+
+    /// Whether the configuration says that nothing is validated here: D11.1.
+    pub fn is_exempt(&self, name: &[u8], kind: u16) -> bool
+        ensures { result ≡ specs.is_exempt self.now name.now kind }
+    {
+        for zone in &self.insecure {
+            if is_over(zone.bytes(), name, kind) {
+                return true;
+            }
+        }
+        self.closest_anchor(name, kind).is_none()
+    }
+
+    /// Whether this zone may speak for these records, if it is secure.
+    pub fn may_speak(&self, zone: &[u8], name: &[u8], kind: u16) -> bool
+        ensures { result ≡ specs.may_speak self.now zone.now name.now kind }
+    {
+        if !is_over(zone, name, kind) || self.is_exempt(name, kind) {
+            return false;
+        }
+        match self.closest_anchor(name, kind) {
+            Some(count) => count <= labels(zone),
+            None => false,
+        }
+    }
+}
+
+fn larger(found: usize, best: Option<usize>) -> usize
+    ensures { result ≡ specs.larger found best }
+{
+    match best {
+        Some(other) if other > found => other,
+        _ => found,
+    }
+}
+
+/// Whether a zone is at or above these records. DS records belong to the zone above.
+pub fn is_over(zone: &[u8], name: &[u8], kind: u16) -> bool
+    ensures { result ≡ specs.is_over zone.now name.now kind }
+{
+    is_within(name, zone) && (kind != DS || name.len() == 1 || !is_same(name, zone))
+}

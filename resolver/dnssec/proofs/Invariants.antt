@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.dnssec.crate.given use
+    fields-lists-given, order-labels_down-given, settings-impl-Settings-closest_anchor-given,
+    settings-impl-Settings-is_exempt-given, signature-fits_any-given, signature-is_set-given, signature-key_tag-given,
+    signature-signed_by-given
+from Rattle.dnssec.specs.Fields use lists, lists_in
+from Rattle.dnssec.specs.Order use labels_up
+from Rattle.dnssec.specs.Settings use any, closest, closest_anchor, is_over
+from Rattle.dnssec.specs.Signatures use all_fit, is_set, tag_sum
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Messages use Record
+from native.List use get_elem?, length
+from std.List use List, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub fields-lists {𝓁} : fields-lists-given {𝓁, _}
+fields-lists = record {
+  windows = λ now.
+      (fuel : ℕ) × (length now.rest.now ≤ fuel)
+      × (lists now.args.types.now now.args.kind ≡ lists_in fuel now.rest.now now.args.kind);
+  windows-measure = λ now. length now.rest;
+}
+
+-- The labels that are left go after those that are there.
+abbrev pub order-labels_down {𝓁} : order-labels_down-given {𝓁, _}
+order-labels_down = record {
+  labels = λ now.
+      (fuel : ℕ) × (length now.rest.now ≤ fuel)
+      × (labels_up (length now.args.name.now) now.args.name.now ≡ now.out ++ labels_up fuel now.rest.now);
+  labels-measure = λ now. length now.rest;
+}
+
+abbrev pub settings-impl-Settings-closest_anchor {𝓁} : settings-impl-Settings-closest_anchor-given {𝓁, _}
+settings-impl-Settings-closest_anchor = record {
+  loop-anchor = λ now.
+      closest_anchor now.args.self.now now.args.name.now now.args.kind
+      ≡ closest now.args.self.now now.args.name.now now.args.kind now.anchor-iterator now.best;
+}
+
+abbrev pub settings-impl-Settings-is_exempt {𝓁} : settings-impl-Settings-is_exempt-given {𝓁, _}
+settings-impl-Settings-is_exempt = record {
+  loop-zone = λ now.
+      any (λ zone. is_over zone now.args.name.now now.args.kind) now.args.self.now.insecure
+      ≡ any (λ zone. is_over zone now.args.name.now now.args.kind) now.zone-iterator;
+}
+
+abbrev pub signature-is_set {𝓁} : signature-is_set-given {𝓁, _}
+signature-is_set = record {
+  loop-record = λ now.
+      (first : Record) × (get_elem? now.records.now 0 ≡ some first)
+      × (is_set now.records.now ≡ all_fit first now.record-iterator);
+}
+
+abbrev pub signature-key_tag {𝓁} : signature-key_tag-given {𝓁, _}
+signature-key_tag = record {
+  loop-byte = λ now.
+      ((now.weight ≡ 256) ⊎ (now.weight ≡ 1))
+      × (tag_sum 256 now.args.key.now ≡ now.sum + tag_sum now.weight now.byte-iterator)
+      × (now.sum + 65280 * length now.byte-iterator ≤ 65280 * length now.args.key.now);
+}
+
+abbrev pub signature-fits_any {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → signature-fits_any-given {𝓁, _} C
+signature-fits_any _ = record {
+  loop-i = λ now. now.checker.old.checks ≤ now.args.checker.old.checks;
+}
+
+abbrev pub signature-signed_by {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → signature-signed_by-given {𝓁, _} C
+signature-signed_by _ = record {
+  loop-i = λ now. now.checker.old.checks ≤ now.args.checker.old.checks;
+}

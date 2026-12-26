@@ -1,0 +1,46 @@
+-- The fields of DNSSEC records. What a record is too short for counts as 0 or as empty. That never matters, since only
+-- records whose form was checked get here.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.packet.specs.Names use name
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub byte_at : (found : List ℕ) (at : ℕ) → ℕ
+byte_at found at = get_or found at 0
+
+abbrev pub pair_at : (found : List ℕ) (at : ℕ) → ℕ
+pair_at found at = byte_at found at * 256 + byte_at found (at + 1)
+
+abbrev pub quad_at : (found : List ℕ) (at : ℕ) → ℕ
+quad_at found at = pair_at found at * 65536 + pair_at found (at + 2)
+
+abbrev pub sized : (found : List ℕ) → List ℕ
+sized found = take (byte_at found 0) (drop 1 found)
+
+abbrev pub after_sized : (found : List ℕ) → List ℕ
+after_sized found = drop (1 + byte_at found 0) found
+
+abbrev pub name_at : (found : List ℕ) (at : ℕ) → Option (List ℕ × List ℕ)
+name_at found at = elim (name found at) [ none ↦ none | some it ↦ some (it.0, drop it.1 found) ]
+
+-- ---- The types that a record lists (RFC 4034, section 4.1.2)
+
+-- Bits count from the highest one.
+abbrev pub has_bit : (byte number : ℕ) → Bool
+has_bit byte number = byte / 2 ^ (7 - number) % 2 == 1
+
+abbrev pub window_has : (bits : List ℕ) (size kind : ℕ) → Bool
+window_has bits size kind = kind % 256 / 8 <? size && has_bit (byte_at bits (kind % 256 / 8)) (kind % 8)
+
+-- Windows of 256 types each: a number, a size, and that many bytes. `fuel` only has to be large enough.
+unfoldable pub lists_in : (fuel : ℕ) → (types : List ℕ) (kind : ℕ) → Bool
+lists_in (suc fuel) (window ∷ size ∷ more) kind =
+    if window == kind / 256 then window_has more size kind else lists_in fuel (drop size more) kind
+lists_in _ _ _ = false
+
+abbrev pub lists : (types : List ℕ) (kind : ℕ) → Bool
+lists types kind = lists_in (length types) types kind

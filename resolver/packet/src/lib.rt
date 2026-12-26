@@ -14,6 +14,6 @@ mod writer;
 
 pub use canonical::{is_same_name, signed_form, signed_order};
 pub use message::{message, new_record, Message, Question, Record};
-pub use name::{whole_name, Name};
+pub use name::{name, whole_name, Name};
 pub use tree::{after_first, ending, is_same, is_within, labels, moved};
 pub use writer::write;

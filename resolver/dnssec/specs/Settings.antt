@@ -1,0 +1,66 @@
+-- What the configuration says about validation, and which zone may speak for a name (decision 6).
+
+from Prim.Native.Nat use ℕ
+from Rattle.dnssec.specs.Fields use byte_at
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from Rattle.packet.specs.Tree use is_same, is_within, labels
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+mod _ {A : Type 0} where
+  abbrev pub any : (test : A → Bool) → List A → Bool
+  any _ [] = false
+  any test (first ∷ others) = test first || any test others
+
+-- Algorithms 5 and 7 use SHA-1.
+abbrev pub supports : Settings → (algorithm : ℕ) → Bool
+supports settings algorithm =
+    algorithm == 8 || algorithm == 10 || algorithm == 13 || algorithm == 14 || algorithm == 15
+    || (algorithm == 5 || algorithm == 7) && settings.sha1
+
+-- Tag, algorithm and kind of digest are in the first 4 bytes of a DS record.
+abbrev pub supports_digest : Settings → (found : List ℕ) → Bool
+supports_digest settings found =
+    (byte_at found 3 == 1 || byte_at found 3 == 2 || byte_at found 3 == 4) && supports settings (byte_at found 2)
+
+abbrev pub is_anchor : Settings → Record → Bool
+is_anchor settings it =
+    it.kind == 43 && supports_digest settings it.rdata || it.kind == 48 && supports settings (byte_at it.rdata 3)
+
+-- The zone is at or above the records. DS records belong to the zone above, except at the root.
+abbrev pub is_over : (zone name : List ℕ) (kind : ℕ) → Bool
+is_over zone name kind = is_within name zone && (not (kind == 43) || length name == 1 || not (is_same name zone))
+
+abbrev pub larger : ℕ → Option ℕ → ℕ
+larger found none = found
+larger found (some other) = if found <? other then other else found
+
+abbrev pub closer : Settings → (name : List ℕ) (kind : ℕ) → Record → (best : Option ℕ) → Option ℕ
+closer settings name kind it best =
+    if is_anchor settings it then (if is_over it.owner name kind then some (larger (labels it.owner) best) else best)
+    else best
+
+abbrev pub closest : Settings → (name : List ℕ) (kind : ℕ) → List Record → (best : Option ℕ) → Option ℕ
+closest _ _ _ [] best = best
+closest settings name kind (first ∷ others) best =
+    closest settings name kind others (closer settings name kind first best)
+
+-- The number of labels of the closest trust anchor.
+abbrev pub closest_anchor : Settings → (name : List ℕ) (kind : ℕ) → Option ℕ
+closest_anchor settings name kind = closest settings name kind settings.anchors none
+
+-- D11.1
+abbrev pub is_exempt : Settings → (name : List ℕ) (kind : ℕ) → Bool
+is_exempt settings name kind =
+    any (λ zone. is_over zone name kind) settings.insecure
+    || elim (closest_anchor settings name kind) [ none ↦ true | some _ ↦ false ]
+
+-- An `insecure-domain` above the zone exempts its names too, so it doesn't matter where it is.
+abbrev pub may_speak : Settings → (zone name : List ℕ) (kind : ℕ) → Bool
+may_speak settings zone name kind =
+    is_over zone name kind && not (is_exempt settings name kind)
+    && elim (closest_anchor settings name kind) [ none ↦ false | some count ↦ count ≤? labels zone ]

@@ -1,0 +1,58 @@
+//! Crypto, and how much of it one question may use (D16).
+
+const MOST_CHECKS: u32 = 60;
+
+/// `does` says what the results are. Every other proof goes by that, so it doesn't matter how an implementation works.
+pub trait Crypto {
+    ghost does: { specs.Primitives };
+
+    /// Whether a signature fits a key of an algorithm that `Settings` supports. `key` is only the key, without the other
+    /// fields of its record.
+    fn fits(algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool
+        ensures { result ≡ does.fits algorithm key.now signed.now signature.now };
+
+    /// Digests as DS records number them: 1 for SHA-1, 2 for SHA-256, 4 for SHA-384.
+    fn digest(kind: u8, bytes: &[u8]) -> Vec<u8>
+        ensures { result ≡ does.digest kind bytes.now };
+}
+
+/// All signatures and digests of keys for one question go through this. Nothing gives checks back.
+#[derive(Drop)]
+pub struct Checker {
+    checks: u32,
+    ghost few: { checks ≤ 60 },
+}
+
+impl Checker {
+    pub fn new() -> Checker
+        ensures { result ≡ record { checks = 60; } }
+    {
+        Checker { checks: MOST_CHECKS }
+    }
+
+    /// Gives `false` as well if there are no checks left.
+    pub fn fits<C: Crypto>(&mut self, algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool
+        ensures right { result ≡ true → C-Crypto.does.fits algorithm key.now signed.now signature.now ≡ true }
+        ensures costs { specs.Costs self.old.checks self.new.checks }
+        ensures complete { result ≡ false → 1 ≤ self.old.checks → C-Crypto.does.fits algorithm key.now signed.now signature.now ≡ false }
+    {
+        if self.checks == 0 {
+            return false;
+        }
+        self.checks -= 1;
+        C::fits(algorithm, key, signed, signature)
+    }
+
+    /// Whether this is the digest. Gives `false` as well if there are no checks left.
+    pub fn has_digest<C: Crypto>(&mut self, kind: u8, bytes: &[u8], digest: &[u8]) -> bool
+        ensures right { result ≡ true → C-Crypto.does.digest kind bytes.now ≡ digest.now }
+        ensures costs { specs.Costs self.old.checks self.new.checks }
+        ensures complete { result ≡ false → 1 ≤ self.old.checks → C-Crypto.does.digest kind bytes.now ≢ digest.now }
+    {
+        if self.checks == 0 {
+            return false;
+        }
+        self.checks -= 1;
+        C::digest(kind, bytes).as_slice() == digest
+    }
+}

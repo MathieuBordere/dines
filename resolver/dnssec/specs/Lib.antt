@@ -1,0 +1,13 @@
+-- The rules D1 to D11 of `docs/RULES.md`.
+pub mod Fields
+pub mod Order
+pub mod Settings
+pub mod Signatures
+pub from Rattle.packet.specs.Canonical use lower
+pub from Rattle.packet.specs.Canonical use signed_form
+pub from Rattle.packet.specs.Tree use is_same
+pub from native.List use drop, take
+pub from Fields use *
+pub from Order use *
+pub from Settings use *
+pub from Signatures use *

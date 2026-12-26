@@ -1,0 +1,48 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Order {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.dnssec.specs.Fields use sized
+from Rattle.dnssec.specs.Order use labels_down, labels_up
+from Rattle.packet.specs.Canonical use lower
+from Rattle.packet.specs.Lemmas.Above use shorter
+from Rattle.packet.specs.Tree use after_first
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, reverse, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+at_least_one : (size fuel : ℕ) → suc size ≤ fuel → (less : ℕ) × (fuel ≡ suc less)
+at_least_one _ zero never = absurd (omega only never)
+at_least_one _ (suc less) _ = (less, refl)
+
+pub one_label : (fuel : ℕ) (name rest : List ℕ) → after_first name ≡ some rest
+    → labels_up (suc fuel) name ≡ lower (sized name) ∷ labels_up fuel rest
+unfolding labels_up
+one_label _ _ _ is = rw is refl
+
+pub no_labels : (fuel : ℕ) (name : List ℕ) → after_first name ≡ none → labels_up fuel name ≡ []
+unfolding labels_up
+no_labels zero _ _ = refl
+no_labels (suc _) _ is = rw is refl
+
+pub order-labels_down-labels-preserved : needs.order-labels_down-labels-preserved-goal
+order-labels_down-labels-preserved known =
+    let (fuel, enough, is) = known.labels.invariant in
+    let step = rw known.in-Some.is at known.after_first.ensures.value in
+    let (less, more_fuel) = at_least_one (length known.in-Some.field-0.now) fuel (omega (enough, shorter step)) in
+    (less, omega (enough, more_fuel, shorter step),
+      is ∙ rw (more_fuel, one_label less _ _ step, known.push.ensures.value, known.first_label.ensures.value)
+        (sym (append_assoc known.labels.out _ _)))
+
+pub order-labels_down-labels-smaller : needs.order-labels_down-labels-smaller-goal
+order-labels_down-labels-smaller known = omega (shorter (rw known.in-Some.is at known.after_first.ensures.value))
+
+pub order-labels_down-returns : needs.order-labels_down-returns-goal
+unfolding labels_down
+order-labels_down-returns known =
+    let (fuel, _, is) = known.labels.invariant in
+    let ends = no_labels fuel _ (rw known.in-None.is at known.after_first.ensures.value) in
+    let all = is ∙ ap (λ l. known.labels.out ++ l) ends ∙ append-nil known.labels.out in
+    grind only (known.reverse.ensures.value, known.deref_mut.ensures, all)

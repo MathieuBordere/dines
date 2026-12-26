@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Settings {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Rattle.packet.specs.Reader use if◌then◌else◌
+
+pub settings-impl-Settings-closer-returns-then-not-is_anchor : needs.settings-impl-Settings-closer-returns-then-not-is_anchor-goal
+unfolding if◌then◌else◌
+settings-impl-Settings-closer-returns-then-not-is_anchor known = grind_qf
+
+pub settings-impl-Settings-closer-returns-then-not-is_over : needs.settings-impl-Settings-closer-returns-then-not-is_over-goal
+unfolding if◌then◌else◌
+settings-impl-Settings-closer-returns-then-not-is_over known = grind_qf
+
+pub settings-impl-Settings-closer-returns : needs.settings-impl-Settings-closer-returns-goal
+unfolding if◌then◌else◌
+settings-impl-Settings-closer-returns known = grind_qf
+
+pub settings-larger-returns : needs.settings-larger-returns-goal
+unfolding if◌then◌else◌
+settings-larger-returns known = grind

@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Checker {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from std.Path use sym, ◌∙◌
+
+pub checker-impl-Checker-has_digest-returns-clause-right : needs.checker-impl-Checker-has_digest-returns-clause-right-goal
+checker-impl-Checker-has_digest-returns-clause-right _ known is =
+    sym known.digest.ensures.value ∙ sym known.as_slice.ensures.value
+    ∙ (same_bytes _ _).0 (sym known.eq.ensures.value ∙ is)
+
+pub checker-impl-Checker-has_digest-returns-clause-complete : needs.checker-impl-Checker-has_digest-returns-clause-complete-goal
+checker-impl-Checker-has_digest-returns-clause-complete _ known is _ same =
+    cc only ((same_bytes known.as_slice.result.now known.args.digest.now).1
+      (known.as_slice.ensures.value ∙ known.digest.ensures.value ∙ same), known.eq.ensures.value, is)

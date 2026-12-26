@@ -1,0 +1,13 @@
+//! Judges answers by the DNSSEC rules, as `DESIGN.md` says. Nothing here asks a server or remembers anything.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod checker;
+mod fields;
+mod order;
+mod settings;
+mod signature;
+
+pub use checker::{Checker, Crypto};
+pub use settings::Settings;

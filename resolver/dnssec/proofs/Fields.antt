@@ -1,0 +1,102 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Fields {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.dnssec.specs.Fields use byte_at, lists_in, window_has
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or-eq_default, length, lengths, take, take_of_length-le
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+byte_there : (list : List ℕ) (at : ℕ) {x : ℕ} → get_elem? list at ≡ some x → byte_at list at ≡ x
+byte_there (_ ∷ _) zero is = cc only is
+byte_there (_ ∷ others) (suc at) is = byte_there others at is
+byte_there [] _ is = absurd (cc only is)
+
+pub fields-byte_at-returns : needs.fields-byte_at-returns-goal
+fields-byte_at-returns known = sym (byte_there known.args.bytes.now known.args.at known.element-bytes.is)
+
+pub fields-byte_at-returns-then-at-len : needs.fields-byte_at-returns-then-at-len-goal
+fields-byte_at-returns-then-at-len known =
+    sym (get_or-eq_default known.args.bytes.now 0 (omega (known.if-at-len.is, known.len.ensures.value)))
+
+pub fields-sized-returns-then-size-len : needs.fields-sized-returns-then-size-len-goal
+fields-sized-returns-then-size-len known =
+    let rest = known.from-rest.ensures.value in
+    let short : length (drop 1 known.args.bytes.now) ≤ byte_at known.args.bytes.now 0 =
+      omega (known.if-size-len.is, known.len.ensures.value, ap length rest, known.size.is, known.byte_at.ensures.value) in
+    rest ∙ sym (take_of_length-le _ short)
+
+pub fields-has_bit-returns : needs.fields-has_bit-returns-goal
+fields-has_bit-returns known = refl
+
+-- ---- lists
+
+record Two (list : List ℕ) (first second : ℕ) : Type 0 where
+  more : List ℕ
+  is : list ≡ first ∷ second ∷ more
+  left : drop 2 list ≡ more
+
+two : (list : List ℕ) {first second : ℕ} → get_elem? list 0 ≡ some first → get_elem? list 1 ≡ some second
+    → Two list first second
+two [] is _ = absurd (cc only is)
+two (_ ∷ []) _ is = absurd (cc only is)
+two (x ∷ y ∷ more) {first} {second} is_first is_second =
+    let one : x ≡ first = cc only is_first in
+    let other : y ≡ second = cc only is_second in
+    record { more = more; is = rw (one, other) refl; left = refl; }
+
+too_short : (fuel : ℕ) (list : List ℕ) (kind : ℕ) → length list < 2 → lists_in fuel list kind ≡ false
+unfolding lists_in
+too_short zero _ _ _ = refl
+too_short (suc _) [] _ _ = refl
+too_short (suc _) (_ ∷ []) _ _ = refl
+too_short (suc _) (_ ∷ _ ∷ _) _ short = absurd (omega short)
+
+this_window : (fuel : ℕ) (first size : ℕ) (more : List ℕ) (kind : ℕ) → first ≡ kind / 256
+    → lists_in (suc fuel) (first ∷ size ∷ more) kind ≡ window_has more size kind
+unfolding lists_in if◌then◌else◌
+this_window _ first _ _ kind same = let is : (first == kind / 256) ≡ true = grind only same in rw is refl
+
+other_window : (fuel : ℕ) (first size : ℕ) (more : List ℕ) (kind : ℕ) → ¬ (first ≡ kind / 256)
+    → lists_in (suc fuel) (first ∷ size ∷ more) kind ≡ lists_in fuel (drop size more) kind
+unfolding lists_in if◌then◌else◌
+other_window _ first _ _ kind differs = let is : (first == kind / 256) ≡ false = grind only differs in rw is refl
+
+at_least_one : (size fuel : ℕ) → suc size ≤ fuel → (less : ℕ) × (fuel ≡ suc less)
+at_least_one _ zero never = absurd (omega only never)
+at_least_one _ (suc less) _ = (less, refl)
+
+pub fields-lists-returns-then-rest-kind : needs.fields-lists-returns-then-rest-kind-goal
+fields-lists-returns-then-rest-kind known =
+    let kind = known.args.kind in
+    let (fuel, enough, is) = known.windows.invariant in
+    let step = two known.windows.rest.now known.element-rest-2.is known.element-rest.is in
+    let (less, more_fuel) = at_least_one 0 fuel (omega (enough, ap length step.is)) in
+    let bits = known.from-after.ensures.value ∙ step.left in
+    known.window_has.ensures.value
+    ∙ ap (λ b. window_has b known.size.result kind) bits
+    ∙ ap (λ n. window_has step.more n kind) known.size.is
+    ∙ sym (is ∙ rw (more_fuel, step.is) refl ∙ this_window less _ _ step.more kind known.if-rest-kind.is)
+
+pub fields-lists-windows-preserved : needs.fields-lists-windows-preserved-goal
+fields-lists-windows-preserved known =
+    let kind = known.args.kind in
+    let (fuel, enough, is) = known.windows.invariant in
+    let step = two known.windows.rest.now known.element-rest-2.is known.element-rest.is in
+    let (less, more_fuel) = at_least_one 0 fuel (omega (enough, ap length step.is)) in
+    let after = known.from-rest.ensures.value
+      ∙ ap (drop known.size.result) (known.from-after.ensures.value ∙ step.left)
+      ∙ ap (λ n. drop n step.more) known.size.is in
+    (less, grind only (lengths, ap length after, ap length step.is, enough, more_fuel),
+      is ∙ rw (more_fuel, step.is) refl ∙ other_window less _ _ step.more kind known.if-rest-kind.is
+      ∙ ap (λ l. lists_in less l kind) (sym after))
+
+pub fields-lists-returns : needs.fields-lists-returns-goal
+fields-lists-returns known =
+    let (fuel, _, is) = known.windows.invariant in
+    sym (is ∙ too_short fuel _ known.args.kind (omega (known.windows-test.is, known.len.ensures.value)))

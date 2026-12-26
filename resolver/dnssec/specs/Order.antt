@@ -1,0 +1,31 @@
+-- The order of names (RFC 4034, section 6.1): label by label, beginning next to the root, and without regard to case.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, list_cmp
+from Rattle.dnssec.specs.Fields use sized
+from Rattle.packet.specs.Canonical use by_bytes, lower
+from Rattle.packet.specs.Tree use after_first
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], reverse, ◌∷◌
+from std.Option use none, some
+
+-- `fuel` only has to be large enough.
+unfoldable pub labels_up : (fuel : ℕ) → (name : List ℕ) → List (List ℕ)
+labels_up zero _ = []
+labels_up (suc fuel) name =
+    elim (after_first name) [ none ↦ [] | some rest ↦ lower (sized name) ∷ labels_up fuel rest ]
+
+unfoldable pub labels_down : (name : List ℕ) → List (List ℕ)
+labels_down name = reverse (labels_up (length name) name)
+
+abbrev pub compare : (one other : List ℕ) → Ordering
+compare one other = list_cmp by_bytes (labels_down one) (labels_down other)
+
+abbrev pub is_less : Ordering → Bool
+is_less Less = true
+is_less Equal = false
+is_less Greater = false
+
+abbrev pub is_before : (one other : List ℕ) → Bool
+is_before one other = is_less (compare one other)

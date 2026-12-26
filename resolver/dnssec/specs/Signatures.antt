@@ -1,0 +1,139 @@
+-- When a signature counts: D1.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Fields use byte_at, name_at, pair_at, quad_at
+from Rattle.dnssec.specs.Settings use may_speak, supports
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.specs.Canonical use Rises, SameItems, all_data, counted_part, label_count, lower, signed_form
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same
+from native.List use drop, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What the crypto does. K1 to K6 say what that has to be, and only the proofs of the crypto itself know it.
+pub record Primitives : Type 0 where
+  pub fits : (algorithm : ℕ) (key signed signature : List ℕ) → Bool
+  pub digest : (kind : ℕ) (bytes : List ℕ) → List ℕ
+
+-- One check less, if there was one.
+abbrev pub Costs : (before after : ℕ) → Type 0
+Costs before after = after ≡ before - 1
+
+-- ---- The set
+
+abbrev pub fits_first : (first other : Record) → Bool
+fits_first first other = other.kind == first.kind && other.class == 1 && is_same other.owner first.owner
+
+abbrev pub all_fit : (first : Record) → List Record → Bool
+all_fit _ [] = true
+all_fit first (other ∷ others) = fits_first first other && all_fit first others
+
+-- At least one record, and all of class IN with the same owner and type.
+abbrev pub is_set : List Record → Bool
+is_set [] = false
+is_set (first ∷ others) = all_fit first (first ∷ others)
+
+-- ---- The key
+
+-- RFC 4034, appendix B. Bytes at even places count 256 times.
+unfoldable pub tag_sum : (weight : ℕ) → List ℕ → ℕ
+tag_sum _ [] = 0
+tag_sum weight (byte ∷ others) = byte * weight + tag_sum (257 - weight) others
+
+abbrev pub key_tag : (key : List ℕ) → ℕ
+key_tag key = (tag_sum 256 key + tag_sum 256 key / 65536) % 65536
+
+-- A record of a key that may sign: flagged as a zone key, not revoked, and with protocol 3. The flags are the first two
+-- bytes.
+abbrev pub may_sign : Settings → (zone : List ℕ) → (key : Record) → Bool
+may_sign settings zone key =
+    key.kind == 48 && key.class == 1 && is_same key.owner zone
+    && pair_at key.rdata 0 / 256 % 2 == 1 && pair_at key.rdata 0 / 128 % 2 == 0
+    && byte_at key.rdata 2 == 3 && supports settings (byte_at key.rdata 3)
+    && length key.rdata <? 65536
+
+abbrev pub has_tag : (tag algorithm : ℕ) → (key : Record) → Bool
+has_tag tag algorithm key = byte_at key.rdata 3 == algorithm && key_tag key.rdata == tag
+
+-- ---- The signature (RFC 4034, section 3.1)
+
+abbrev pub signer : (signature : Record) → List ℕ
+signer signature = elim (name_at signature.rdata 18) [ none ↦ [] | some it ↦ it.0 ]
+
+abbrev pub signature_bytes : (signature : Record) → List ℕ
+signature_bytes signature = elim (name_at signature.rdata 18) [ none ↦ [] | some it ↦ it.1 ]
+
+-- Whether the first time isn't after the second, in the circular way of RFC 1982.
+abbrev pub not_after : (one other : ℕ) → Bool
+not_after one other = (other % 4294967296 + 4294967296 - one % 4294967296) % 4294967296 <? 2147483648
+
+-- Everything that D1 asks of a signature without looking at keys. `first` is any record of the set.
+abbrev pub is_about : Settings → (now : ℕ) (zone : List ℕ) → (first signature : Record) → Bool
+is_about settings now zone first signature =
+    signature.kind == 46 && signature.class == 1 && is_same signature.owner first.owner
+    && pair_at signature.rdata 0 == first.kind
+    && supports settings (byte_at signature.rdata 2)
+    && not_after (quad_at signature.rdata 12) now && not_after now (quad_at signature.rdata 8)
+    && is_same (signer signature) zone
+    && (if first.kind == 48 then is_same first.owner zone else true)
+    && may_speak settings zone first.owner first.kind
+
+-- What gets signed: the fields of the signature, and then the set.
+abbrev pub signed_text : (signature : Record) (set : List ℕ) → List ℕ
+signed_text signature set = take 18 signature.rdata ++ lower (signer signature) ++ set
+
+-- D1: this key made this signature for this set.
+pub record Signs (does : Primitives) (settings : Settings) (now : ℕ) (zone : List ℕ) (first : Record)
+    (others : List Record) (signature key : Record) : Type 0 where
+  pub whole : is_set (first ∷ others) ≡ true
+  pub about : is_about settings now zone first signature ≡ true
+  pub may : may_sign settings zone key ≡ true
+  pub tag : has_tag (pair_at signature.rdata 16) (byte_at signature.rdata 2) key ≡ true
+  pub items : List (List ℕ)
+  pub rises : Rises items
+  pub same : SameItems items (all_data (first ∷ others))
+  pub text : List ℕ
+  pub formed :
+    signed_form first.owner first.kind 1 (quad_at signature.rdata 4) (byte_at signature.rdata 3) items ≡ some text
+  pub fits :
+    does.fits (byte_at signature.rdata 2) (drop 4 key.rdata) (signed_text signature text) (signature_bytes signature)
+    ≡ true
+
+abbrev pub FitsKey : Primitives → Settings → (zone : List ℕ) → (key signature : Record) (text : List ℕ) → Type 0
+FitsKey does settings zone key signature text =
+    (may_sign settings zone key ≡ true)
+    × (has_tag (pair_at signature.rdata 16) (byte_at signature.rdata 2) key ≡ true)
+    × (does.fits (byte_at signature.rdata 2) (drop 4 key.rdata) text (signature_bytes signature) ≡ true)
+
+-- One of these keys made this signature for this text.
+abbrev pub FitsAny : Primitives → Settings → (zone : List ℕ) → (keys : List Record) (signature : Record) (text : List ℕ)
+    → Type 0
+FitsAny does settings zone keys signature text =
+    (key : Record) × (at : ℕ) × HasAt keys at key × FitsKey does settings zone key signature text
+
+-- The same for the data of a set, in the order for signing.
+abbrev pub SignsItems : Primitives → Settings → (now : ℕ) (zone : List ℕ) → (keys : List Record) (first : Record)
+    (items : List (List ℕ)) (signature : Record) → Type 0
+SignsItems does settings now zone keys first items signature =
+    (is_about settings now zone first signature ≡ true)
+    × (text : List ℕ)
+    × (signed_form first.owner first.kind 1 (quad_at signature.rdata 4) (byte_at signature.rdata 3) items ≡ some text)
+    × FitsAny does settings zone keys signature (signed_text signature text)
+
+-- One of these keys made one of these signatures. Which one matters for D3 and C2.
+abbrev pub IsSigned : Primitives → Settings → (now : ℕ) (zone : List ℕ) → (keys set signatures : List Record)
+    → (n : ℕ) → Type 0
+IsSigned does settings now zone keys [] signatures n = ⊥
+IsSigned does settings now zone keys (first ∷ others) signatures n =
+    (signature : Record) × (key : Record) × (at : ℕ) × HasAt signatures n signature × HasAt keys at key
+    × Signs does settings now zone first others signature key
+
+-- D3: the signature counts fewer labels than there are, so the data came from a wildcard.
+abbrev pub is_expanded : (owner : List ℕ) → (signature : Record) → Bool
+is_expanded owner signature = byte_at signature.rdata 3 <? label_count (counted_part owner)
