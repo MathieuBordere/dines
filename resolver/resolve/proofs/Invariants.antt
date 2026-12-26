@@ -4,10 +4,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.resolve.crate.given use
     address-impl-Reach-is_root-given, reply-add_about-given, reply-add_proofs-given, reply-add_start-given,
     reply-addresses-given, reply-code-given, reply-cut-given, reply-dname_above-given, reply-has-given,
-    reply-serves-given, reply-target-given, special-special-given
+    reply-serves-given, reply-servers-given, reply-target-given, special-special-given
 from Rattle.resolve.specs.Addresses use is_one_of
 from Rattle.resolve.specs.Replies use
-    any, belongs, cuts, first, is_address, is_of, is_server, kept, moves, proves, starts
+    any, belongs, cuts, first, is_address, is_of, is_server, kept, leads, moves, proves, starts
 from Rattle.resolve.specs.Special use is_within_any, missing_zones
 from native.List use take
 from std.List use map, ◌++◌
@@ -84,6 +84,13 @@ abbrev pub reply-addresses {𝓁} : reply-addresses-given {𝓁, _}
 reply-addresses = record {
   loop-record = λ now.
       let test = is_address now.args.zone.now (take 32 now.args.servers.now) in
+      kept test now.args.records.now ≡ now.out ++ kept test now.record-iterator;
+}
+
+abbrev pub reply-servers {𝓁} : reply-servers-given {𝓁, _}
+reply-servers = record {
+  loop-record = λ now.
+      let test = leads now.args.zone.now now.args.below.now in
       kept test now.args.records.now ≡ now.out ++ kept test now.record-iterator;
 }
 

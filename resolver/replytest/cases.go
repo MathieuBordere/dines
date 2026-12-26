@@ -48,6 +48,9 @@ func replies() []question {
 		{"R5: a DNAME with a wrong alias", "www.a.example.test.", 1, dnstest.Msg{Answer: []dnstest.RR{rr("www.a.example.test. 60 CNAME www.evil.test."), rr("a.example.test. 60 DNAME b.test.")}}, alias, "www.b.test.", [][]dnstest.RR{{rr("a.example.test. 60 DNAME b.test.")}, nil}},
 		{"R5: a DNAME of the name itself", "a.example.test.", 1, dnstest.Msg{Answer: []dnstest.RR{rr("a.example.test. 60 DNAME b.test.")}, Authority: []dnstest.RR{soa}}, missingType, "", [][]dnstest.RR{{soa}}},
 		{"an alias", "www.a.example.test.", 1, dnstest.Msg{Rcode: 3, Answer: []dnstest.RR{rr("www.a.example.test. 60 CNAME b.test.")}}, alias, "b.test.", [][]dnstest.RR{{rr("www.a.example.test. 60 CNAME b.test.")}, nil}},
+		{"an address with NXDOMAIN", "www.a.example.test.", 1, dnstest.Msg{Rcode: 3, Answer: []dnstest.RR{address}, Authority: []dnstest.RR{soa}}, missingName, "", [][]dnstest.RR{{soa}}},
+		{"an address with YXDOMAIN", "www.a.example.test.", 1, dnstest.Msg{Rcode: 6, Answer: []dnstest.RR{address}}, failure, "", nil},
+		{"a question for an alias with NXDOMAIN", "www.a.example.test.", 5, dnstest.Msg{Rcode: 3, Answer: []dnstest.RR{rr("www.a.example.test. 60 CNAME b.test.")}}, records, "", [][]dnstest.RR{{rr("www.a.example.test. 60 CNAME b.test.")}, nil}},
 		{"a missing name", "www.a.example.test.", 1, dnstest.Msg{Rcode: 3, Authority: []dnstest.RR{soa}}, missingName, "", [][]dnstest.RR{{soa}}},
 		{"a missing name with a referral", "www.a.example.test.", 1, dnstest.Msg{Rcode: 3, Authority: []dnstest.RR{ns}}, missingName, "", [][]dnstest.RR{nil}},
 		{"a server that refuses", "www.a.example.test.", 1, dnstest.Msg{Rcode: 5, Answer: []dnstest.RR{address}}, failure, "", nil},
@@ -65,6 +68,12 @@ func replies() []question {
 
 	// Only the first 32 servers get their addresses.
 	many := &dnstest.Msg{}
+	for range 40 {
+		// A signature isn't a server.
+		data := append(binary.BigEndian.AppendUint16(nil, dnstest.TypeNS), make([]byte, 16)...)
+		data = append(append(data, dnstest.MustName("example.test.")...), 1)
+		many.Authority = append(many.Authority, dnstest.RR{Name: dnstest.MustName("a.example.test."), Type: dnstest.TypeRRSIG, Class: 1, TTL: 60, Data: data})
+	}
 	for i := range 33 {
 		host := fmt.Sprintf("ns%d.a.example.test.", i)
 		many.Authority = append(many.Authority, rr("a.example.test. 60 NS "+host))
@@ -72,7 +81,7 @@ func replies() []question {
 	}
 	want := append([]byte{0, 0, 0, 0, referral}, dnstest.MustName("a.example.test.")...)
 	out = append(out, question{"33 servers", about(dnstest.MustName("example.test."), dnstest.MustName("www.a.example.test."), 1, many),
-		list(list(list(want, many.Authority), many.Additional[:32]), nil)})
+		list(list(list(want, many.Authority[40:]), many.Additional[:32]), nil)})
 
 	// The longest name that a DNAME may give, and one byte more. The target has
 	// 4 labels of 52 bytes and the root, so 213 bytes. That leaves 42.

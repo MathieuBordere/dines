@@ -9,8 +9,8 @@ from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
 from Rattle.packet.specs.Tree use is_same, is_within, moved
 from Rattle.resolve.specs.Addresses use address, is_four, is_in_any, is_one_of, may_ask, private, unusable
 from Rattle.resolve.specs.Replies use
-    Said, about, addresses, asks, belongs, code, counts, covered, cut, cuts, dname_above, first, has, has_start,
-    is_above, is_about, is_address, is_reply, kept, proofs, proves, said, serves, start, starts, target, without_dname,
+    Said, about, addresses, answers, asks, belongs, code, counts, covered, cut, cuts, dname_above, first, has, has_start,
+    is_above, is_about, is_address, is_reply, kept, leads, proofs, proves, said, serves, servers, start, starts, target, without_dname,
     without_records
 from Rattle.resolve.specs.Special use is_within_any, localhost, missing_zones, special
 from Rattle.resolve.types use
@@ -97,14 +97,15 @@ mod _ (zone name : List ℕ) (kind : ℕ) (reply : Message) where
     by_dname : (above : Record) (goal : List ℕ) → dname_above reply.answers zone name ≡ some above
         → moved name above.owner above.rdata ≡ some goal → P (Alias goal (about reply.answers zone above.owner 39) Found)
     too_long : (above : Record) → P (TooLong (about reply.answers zone above.owner 39) Found)
-    records : P (Records (about reply.answers zone name kind) Found)
+    records : answers (about reply.answers zone name kind) kind (code reply) ≡ true
+        → P (Records (about reply.answers zone name kind) Found)
     by_cname : (goal : List ℕ) → dname_above reply.answers zone name ≡ none
         → target (about reply.answers zone name 5) ≡ some goal → P (Alias goal (about reply.answers zone name 5) Found)
     missing_name : P (MissingName (Found ++ start reply.authority zone name))
     missing_type : P (MissingType (Found ++ start reply.authority zone name))
     referral : (below : Record) → cut reply.authority zone name kind ≡ some below
-        → P (Referral below.owner (about reply.authority zone below.owner 2)
-              (addresses reply.additional zone (about reply.authority zone below.owner 2))
+        → P (Referral below.owner (servers reply.authority zone below.owner)
+              (addresses reply.additional zone (servers reply.authority zone below.owner))
               (Found ++ about reply.authority zone below.owner 43))
 
   mod _ (P : Said → Type 0) where
@@ -112,6 +113,11 @@ mod _ (zone name : List ℕ) (kind : ℕ) (reply : Message) where
     unfolding if◌then◌else◌
     either true one _ = one
     either false _ other = other
+
+    either_if : (test : Bool) {one other : Said} → (test ≡ true → P one) → P other → P (if test then one else other)
+    unfolding if◌then◌else◌
+    either_if true one _ = one refl
+    either_if false _ other = other
 
     option : {X : Type 0} (it : Option X) (f : X → Said) (other : Said) → (it ≡ none → P other)
         → ((x : X) → it ≡ some x → P (f x)) → P (elim it [ none ↦ other | some x ↦ f x ])
@@ -127,7 +133,7 @@ mod _ (zone name : List ℕ) (kind : ℕ) (reply : Message) where
               (λ _. either (has_start reply.authority zone name) it.missing_type it.nothing) it.referral)) in
         either (not (code reply == 0 || code reply == 3 || code reply == 6)) it.failure
           (option (dname_above reply.answers zone name) _ _
-            (λ none_above. either (has (about reply.answers zone name kind) kind) it.records
+            (λ none_above. either_if (answers (about reply.answers zone name kind) kind (code reply)) it.records
               (option (target (about reply.answers zone name 5)) _ _ (λ _. bare) (λ goal is. it.by_cname goal none_above is)))
             (λ above is. option (moved name above.owner above.rdata) _ _ (λ _. it.too_long above)
               (λ goal leads. it.by_dname above goal is leads)))
@@ -177,7 +183,7 @@ last_of false _ never = absurd (cc only never)
 
 pub only_from_zone : (zone name : List ℕ) (kind : ℕ) (reply : Message)
     → All (Counts zone reply) (parts (said zone name kind reply))
-unfolding about proofs start addresses
+unfolding about proofs start addresses servers
 only_from_zone zone name kind reply =
     let P = Counts zone reply in
     let answers = all_in (Arrived reply) reply.answers λ _ is. inl is in
@@ -196,6 +202,10 @@ only_from_zone zone name kind reply =
         | none ↦ tt
         | some one ↦ about_all reply.authority one.owner 6 authority
       ] in
+    let named : (below : List ℕ) → All P (servers reply.authority zone below) = λ below.
+      all_kept P (leads zone below) (Arrived reply)
+        (λ it here is. counted zone reply it here (last_of (it.kind == 2) (is_same it.owner below) is))
+        reply.authority authority in
     let hosts : (servers : List Record) → All P (addresses reply.additional zone servers) = λ servers.
       all_kept P (is_address zone (take 32 servers)) (Arrived reply)
         (λ it here is. counted zone reply it here
@@ -206,12 +216,12 @@ only_from_zone zone name kind reply =
       nothing = tt;
       by_dname = λ above _ _ _. all_joined P _ _ (about_all reply.answers above.owner 39 answers) found;
       too_long = λ above. all_joined P _ _ (about_all reply.answers above.owner 39 answers) found;
-      records = all_joined P _ _ (about_all reply.answers name kind answers) found;
+      records = λ _. all_joined P _ _ (about_all reply.answers name kind answers) found;
       by_cname = λ _ _ _. all_joined P _ _ (about_all reply.answers name 5 answers) found;
       missing_name = all_joined P _ _ found begins;
       missing_type = all_joined P _ _ found begins;
       referral = λ below _.
-        all_joined P _ _ (about_all reply.authority below.owner 2 authority)
+        all_joined P _ _ (named below.owner)
           (all_joined P _ _ (hosts _)
             (all_joined P _ _ found (about_all reply.authority below.owner 43 authority)));
     })
@@ -261,7 +271,7 @@ referral_leads_down zone name kind reply = by_cases zone name kind reply (LeadsD
   nothing = tt;
   by_dname = λ _ _ _ _. tt;
   too_long = λ _. tt;
-  records = tt;
+  records = λ _. tt;
   by_cname = λ _ _ _. tt;
   missing_name = tt;
   missing_type = tt;
@@ -286,18 +296,20 @@ referral_leads_down zone name kind reply = by_cases zone name kind reply (LeadsD
 abbrev pub IsAsked : (name : List ℕ) (kind : ℕ) → Record → Type 0
 IsAsked name kind it = SameName it.owner name × ((it.kind ≡ kind) ⊎ ((it.kind ≡ 46) × (covered it.rdata ≡ kind)))
 
+-- Records only count without an error, or if the alias itself was asked for. A referral only names NS records of its zone.
 -- If a DNAME record above the name counts, only that decides. Otherwise it is a CNAME record of the name itself.
 abbrev pub LeadsTo : (zone name : List ℕ) (kind : ℕ) → Message → Said → Type 0
-LeadsTo _ name kind _ (Records records _) = All (IsAsked name kind) records
+LeadsTo _ name kind reply (Records records _) = All (IsAsked name kind) records × ((code reply ≡ 0) ⊎ (kind ≡ 5))
 LeadsTo zone name _ reply (Alias goal records _) =
     ((above : Record) × (dname_above reply.answers zone name ≡ some above)
       × (moved name above.owner above.rdata ≡ some goal) × All (IsAsked above.owner 39) records)
     ⊎ ((dname_above reply.answers zone name ≡ none) × (target records ≡ some goal) × All (IsAsked name 5) records)
+LeadsTo _ _ _ _ (Referral below named _ _) = All (λ it. (it.kind ≡ 2) × SameName it.owner below) named
 LeadsTo _ _ _ _ _ = Unit
 
 pub records_are_asked : (zone name : List ℕ) (kind : ℕ) (reply : Message)
     → LeadsTo zone name kind reply (said zone name kind reply)
-unfolding about
+unfolding about servers answers
 records_are_asked zone name kind reply =
     let anything : (records : List Record) → All (λ _. Unit) records = λ records. all_in (λ _. Unit) records λ _ _. tt in
     let asked : (records : List Record) (owner : List ℕ) (k : ℕ) → All (IsAsked owner k) (about records zone owner k) =
@@ -310,12 +322,27 @@ records_are_asked zone name kind reply =
       nothing = tt;
       by_dname = λ above goal is leads. inl (above, is, leads, asked reply.answers above.owner 39);
       too_long = λ _. tt;
-      records = asked reply.answers name kind;
+      records = λ is. (asked reply.answers name kind, no_error (has (about reply.answers zone name kind) kind) is);
       by_cname = λ goal none_above leads. inr (none_above, leads, asked reply.answers name 5);
       missing_name = tt;
       missing_type = tt;
-      referral = λ _ _. tt;
+      referral = λ below _. all_kept (λ it. (it.kind ≡ 2) × SameName it.owner below.owner) (leads zone below.owner)
+        (λ _. Unit) (λ it _ is. server_of zone below.owner it is) reply.authority (anything reply.authority);
     })
+  where
+    no_error : (some_one : Bool) → (some_one && (code reply == 0 || kind == 5)) ≡ true → (code reply ≡ 0) ⊎ (kind ≡ 5)
+    no_error true is = grind only is
+    no_error false never = absurd (cc only never)
+
+    server_of : (zone below : List ℕ) (it : Record) → leads zone below it ≡ true → (it.kind ≡ 2) × SameName it.owner below
+    server_of zone below it is =
+        let parts : (it.kind ≡ 2) × (is_same it.owner below ≡ true) = split (it.kind == 2) (is_same it.owner below) refl is in
+        (parts.0, (same_means it.owner below).0 parts.1)
+      where
+        split : (a b : Bool) {c : Bool} → a ≡ (it.kind == 2) → (a && b && c) ≡ true → (it.kind ≡ 2) × (b ≡ true)
+        split true true same _ = (grind only same, refl)
+        split true false _ never = absurd (cc only never)
+        split false _ _ never = absurd (cc only never)
 
 -- ---- R6
 

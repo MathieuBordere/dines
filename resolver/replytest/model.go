@@ -42,7 +42,8 @@ func judge(zone, name dnstest.Name, kind uint16, reply *dnstest.Msg) []byte {
 		}
 		return list(list(append(append(b, alias), target...), set), proofs)
 	}
-	if set := v.set(reply.Answer, name, kind); hasType(set, kind) {
+	// An error is about the end of a chain of aliases, so only an alias goes with it.
+	if set := v.set(reply.Answer, name, kind); hasType(set, kind) && (reply.Rcode == dnstest.RcodeNoError || kind == dnstest.TypeCNAME) {
 		return list(list(append(b, records), set), proofs)
 	}
 	set := v.set(reply.Answer, name, dnstest.TypeCNAME)
@@ -69,11 +70,11 @@ func judge(zone, name dnstest.Name, kind uint16, reply *dnstest.Msg) []byte {
 		if below.Equal(zone) || !below.Contains(name) || kind == dnstest.TypeDS && below.Equal(name) {
 			continue
 		}
-		servers := v.set(reply.Authority, below, dnstest.TypeNS)
+		servers := v.pick(reply.Authority, func(rr dnstest.RR) bool { return rr.Type == dnstest.TypeNS && rr.Name.Equal(below) })
 		addresses := v.pick(reply.Additional, func(rr dnstest.RR) bool {
 			return (rr.Type == dnstest.TypeA || rr.Type == dnstest.TypeAAAA) &&
 				slices.ContainsFunc(servers[:min(32, len(servers))], func(s dnstest.RR) bool {
-					return s.Type == dnstest.TypeNS && dnstest.Name(s.Data).Equal(rr.Name)
+					return dnstest.Name(s.Data).Equal(rr.Name)
 				})
 		})
 		b = append(append(b, referral), below...)

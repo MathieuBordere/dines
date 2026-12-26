@@ -78,7 +78,7 @@ pub fn said(zone: &Name, name: &Name, kind: u16, reply: &Message) -> Said
     }
     let mut records = Vec::new();
     add_about(&reply.answers, zone, name, kind, &mut records);
-    if has(&records, kind) {
+    if answers(&records, kind, code) {
         return Said::Records { records, proofs };
     }
     let mut records = Vec::new();
@@ -94,8 +94,7 @@ pub fn said(zone: &Name, name: &Name, kind: u16, reply: &Message) -> Said
         return Said::MissingName { proofs };
     }
     if let Some(below) = cut(&reply.authority, zone, name, kind) {
-        let mut servers = Vec::new();
-        add_about(&reply.authority, zone, &below.owner, NS, &mut servers);
+        let servers = servers(&reply.authority, zone, &below.owner);
         let addresses = addresses(&reply.additional, zone, &servers);
         add_about(&reply.authority, zone, &below.owner, DS, &mut proofs);
         return Said::Referral { zone: below.owner.copy(), servers, addresses, proofs };
@@ -266,6 +265,14 @@ fn has(records: &[Record], kind: u16) -> bool
     false
 }
 
+/// Whether these records of the name answer the question. An error is about the name where an alias leads (RFC 6604,
+/// section 3), so other records contradict it.
+fn answers(records: &[Record], kind: u16, code: u32) -> bool
+    ensures { result ≡ specs.answers records.now kind code }
+{
+    has(records, kind) && (code == NO_ERROR || kind == CNAME)
+}
+
 /// Where the first CNAME record leads.
 fn target(records: &[Record]) -> Option<Name>
     ensures { result ≡ specs.target records.now }
@@ -276,6 +283,25 @@ fn target(records: &[Record]) -> Option<Name>
         }
     }
     None
+}
+
+fn leads(record: &Record, zone: &Name, below: &Name) -> bool
+    ensures { result ≡ specs.leads zone.now below.now record.now }
+{
+    record.kind == NS && is_same(record.owner.bytes(), below.bytes()) && counts(record, zone)
+}
+
+/// The NS records of a referral, without signatures, because a parent may not sign these (RFC 4035, section 2.2).
+fn servers(records: &[Record], zone: &Name, below: &Name) -> Vec<Record>
+    ensures { result ≡ specs.servers records.now zone.now below.now }
+{
+    let mut out = Vec::new();
+    for record in records {
+        if leads(record, zone, below) {
+            out.push(record.copy());
+        }
+    }
+    out
 }
 
 fn is_server(record: &Record, name: &Name) -> bool

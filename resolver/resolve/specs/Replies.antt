@@ -102,9 +102,21 @@ is_of kind it = it.kind == kind
 unfoldable pub has : List Record → (kind : ℕ) → Bool
 has records kind = any (is_of kind) records
 
+-- An error is about the name where an alias leads (RFC 6604, section 3), so other records contradict it.
+unfoldable pub answers : List Record → (kind code : ℕ) → Bool
+answers records kind code = has records kind && (code == 0 || kind == 5)
+
 -- Where the first CNAME record (5) leads.
 unfoldable pub target : List Record → Option (List ℕ)
 target records = elim (first (is_of 5) records) [ none ↦ none | some it ↦ whole_name it.rdata ]
+
+-- R3: the NS records of a referral. Their signatures don't count, because a parent may not sign them (RFC 4035,
+-- section 2.2).
+abbrev pub leads : (zone below : List ℕ) → Record → Bool
+leads zone below it = it.kind == 2 && is_same it.owner below && counts zone it
+
+unfoldable pub servers : List Record → (zone below : List ℕ) → List Record
+servers records zone below = kept (leads zone below) records
 
 abbrev pub is_server : (name : List ℕ) → Record → Bool
 is_server name it = it.kind == 2 && is_same it.rdata name
@@ -140,8 +152,8 @@ without_records zone name kind reply =
     else if code reply == 3 then MissingName (found ++ start reply.authority zone name)
     else elim (cut reply.authority zone name kind) [
       | some below ↦
-          let servers = about reply.authority zone below.owner 2 in
-          Referral below.owner servers (addresses reply.additional zone servers)
+          let named = servers reply.authority zone below.owner in
+          Referral below.owner named (addresses reply.additional zone named)
             (found ++ about reply.authority zone below.owner 43)
       | none ↦
           if has_start reply.authority zone name
@@ -154,7 +166,7 @@ without_dname zone name kind reply =
     let found = proofs reply.authority zone in
     let records = about reply.answers zone name kind in
     let aliases = about reply.answers zone name 5 in
-    if has records kind then Records records found
+    if answers records kind (code reply) then Records records found
     else elim (target aliases) [
       | some target ↦ Alias target aliases found
       | none ↦ without_records zone name kind reply

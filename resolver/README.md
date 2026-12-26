@@ -90,8 +90,8 @@ This part isn't finished: nothing sends queries yet. `said` tells what a reply s
 **Proven:** these functions do exactly what [`specs`](resolve/specs) define, end without a panic, and use no axioms. [`Rules.antt`](resolve/proofs/Rules.antt) derives from those contracts:
 
 - **R1:** ID, name, type and class match, and the packet is marked as a reply to an ordinary query, with exactly one question.
-- **R2, R4:** every record that `said` gives was in the reply, has class IN, and is at or below the zone. Records given as an answer have the name and type that were asked, or are signatures of that type.
-- **R3:** a referral leads to a zone below the current one, at or above the name. For DS records it is above the name.
+- **R2, R4:** every record that `said` gives was in the reply, has class IN, and is at or below the zone. Records given as an answer have the name and type that were asked, or are signatures of that type. They only come from a reply without an error, except when an alias itself was asked for.
+- **R3:** a referral leads to a zone below the current one, at or above the name. For DS records it is above the name. Its servers are NS records of that zone.
 - **R5:** if a DNAME record above the name counts, only that decides where the alias leads.
 - **R6:** if `may_ask` allows an address, it is a root server, or it is on no list of forbidden addresses. `::ffff:a.b.c.d` is the same address as `a.b.c.d`.
 - **R10:** `special` recognises every name at or below `localhost`, `invalid`, `onion`, or a reverse zone of a private IPv4 network (RFC 6303, section 4.1).
@@ -104,7 +104,7 @@ This part isn't finished: nothing sends queries yet. `said` tells what a reply s
 
 - **Of a referral, only the first 32 servers get the addresses that came with it.** A packet could name over 1,000 servers and as many addresses, and each pair has to be compared.
 - **A DNAME record above the name goes before anything else in the reply,** also before records of the name itself. Of several, the first one counts.
-- **An alias counts even if the error code says that the name is missing,** because that code is about the end of the chain (RFC 6604, section 3).
+- **An alias counts even if the error code says that the name is missing,** because that code is about the end of the chain (RFC 6604, section 3). Other records contradict an error, and don't count then.
 - **Answers count without the AA flag.** Some servers don't set it, and DNSSEC vouches for the data.
 - **A referral without error goes before an SOA record,** if a reply has both.
 - **For DS records, a referral to the name itself doesn't count,** because the parent knows them (RFC 4035, section 3.1.4.1).
