@@ -1,4 +1,4 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, eqb, length
 mod Gather {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
@@ -70,6 +70,19 @@ pub gather-is_like-returns : needs.gather-is_like-returns-goal
 gather-is_like-returns known is = elim known.after-if-rounds-rounds.branch [
   | inl way ↦
       (same_text way.as_slice.ensures.value way.as_slice-then-rounds-rounds.ensures.value way.eq.ensures.value way.if-eq.is,
+        way.if-rounds-rounds.is)
+  | inr way ↦ absurd (cc only (is, way.value-is))
+]
+
+pub gather-is_alike_arc-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.gather-is_alike_arc-returns-goal
+gather-is_alike_arc-returns known is = elim known.after-if-rounds-rounds.branch [
+  | inl way ↦
+      let (kind, read) = known.arc_at-arc.ensures.value known.in-Some.field-0 known.in-Some.is in
+      let zone : known.bytes.result.now ≡ known.args.proofs.now.zone = known.bytes.ensures.same in
+      (kind,
+        λ none. absurd (cc only (ap (λ l. eqb (length l) 0) none, known.is_empty.ensures.value, known.if-is_empty.is)),
+        known.in-Some.field-0, subst (λ z. arc_of z known.args.record.now ≡ some known.in-Some.field-0) zone read,
+        same_text way.as_slice.ensures.value way.as_slice-then-rounds-rounds.ensures.value way.eq.ensures.value way.if-eq.is,
         way.if-rounds-rounds.is)
   | inr way ↦ absurd (cc only (is, way.value-is))
 ]

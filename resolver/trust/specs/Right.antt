@@ -5,7 +5,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.cache.types use Failure, Insecure, MissingName, MissingType, Records, Secure, item-Label as Label, item-Nature as Nature
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.crypto.specs.Checks use standard
-from Rattle.dnssec.specs.Chain use ArePlain, IsPlain, ProofsHold
+from Rattle.dnssec.specs.Chain use ArePlain, IsPlain, MayServe, ProofsHold
 from Rattle.dnssec.specs.Judge use
     Chain, Claim, Evidence, IsInsecure, IsSecure, NameMissing, SetHolds, Suits, TypeMissing, any_known, found, matters, missing_name, missing_type
 from Rattle.dnssec.specs.Proofs use denies_keys
@@ -96,9 +96,8 @@ mod _ (settings : Settings) (Happened : ℕ → Type 0) where
   -- anchor or an `insecure-domain` may lie at the owner.
   abbrev pub IsProof : Record → Type 0
   IsProof it =
-      ((it.kind ≡ 47) ⊎ (it.kind ≡ 50))
-      × (now : ℕ) × (keys : List Record) × (proofs : Proofs)
-      × (evidence : Evidence standard settings Happened proofs keys now)
+      (now : ℕ) × (keys : List Record) × (proofs : Proofs)
+      × (evidence : Evidence standard settings Happened proofs keys now) × MayServe proofs (without_ttl it)
       × IsPlain standard settings now proofs.zone keys evidence.records (without_ttl it)
 
   -- What D13 asks of the authority section.

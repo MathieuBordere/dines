@@ -6,7 +6,8 @@ from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.cache.types use MissingName, MissingType, Secure, item-Nature as Nature
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.crypto.specs.Checks use standard
-from Rattle.dnssec.specs.Chain use AreMade, ArePlain, IsPlain, KeysHold, ProofsHold
+from Rattle.dnssec.specs.Arcs use arc_of
+from Rattle.dnssec.specs.Chain use AreMade, ArePlain, IsPlain, KeysHold, MayServe, ProofsHold
 from Rattle.dnssec.specs.Fields use byte_at
 from Rattle.dnssec.specs.Judge use
     Chain, Claim, Evidence, IsDelegation, IsInsecure, IsSecure, NameMissing, SetHolds, Suits, TypeMissing, any_known,
@@ -29,7 +30,7 @@ from Rattle.trust.specs.Right use
 from native.Bool use eqb-eq-true_iff
 from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
 
 -- Only signatures (46) are about records.
@@ -78,6 +79,11 @@ mod _ {settings : Settings} {now : ℕ} {zone : List ℕ} {keys before after : L
 
 -- ---- What evidence makes secure
 
+-- Its TTL doesn't matter.
+serves_bare : (proofs : Proofs) (it : Record) → MayServe proofs it → MayServe proofs (without_ttl it)
+unfolding arc_of
+serves_bare _ _ serves = serves
+
 mod _ {settings : Settings} {Happened : ℕ → Type 0} where
   -- What a secure zone signed counts.
   pub zone_evidence : {now : ℕ} {zone : List ℕ} {keys records : List Record} {proofs : Proofs}
@@ -96,13 +102,13 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
   -- What a secure zone signed under its own name may serve as a proof.
   pub source_is_proof : {now : ℕ} {zone : List ℕ} {keys records : List Record} {proofs : Proofs} {it : Record}
       → IsZone settings Happened zone keys → Happened now → Hold settings now zone keys records proofs
-      → IsPlain standard settings now zone keys records (without_ttl it) → (it.kind ≡ 47) ⊎ (it.kind ≡ 50)
+      → IsPlain standard settings now zone keys records (without_ttl it) → MayServe proofs it
       → IsProof settings Happened it
   unfolding zone_evidence
   source_is_proof {keys = []} no_keys _ _ _ _ = absurd no_keys
-  source_is_proof {now} {keys = first ∷ others} {records} {proofs} {it} is_zone happened hold plain kinds =
+  source_is_proof {now} {keys = first ∷ others} {records} {proofs} {it} is_zone happened hold plain serves =
       let keys = first ∷ others in
-      (kinds, now, keys, proofs, zone_evidence is_zone happened hold,
+      (now, keys, proofs, zone_evidence is_zone happened hold, serves_bare proofs it serves,
         subst (λ z. IsPlain standard settings now z keys records (without_ttl it)) (sym hold.0) plain)
 
   pub evidence_of : {claim : Claim} {name : List ℕ} {kind : ℕ} {answers authority : List Record}

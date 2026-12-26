@@ -234,10 +234,10 @@ judge-vouched-loop-record-preserved W known =
           (each_pushed (λ it. it.kind ≢ 46 → IsSecured settings W.W-World.happens it ⊎ IsProof settings W.W-World.happens it) added secured
               (λ isnt. elim (known.is_vouched.ensures.data way.if-is_vouched.is isnt) [
                 | inl (i, started) ↦ inl (known.requires.start i (without_ttl next) started isnt)
-                | inr ((i, there), kinds) ↦
+                | inr ((i, there), serves) ↦
                     let (_, plain, _) = known.requires.plain i (without_ttl next) there in
                     inr (source_is_proof {records = known.args.records.now} {proofs = known.args.proofs.now} {it = next}
-                      known.ranges.zone-invariant.right known.ranges.arrival-invariant.happened known.requires.hold plain kinds)
+                      known.ranges.zone-invariant.right known.ranges.arrival-invariant.happened known.requires.hold plain serves)
               ]),
             λ i source at n signature there about.
               subst (λ l. Has l signature) (both_same left added) (keeps i source at n signature there about))

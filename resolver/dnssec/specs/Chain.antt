@@ -102,6 +102,13 @@ mod _ (does : Primitives) (settings : Settings) (now : ℕ) (zone : List ℕ) (k
       (proofs.zone ≡ zone) × SpansHold proofs.spans × ArcsHold proofs.arcs
       × ((n : ℕ) (arc : Arc) → HasAt proofs.arcs n arc → (arc.salt ≡ proofs.salt) × (arc.rounds ≡ proofs.rounds))
 
+-- A record that may serve as one of these proofs.
+abbrev pub MayServe : Proofs → Record → Type 0
+MayServe proofs it =
+    ((it.kind ≡ 47) × (span : Span) × (span_of it ≡ some span))
+    ⊎ ((it.kind ≡ 50) × ¬ (proofs.arcs ≡ [])
+      × (arc : Arc) × (arc_of proofs.zone it ≡ some arc) × (arc.salt ≡ proofs.salt) × (arc.rounds ≡ proofs.rounds))
+
 -- What the parts of `gather` do.
 abbrev pub AreSpans : (sources : List Record) → List Span → Type 0
 AreSpans sources spans =

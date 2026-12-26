@@ -7,8 +7,8 @@ use crate::zone::{Cut, Zone};
 use cache::{Label, Nature};
 use crypto::Standard;
 use dnssec::{
-    gather, has_anchor, is_about, is_set, judge_name, judge_set, judge_type, keys_hold, matters, Checker, Hashes, Proof,
-    Proofs, Settings,
+    gather, has_anchor, is_about, is_set, judge_name, judge_set, judge_type, keys_hold, matters, may_serve, Checker, Hashes,
+    Proof, Proofs, Settings,
 };
 use packet::{is_same, is_within, Name, Record};
 
@@ -17,9 +17,7 @@ const SOA: u16 = 6;
 const DNAME: u16 = 39;
 const DS: u16 = 43;
 const RRSIG: u16 = 46;
-const NSEC: u16 = 47;
 const DNSKEY: u16 = 48;
-const NSEC3: u16 = 50;
 
 /// What a server said of a name and a type, without what doesn't belong there. `records` has the answer, and `proofs` the
 /// NSEC, NSEC3 and SOA records. Both have the signatures of those.
@@ -325,7 +323,7 @@ fn is_vouched<W: World>(
         result ≡ true → record.now.kind ≢ 46
         → ((i : ℕ) × specs.HasAt start.now i (specs.without_ttl record.now))
           ⊎ (((i : ℕ) × specs.HasAt sources.now i (specs.without_ttl record.now))
-            × ((record.now.kind ≡ 47) ⊎ (record.now.kind ≡ 50)))
+            × specs.MayServe proofs.now record.now)
     }
     ensures signatures {
         (i : ℕ) (source : specs.Record) → specs.HasAt sources.now i source
@@ -343,7 +341,7 @@ fn is_vouched<W: World>(
         return true;
     }
     // A proof counts even where its zone may not speak for the owner.
-    (record.kind == NSEC || record.kind == NSEC3) && has(sources, record)
+    has(sources, record) && may_serve(proofs, record)
 }
 
 /// Whether this may be a signature for one of these records.

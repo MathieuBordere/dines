@@ -19,7 +19,7 @@ mod span;
 pub use arc::Proof;
 pub use chain::{has_anchor, keys_hold};
 pub use checker::{Checker, Crypto};
-pub use gather::{gather, proofs_of};
+pub use gather::{gather, may_serve, proofs_of};
 pub use hashes::Hashes;
 pub use judge::{any_known, is_unknown_below, is_unsigned_below, judge_name, judge_set, judge_type, matters};
 pub use proofs::Proofs;

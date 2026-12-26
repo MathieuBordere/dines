@@ -50,6 +50,31 @@ pub fn proofs_of(zone: &Name, sources: &[Record]) -> Proofs
     Proofs { zone: zone.copy(), spans, arcs, salt, rounds }
 }
 
+/// Whether a record may serve as one of these proofs. If the hashes of a reply were made in different ways, no NSEC3
+/// record does.
+pub fn may_serve(proofs: &Proofs, record: &Record) -> bool
+    ensures { result ≡ true → specs.MayServe proofs.now record.now }
+{
+    span_at(record).is_some() || is_alike_arc(proofs, record)
+}
+
+fn is_alike_arc(proofs: &Proofs, record: &Record) -> bool
+    ensures {
+        result ≡ true
+        → (record.now.kind ≡ 50) × ¬ (proofs.now.arcs ≡ [])
+          × (arc : types.arc-Arc) × (specs.arc_of proofs.now.zone record.now ≡ Some arc)
+          × (arc.salt ≡ proofs.now.salt) × (arc.rounds ≡ proofs.now.rounds)
+    }
+{
+    if proofs.arcs.is_empty() {
+        return false;
+    }
+    let Some(arc) = arc_at(proofs.zone.bytes(), record) else {
+        return false;
+    };
+    arc.rounds == proofs.rounds && arc.salt.as_slice() == proofs.salt.as_slice()
+}
+
 /// The records with proofs whose sets the zone signed under their own names.
 fn plain_in<C: Crypto>(
     checker: &mut Checker,

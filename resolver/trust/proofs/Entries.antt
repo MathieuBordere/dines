@@ -12,7 +12,7 @@ from Rattle.cache.types use
     Bogus, Failure, Insecure, MissingName, MissingType, Records, Secure, Unchecked, item-Label as Label, item-Nature as Nature
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.crypto.specs.Checks use standard
-from Rattle.dnssec.specs.Chain use IsPlain
+from Rattle.dnssec.specs.Chain use IsPlain, MayServe
 from Rattle.dnssec.specs.Judge use
     IsInsecure, NameMissing, SetHolds, Suits, TypeMissing, exempt, found, matters, missing_name, missing_type,
     open_name, unknown, unsigned
@@ -106,8 +106,8 @@ mod _ {settings : Settings} {Happened : ℕ → Type 0} where
       let same_kind : it.kind ≡ one.kind = ap (λ r. r.kind) is in
       elim (trusted i one here (λ kind. isnt (same_kind ∙ kind))) [
         | inl (set, n, inside, secure) ↦ inl (set, n, subst (HasAt set n) (sym is) inside, secure)
-        | inr (kinds, now, keys, proofs, evidence, plain) ↦
-            inr (elim kinds [ inl k ↦ inl (same_kind ∙ k) | inr k ↦ inr (same_kind ∙ k) ], now, keys, proofs, evidence,
+        | inr (now, keys, proofs, evidence, serves, plain) ↦
+            inr (now, keys, proofs, evidence, subst (MayServe proofs) (sym is) serves,
               subst (IsPlain standard settings now proofs.zone keys evidence.records) (sym is) plain)
       ]
 
