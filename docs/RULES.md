@@ -112,6 +112,8 @@ NSEC and NSEC3 records only count if they are secure, and signed by a zone that 
   - an NSEC record shows that the name exists without records: D7 holds, except that the second name is below it;
   - the name is missing, and a record matches `*` below its closest encloser and lists neither the type nor CNAME.
 
+  The first case never shows with an NSEC record that NSEC or RRSIG records are missing, since those two bits must be ignored (RFC 4035, section 5.4).
+
   A matching record with NS but without SOA comes from the parent. It only counts for DS. For DS, a matching record with SOA doesn't count, except at the root.
 
 ### Insecure
@@ -133,6 +135,7 @@ NSEC and NSEC3 records only count if they are secure, and signed by a zone that 
 - **D14.** With aliases, the weakest step decides: one bogus step makes the answer bogus, and one insecure step makes it insecure (RFC 6672, section 5.3.3).
 - **D15.** Cached proofs may answer other questions, by the same rules D3 and D7 to D10. A cached wildcard may do so too. They must not rest on an opt-out gap (RFC 8198, section 5.2).
 - **D16.** One question costs at most 60 signature checks, whatever the key tags. Aliases and retries count together.
+- **D17.** A question for all types at once (ANY) gets NOTIMP, and nothing is looked up for it.
 
 ## Crypto
 
@@ -156,6 +159,5 @@ NSEC and NSEC3 records only count if they are secure, and signed by a zone that 
 
 ## Still to be worked out
 
-- Questions for all types at once (ANY), and answers that no NSEC or RRSIG records exist. NSEC records can't prove those, because their bits for these two types must be ignored (RFC 4035, section 5.4).
 - Which connection or packet of a client gives way when a limit of N4 is reached.
 - The assumptions about Linux, the processor and Rattle that the final theorem lists.
