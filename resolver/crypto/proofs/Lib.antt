@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Steps
+pub mod Steps1
+pub mod Steps256
+pub mod Steps512
+pub mod Sha1
+pub mod Sha256
+pub mod Sha512
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.crypto.crate.proofs.Steps use fills, whole_blocks
+use Rattle.crypto.crate.proofs.Steps1 as steps1
+use Rattle.crypto.crate.proofs.Steps256 as steps256
+use Rattle.crypto.crate.proofs.Steps512 as steps512
+
+pub ruleset default_tactic =
+    (auto, fills, whole_blocks, steps1.loaded, steps1.loads, steps1.rounds_next, steps256.loaded, steps256.loads, steps256.rounds_next,
+      steps512.loaded, steps512.loads, steps512.rounds_next, steps512.whole_blocks)

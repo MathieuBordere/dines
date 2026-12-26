@@ -1,0 +1,78 @@
+-- SHA-1 as in FIPS 180-4. The section of each definition stands above it. Words, padding and the first 16 words of a
+-- block are those of SHA-256.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Numbers.Bits use big_endian, rotate_left
+from Rattle.crypto.specs.Sha256 use add, ch, maj, pad, word_at, words
+from native.Bool use ltb
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use List, ◌++◌, ◌∷◌, []
+
+-- ---- 4.1.1
+
+abbrev pub parity : (x y z : ℕ) → ℕ
+parity x y z = bit_xor (bit_xor x y) z
+
+unfoldable pub mix : (round x y z : ℕ) → ℕ
+mix t x y z = cond (ltb t 20) (ch x y z) (cond (ltb t 40) (parity x y z) (cond (ltb t 60) (maj x y z) (parity x y z)))
+
+-- ---- 4.2.1
+
+unfoldable pub constant : (round : ℕ) → ℕ
+constant t = cond (ltb t 20) 0x5a827999 (cond (ltb t 40) 0x6ed9eba1 (cond (ltb t 60) 0x8f1bbcdc 0xca62c1d6))
+
+-- ---- 5.3.1
+
+abbrev pub State : Type 0
+State = ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub initial : State
+initial = (0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0)
+
+-- ---- 6.1.2
+
+-- The word of the schedule that follows those before it.
+abbrev pub next : List ℕ → ℕ
+next before =
+    let t = length before in
+    rotate_left 32
+      (bit_xor (bit_xor (bit_xor (word_at before (t - 3)) (word_at before (t - 8))) (word_at before (t - 14)))
+        (word_at before (t - 16)))
+      1
+
+abbrev pub extend : (count : ℕ) → List ℕ → List ℕ
+extend zero start = start
+extend (suc count) start = extend count start ++ [ next (extend count start) ]
+
+abbrev pub schedule : List ℕ → List ℕ
+schedule block = extend 64 (words 16 block)
+
+abbrev pub round : State → (mixed constant word : ℕ) → State
+round (a, b, c, d, e) mixed constant word =
+    (add (add (add (add (rotate_left 32 a 5) mixed) e) constant) word, a, rotate_left 32 b 30, c, d)
+
+abbrev pub mixed : ℕ → State → ℕ
+mixed t (a, b, c, d, e) = mix t b c d
+
+abbrev pub rounds : (count : ℕ) → List ℕ → State → State
+rounds zero _ state = state
+rounds (suc count) words state =
+    round (rounds count words state) (mixed count (rounds count words state)) (constant count) (word_at words count)
+
+abbrev pub join : State → State → State
+join (a, b, c, d, e) (s, t, u, v, w) = (add s a, add t b, add u c, add v d, add w e)
+
+abbrev pub compress : State → (block : List ℕ) → State
+compress state block = join (rounds 80 (schedule block) state) state
+
+-- The state after the first `count` blocks.
+abbrev pub chain : (count : ℕ) → List ℕ → State
+chain zero _ = initial
+chain (suc count) message = compress (chain count message) (take 64 (drop (64 * count) message))
+
+abbrev pub digest : State → List ℕ
+digest (a, b, c, d, e) = big_endian 4 a ++ big_endian 4 b ++ big_endian 4 c ++ big_endian 4 d ++ big_endian 4 e
+
+abbrev pub sha1 : List ℕ → List ℕ
+sha1 message = digest (chain (length (pad message) / 64) (pad message))

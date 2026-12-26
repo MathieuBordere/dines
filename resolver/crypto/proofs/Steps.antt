@@ -1,0 +1,93 @@
+-- What the loops of all hashes share, as facts about the specifications. Nothing here mentions the program.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, written_next
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.crypto.specs.Sha256 use pad, word_at, words, zeros
+from native.List use
+    drop, drop-take, get_elem?, get_elem?-eq-get_or, get_or-take, length, length-append, length-replicate, length-set,
+    replicate, replicate-append-replicate, set, take
+from native.Numerals use add-one
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- ---- Padding
+
+pub whole_blocks : (message : List ℕ) → length (pad message) % 64 ≡ 0
+whole_blocks message =
+    let filler = replicate (zeros (length message)) 0 in
+    let last = big_endian 8 (8 * length message) in
+    let size : length (pad message) ≡ length message + 1 + zeros (length message) + 8 =
+      omega only (length-append (message ++ [ 0x80 ] ++ filler) last,
+        length-append (message ++ [ 0x80 ]) filler, length-append message [ 0x80 ],
+        length-replicate {A = ℕ} (zeros (length message)) 0) in
+    ap (λ n. n % 64) size ∙ omega only
+
+pub fills : (front : List ℕ) (count : ℕ)
+    → front ++ replicate count 0 ++ [ 0 ] ≡ front ++ replicate (count + 1) 0
+unfolding replicate
+fills front count =
+    append_assoc front (replicate count 0) [ 0 ]
+    ∙ ap (λ l. front ++ l) (replicate-append-replicate count 1 0)
+
+pub starts : (front : List ℕ) → front ≡ front ++ replicate 0 0
+unfolding replicate
+starts front = sym (append-nil front)
+
+-- ---- Indices
+
+pub word_found : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → word_at xs i ≡ x
+word_found xs i found =
+    let inside = at_bound xs i found in
+    grind only (found, inside, get_elem?-eq-get_or xs 0 {n = i} inside)
+
+pub word_before : (found : List ℕ) (i k : ℕ) {w : ℕ}
+    → k < i
+    → get_elem? found k ≡ some w
+    → word_at (take i found) k ≡ w
+word_before found i k below there = get_or-take i found k 0 below ∙ word_found found k there
+
+-- A slice of the message is the block that the standard names.
+pub one_block : (size i : ℕ) (message : List ℕ)
+    → drop (size * i) (take (size * i + size) message) ≡ take size (drop (size * i) message)
+one_block size i message =
+    let left : size * i + size - size * i ≡ size = omega in
+    drop-take (size * i) (size * i + size) message ∙ ap (λ n. take n (drop (size * i) message)) left
+
+-- ---- The first 16 words
+
+four_bytes : (xs : List ℕ) (i : ℕ) {a b c d : ℕ}
+    → get_elem? xs i ≡ some a
+    → get_elem? xs (i + 1) ≡ some b
+    → get_elem? xs (i + 1 + 1) ≡ some c
+    → get_elem? xs (i + 1 + 1 + 1) ≡ some d
+    → take 4 (drop i xs) ≡ [ a, b, c, d ]
+four_bytes xs i {a} {b} {c} {d} at_a at_b at_c at_d = ap (take 4) (
+    drop_next xs i at_a
+    ∙ ap (λ l. a ∷ l)
+        (drop_next xs (i + 1) at_b
+          ∙ ap (λ l. b ∷ l)
+              (drop_next xs (i + 1 + 1) at_c
+                ∙ ap (λ l. c ∷ l) (drop_next xs (i + 1 + 1 + 1) at_d))))
+
+-- Words up to `i` are read from the block. The array is as long as the whole schedule.
+abbrev pub IsLoading : (size : ℕ) (block found : List ℕ) (i : ℕ) → Type 0
+IsLoading size block found i = (length found ≡ size) × (i ≤ 16) × (take i found ≡ words i block)
+
+pub load_word : (size : ℕ) (block found : List ℕ) (i : ℕ) {a b c d : ℕ}
+    → get_elem? block (4 * i) ≡ some a
+    → get_elem? block (4 * i + 1) ≡ some b
+    → get_elem? block (4 * i + 1 + 1) ≡ some c
+    → get_elem? block (4 * i + 1 + 1 + 1) ≡ some d
+    → i < 16
+    → 16 ≤ size
+    → IsLoading size block found i
+    → IsLoading size block (set found i (of_big_endian [ a, b, c, d ])) (i + 1)
+load_word size block found i {a} {b} {c} {d} at_a at_b at_c at_d below room (long, _, same) =
+    (length-set found i _ ∙ long, omega below,
+      written_next found i _ (omega (long, below, room))
+        ∙ ap (λ l. l ++ [ of_big_endian [ a, b, c, d ] ]) same
+        ∙ ap (λ l. words i block ++ [ of_big_endian l ])
+            (sym (four_bytes block (4 * i) at_a at_b at_c at_d))
+        ∙ ap (λ n. words n block) (sym (add-one i)))

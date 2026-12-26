@@ -1,0 +1,61 @@
+//! Prints what `crypto` computes, for `cryptotest`.
+//!
+//! The input is a list of questions. `H` asks for a digest: the next byte is 1 for SHA-1, 2 for SHA-256, 4 for SHA-384 or
+//! 5 for SHA-512. Then come the size of the data in 4 bytes and the data. The output is the digest.
+
+#![targets("x86_64-linux")]
+
+use crypto::{sha1, sha256, sha384, sha512};
+use std::io::{self, Read, Write};
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() {
+        eprintln!("cryptoshow: can't read the input");
+        std::process::exit(1);
+    }
+    let mut output = Vec::new();
+    let mut left: &[u8] = &input;
+    while !left.is_empty() {
+        match answer(left, &mut output) {
+            Some(rest) => left = rest,
+            None => {
+                eprintln!("cryptoshow: a question is damaged");
+                std::process::exit(1);
+            }
+        }
+    }
+    if io::stdout().write_all(&output).is_err() {
+        eprintln!("cryptoshow: can't write the output");
+        std::process::exit(1);
+    }
+}
+
+/// Answers the first question, and gives the others.
+fn answer<'a>(input: &'a [u8], out: &mut Vec<u8>) -> Option<&'a [u8]> {
+    let (letter, rest) = input.split_first()?;
+    let (kind, rest) = rest.split_first()?;
+    let (data, rest) = part(rest)?;
+    match (*letter, *kind) {
+        (b'H', 1) => out.extend_from_slice(&sha1(data)),
+        (b'H', 2) => out.extend_from_slice(&sha256(data)),
+        (b'H', 4) => out.extend_from_slice(&sha384(data)),
+        (b'H', 5) => out.extend_from_slice(&sha512(data)),
+        _ => return None,
+    }
+    Some(rest)
+}
+
+fn part(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    if input.len() < 4 {
+        return None;
+    }
+    let size = u32::from_be_bytes([input[0], input[1], input[2], input[3]]) as usize;
+    let rest = &input[4..];
+    if rest.len() < size {
+        return None;
+    }
+    Some((&rest[..size], &rest[size..]))
+}

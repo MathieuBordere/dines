@@ -1,0 +1,104 @@
+-- One step of each loop, as facts about the specification. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use written_next
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.crypto.crate.proofs.Steps use IsLoading, load_word, word_before, word_found
+from Rattle.crypto.specs.Sha256 use
+    State, add, chain, compress, constants, extend, join, next, round, rounds, schedule,
+    small_sigma0, small_sigma1, word_at, words
+from native.List use drop, get_elem?, length, length-set, length-take_of_le, set, take, take_of_length-le
+from native.Numerals use add-one
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The general lemma for this array, so that the tactic doesn't have to find its length.
+pub loads : (block found : List ℕ) (i : ℕ) {a b c d : ℕ}
+    → get_elem? block (4 * i) ≡ some a
+    → get_elem? block (4 * i + 1) ≡ some b
+    → get_elem? block (4 * i + 1 + 1) ≡ some c
+    → get_elem? block (4 * i + 1 + 1 + 1) ≡ some d
+    → i < 16
+    → IsLoading 64 block found i
+    → IsLoading 64 block (set found i (of_big_endian [ a, b, c, d ])) (i + 1)
+loads block found i at_a at_b at_c at_d below = load_word 64 block found i at_a at_b at_c at_d below omega
+
+-- ---- The other 48 words
+
+abbrev pub IsExtending : (block found : List ℕ) (i : ℕ) → Type 0
+IsExtending block found i =
+    (length found ≡ 64) × (16 ≤ i) × (i ≤ 64) × (take i found ≡ extend (i - 16) (words 16 block))
+
+pub loaded : (block found : List ℕ) → IsLoading 64 block found 16 → IsExtending block found 16
+loaded _ _ (size, _, same) = (size, omega, omega, same)
+
+next_is : (found : List ℕ) (i : ℕ) {w2 w7 w15 w16 : ℕ}
+    → get_elem? found (i - 2) ≡ some w2
+    → get_elem? found (i - 7) ≡ some w7
+    → get_elem? found (i - 15) ≡ some w15
+    → get_elem? found (i - 16) ≡ some w16
+    → 16 ≤ i
+    → i ≤ length found
+    → next (take i found) ≡ add (add (add (small_sigma1 w2) w7) (small_sigma0 w15)) w16
+next_is found i {w2} {w7} {w15} {w16} at2 at7 at15 at16 above inside =
+    let size : length (take i found) ≡ i = length-take_of_le i found inside in
+    rw (size, word_before found i (i - 2) (omega above) at2,
+        word_before found i (i - 7) (omega above) at7,
+        word_before found i (i - 15) (omega above) at15,
+        word_before found i (i - 16) (omega above) at16)
+      refl
+
+pub extends : (block found : List ℕ) (i : ℕ) {w2 w7 w15 w16 : ℕ}
+    → get_elem? found (i - 2) ≡ some w2
+    → get_elem? found (i - 7) ≡ some w7
+    → get_elem? found (i - 15) ≡ some w15
+    → get_elem? found (i - 16) ≡ some w16
+    → i < 64
+    → IsExtending block found i
+    → IsExtending block
+        (set found i (add (add (add (small_sigma1 w2) w7) (small_sigma0 w15)) w16))
+        (i + 1)
+extends block found i at2 at7 at15 at16 below (size, above, _, same) =
+    let inside : i < length found = omega (size, below) in
+    let is_next = next_is found i at2 at7 at15 at16 above (omega inside) in
+    let count : suc (i - 16) ≡ i + 1 - 16 = omega above in
+    (length-set found i _ ∙ size, omega above, omega below,
+      written_next found i _ inside
+        ∙ ap (λ w. take i found ++ [ w ]) (sym is_next)
+        ∙ ap (λ l. l ++ [ next l ]) same
+        ∙ ap (λ n. extend n (words 16 block)) count)
+
+pub extended : (block found : List ℕ) (i : ℕ)
+    → 64 ≤ i
+    → IsExtending block found i
+    → found ≡ schedule block
+extended block found i above (size, _, below, same) =
+    let last : i ≡ 64 = omega (above, below) in
+    sym (take_of_length-le found (omega (size, above)))
+    ∙ same
+    ∙ ap (λ n. extend (n - 16) (words 16 block)) last
+
+-- ---- Rounds and blocks
+
+pub rounds_next : (i : ℕ) (schedule : List ℕ) (state : State) {constant word : ℕ}
+    → get_elem? constants i ≡ some constant
+    → get_elem? schedule i ≡ some word
+    → rounds (i + 1) schedule state ≡ round (rounds i schedule state) constant word
+rounds_next i schedule state at_constant at_word =
+    ap (λ n. rounds n schedule state) (add-one i)
+    ∙ ap (λ c. round (rounds i schedule state) c (word_at schedule i))
+        (word_found constants i at_constant)
+    ∙ ap (round (rounds i schedule state) _) (word_found schedule i at_word)
+
+pub compressed : (words : List ℕ) (state working : State) (i : ℕ)
+    → 64 ≤ i
+    → (working ≡ rounds i words state) × (i ≤ 64)
+    → join working state ≡ join (rounds 64 words state) state
+compressed words state working i above (same, below) =
+    let last : i ≡ 64 = omega (above, below) in
+    ap (λ s. join s state) (same ∙ ap (λ n. rounds n words state) last)
+
+pub chain_next : (i : ℕ) (message : List ℕ)
+    → chain (i + 1) message ≡ compress (chain i message) (take 64 (drop (64 * i) message))
+chain_next i message = ap (λ n. chain n message) (add-one i)
