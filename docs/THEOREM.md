@@ -1,6 +1,6 @@
 # Design: the theorem about the whole program
 
-Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below. **The theorem is proven** up to the sockets: [`Promises.antt`](../resolver/serve/specs/Promises.antt) states it, and [`Runs.antt`](../resolver/serve/specs/Runs.antt) says what a run is. The second theorem, about `main`, isn't started.
+Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below. **The theorem is proven** up to the sockets: [`Promises.antt`](../resolver/serve/specs/Promises.antt) states it, and [`Runs.antt`](../resolver/serve/specs/Runs.antt) says what a run is. The second theorem, about `main`, has a [design](../resolver/resolver/DESIGN.md), but isn't started.
 
 That each part is proven doesn't say that they fit together. For example, `serve` proves that a reply is what `lookup` found, and `lookup` that each question ends in time. That each *client* gets a reply in time follows from neither alone.
 
@@ -43,13 +43,7 @@ Only the last changes what a user could notice. A million numbers a second would
 
 The theorem above ends at `Server`. The loop around it, about 990 lines in `resolver`, is only tested: it could still send a reply to the wrong client, or panic.
 
-**This can be proven too.** Rattle's contracts can speak of the list of all system calls that a program made. I tried it with a small program that sends UDP packets back. It is proven that each `sendto` answers an earlier `recvfrom`, with the same bytes and address, and Rattle carries this down to the executable. It refused three wrong versions: a shortened packet, another address, and one packet too many.
-
-So a second theorem could be about `main` itself: *after every system call of the program, all bytes that it sent are a reply to a client by points 1 to 3, a query by point 5, or a line of the log, and it never panics.*
-
-- The standard library's sockets promise nothing about system calls, so `resolver` would make those calls directly.
-- TCP is harder. Linux gives a closed connection's number to the next one, so the claim has to follow which connection a number means. Reads and writes also split the bytes anywhere. I haven't tried this.
-- In `main`, the label's meaning has to be fixed before the clock is read. So there it says "valid at some moment", and only the first theorem says at which moments.
+**This can be proven too.** Rattle's contracts can speak of the list of all system calls that a program made, and it carries them down to the executable. So a second theorem is planned, about `main` itself. Its [design](../resolver/resolver/DESIGN.md) says what it would say, and what a trial showed.
 
 ## What stays assumed
 
@@ -87,7 +81,7 @@ The [main README](../README.md#what-isnt-proven) has the whole list, with why an
 - **T7.** If a point turns out to be false or unprovable, work on it stops and the owner decides. It isn't weakened quietly.
 - **T8.** Afterwards, [one list in the main README](../README.md#what-isnt-proven) says all that isn't proven, for the whole program: each item with why, and whether a test covers it. The lists of the parts agree with it.
 
-**Changed while proving it**, and not approved yet:
+**Changed while proving it**, and approved on 26 December 2026:
 
 - **Point 7** said "the next check *with a report* starts a day later". That is false in one corner: a report, a check without a result a day later, then the calendar goes back by a few hours, then a check with a report. Now the point is about the next check of any kind, which is what the program ensures.
 - **Point 3** said "one question costs at most 60 checks". The theorem only sees that at most 60 are left. That this never grows is proven for each step, and each check in `Checker`.
@@ -100,6 +94,6 @@ Guesses, at the measured speed of 35 lines a minute with all checks:
 | | Lines of specifications and proofs | Hours |
 |---|---|---|
 | First theorem | 1,700 to 2,700 | 1 to 1.5 |
-| Second theorem, first stage, with new code for the sockets | 2,000 to 3,500 | 1 to 2 |
+| Second theorem, first stage, with new code for the sockets | 3,500 to 6,000, by its [design](../resolver/resolver/DESIGN.md) | 2 to 3 |
 | Second theorem, TCP | Unknown until the first stage is done | |
 | Reviews | | 0.5 |
