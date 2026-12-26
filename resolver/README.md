@@ -54,6 +54,7 @@ A `Cache` keeps items under keys in a `Store`. An item has its arrival, lifetime
 - **C8:** `add` changes nothing if there is higher data under the same key that is still valid. An answer for a type and a name that doesn't exist have different keys, so `answer` gives the highest of all that is valid.
 - **C9, C10:** adding a referral changes no answer, and adding an answer or a proof changes no referral.
 - **C11:** data keeps its label. Without CD, `answer` gives no records of bogus or unchecked data, and adding unchecked data changes nothing that it finds.
+- **Notes** that the resolver makes for itself are under keys of their own: no question finds them, and no answer changes them.
 
 Also, however long a cache was used, whatever it finds was added under the same key, and names have the same key exactly if they only differ in the case of letters.
 

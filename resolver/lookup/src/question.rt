@@ -11,14 +11,14 @@ use packet::{ending, is_same, labels, new_record, Message, Name, Record};
 use resolve::{code, said, special, Address, Reach, Said, Special};
 
 const A: u16 = 1;
+const NS: u16 = 2;
 const CNAME: u16 = 5;
 const AAAA: u16 = 28;
 const DS: u16 = 43;
-/// Types 0 and 65535 are reserved (RFC 6895, section 3.1), so the cache keeps notes under them. The first one tells that
-/// all servers of a zone failed.
-const ALL_SERVERS: u16 = 0;
+/// Sorts of notes in the cache. The first one tells that all servers of a zone failed.
+const ALL_FAILED: u16 = 0;
 /// The servers of a zone answered for this name, so no other zone starts there.
-const SAME_ZONE: u16 = 65_535;
+const SAME_ZONE: u16 = 1;
 /// How long to believe that, in seconds. If it changes, the servers just see one label more.
 const SAME_ZONE_LIFE: u32 = 3_600;
 
@@ -435,7 +435,7 @@ impl Question {
                 // Then nothing exists below it either (RFC 8020).
                 return self.finish_or_work(top, Outcome::MissingName { proofs }, settings, turn, memory);
             }
-            note_zone(&exchange.name, &top.zone, turn.moment.calendar, &mut memory.cache);
+            note(SAME_ZONE, &exchange.name, &top.zone, SAME_ZONE_LIFE, turn.moment.calendar, &mut memory.cache);
             top.known = exchange.labels;
             top.steps = top.steps.saturating_add(1);
             self.stack.push(top);
@@ -510,9 +510,6 @@ impl Question {
         ensures quiet { specs.GoesQuietly self.old self.new result }
     {
         let mut top = top;
-        if top.kind == ALL_SERVERS || top.kind == SAME_ZONE {
-            return self.finish(top, Outcome::Failure, settings);
-        }
         match special(top.name.bytes()) {
             Some(Special::Loopback) => return self.finish(top, Outcome::Loopback, settings),
             Some(Special::Missing) => {
@@ -580,7 +577,7 @@ impl Question {
             }
         }
         // Other data of the name may come from a zone that starts there. Then these servers don't get to see more.
-        if is_in_zone(&exchange.name, &top.zone, calendar, cache) {
+        if is_noted(SAME_ZONE, &exchange.name, &top.zone, calendar, cache) {
             top.known = exchange.labels;
             self.stack.push(top);
             return Step::Again;
@@ -658,10 +655,10 @@ impl Question {
         let mut top = top;
         let calendar = turn.moment.calendar;
         let can_retry = top.remembered && !top.retried && labels(top.zone.bytes()) > 0;
-        if !can_retry || memory.cache.answer(calendar, ALL_SERVERS, &top.zone, true).is_some() {
+        if !can_retry || is_noted(ALL_FAILED, &top.zone, &top.zone, calendar, &memory.cache) {
             return self.finish_failed(top, settings, turn, memory);
         }
-        memory.cache.add_failure(calendar, ALL_SERVERS, &top.zone, FAILURE_LIFE);
+        note(ALL_FAILED, &top.zone, &top.zone, FAILURE_LIFE, calendar, &mut memory.cache);
         self.close_all();
         let from = top.zone.above();
         enter_closest(&mut top, &from, self.asked.arrived, settings, &memory.cache);
@@ -929,17 +926,17 @@ impl Question {
     }
 }
 
-fn note_zone(name: &Name, zone: &Name, calendar: u64, cache: &mut Cache) {
-    if let Some(record) = new_record(zone.copy(), SAME_ZONE, SAME_ZONE_LIFE, &[]) {
+fn note(sort: u16, name: &Name, zone: &Name, seconds: u32, calendar: u64, cache: &mut Cache) {
+    if let Some(record) = new_record(zone.copy(), NS, seconds, &[0]) {
         let mut records = Vec::new();
         records.push(record);
-        cache.add(calendar, Label::Insecure, Nature::Records, SAME_ZONE, name, records, Vec::new());
+        cache.add_note(calendar, sort, name, records);
     }
 }
 
-/// Whether the servers of this zone, and not of one above or below it, answered for the name.
-fn is_in_zone(name: &Name, zone: &Name, calendar: u64, cache: &Cache) -> bool {
-    let Some(item) = cache.answer(calendar, SAME_ZONE, name, true) else {
+/// Whether there is such a note about this very zone, and not about one above or below it.
+fn is_noted(sort: u16, name: &Name, zone: &Name, calendar: u64, cache: &Cache) -> bool {
+    let Some(item) = cache.note(calendar, sort, name) else {
         return false;
     };
     match item.answers.first() {

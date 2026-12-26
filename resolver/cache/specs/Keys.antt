@@ -16,7 +16,7 @@ unfoldable pub plain : (space kind : ℕ) (name : List ℕ) → List ℕ
 plain space kind name = space ∷ (two_bytes kind ++ lower name)
 
 -- 0 is for what a name has of one type, 1 for names that don't exist, which goes for all types, 2 for data that wasn't
--- checked, and 3 for failures. Referrals have 4 and proofs 5.
+-- checked, and 3 for failures. Referrals have 4, proofs 5, and notes of the resolver 6.
 abbrev pub space_of : Label → Nature → ℕ
 space_of _ Failure = 3
 space_of Secure MissingName = 1
@@ -31,6 +31,9 @@ entry_key label nature kind name =
 
 unfoldable pub referral_key : (zone : List ℕ) → List ℕ
 referral_key zone = plain 4 0 zone
+
+unfoldable pub note_key : (sort : ℕ) (name : List ℕ) → List ℕ
+note_key sort name = plain 6 sort name
 
 -- ---- Proofs, in the order of names (RFC 4034, section 6.1)
 

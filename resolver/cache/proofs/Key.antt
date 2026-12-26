@@ -4,7 +4,7 @@ mod Key {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.cache.crate.needs {𝓁} as needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.cache.specs.Keys use
-    entry_key, escaped, first_label, labels_in, ordered, ordered_labels, plain, proof_key, referral_key
+    entry_key, escaped, first_label, labels_in, note_key, ordered, ordered_labels, plain, proof_key, referral_key
 from Rattle.packet.specs.Lemmas.Above use Goes, goes
 from Rattle.packet.specs.Tree use after_first
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
@@ -46,6 +46,10 @@ key-entry_key-returns known =
 pub key-referral_key-returns : needs.key-referral_key-returns-goal
 unfolding referral_key
 key-referral_key-returns known = known.plain.ensures.value
+
+pub key-note_key-returns : needs.key-note_key-returns-goal
+unfolding note_key
+key-note_key-returns known = known.plain.ensures.value
 
 pub key-proof_key-returns : needs.key-proof_key-returns-goal
 unfolding proof_key

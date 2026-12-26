@@ -638,20 +638,24 @@ func TestSilentServerGoesLast(t *testing.T) {
 	})
 }
 
-// The cache keeps notes of its own under two reserved types, which clients can't see.
+// Reserved types are asked like any other, before and after the cache made its
+// own notes about the same name.
 func TestReservedTypes(t *testing.T) {
 	works := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		if q.Question[0].Type != dnstest.TypeA {
+			return answers()(q)
+		}
 		return answers(q.Question[0].Name.String() + " 60 A 192.0.2.7")(q)
 	})
 	inLab(t, dnstest.ScenarioConfig{}, map[string]server{root: works}, func(l *lab) {
-		l.ask("a.test.", dnstest.TypeA)
-		for _, kind := range []uint16{0, 65535} {
-			if m, _ := l.ask("test.", kind); m.Rcode != dnstest.RcodeServFail || len(m.Answer) != 0 {
-				l.Errorf("type %d: %v", kind, m)
+		for range 2 {
+			for _, kind := range []uint16{0, 1, 65535} {
+				m, _ := l.ask("test.", kind)
+				if want := kind == dnstest.TypeA; m.Rcode != 0 || (len(m.Answer) == 1) != want {
+					l.Errorf("type %d: %v", kind, m)
+				}
 			}
-		}
-		if n := len(l.queries()); n != 2 {
-			l.Errorf("%d queries instead of 2", n)
+			l.ask("a.test.", dnstest.TypeA)
 		}
 	})
 }

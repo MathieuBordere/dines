@@ -5,7 +5,7 @@ from Rattle.packet.specs.Lemmas.Above use at_dropped
 from Rattle.cache.crate.proofs.Lifetimes use by_kind, by_label, lowest_each, lowest_low, minimum_each, minimum_low, not_bogus
 from Rattle.cache.specs.Cache use Finds, FindsBest, Holds, IsOutranked, Puts, aged, answer_keys, failing, shown, with_ttl
 from Rattle.cache.specs.Items use Item, Label, Nature, is_valid, item, rank
-from Rattle.cache.specs.Keys use entry_key, plain, proof_key, referral_key, space_of
+from Rattle.cache.specs.Keys use entry_key, note_key, plain, proof_key, referral_key, space_of
 from Rattle.cache.specs.Life use
     briefly, four_at, has_soa, lifetime, lowest, lowest_ttl, minimum_in, missing_life, record_life, ttl_of, until
 from Rattle.cache.specs.Store use Entry, HasAt, IsSound, Memory, entries
@@ -369,6 +369,22 @@ pub proof_is_no_answer : {before after : Memory} {from owner name : List ℕ} {i
 proof_is_no_answer {from} {owner} {name} {checking_disabled} {sort} {kind} {n} {key} puts there holds =
     let (space, _, below, is, _) = answer_space checking_disabled kind name n key there in
     others_untouched puts (λ same. no_proof {space = space} from owner sort (omega below) (sym is ∙ same)) holds
+
+-- A note changes no answer, and nothing that anyone says changes a note.
+pub note_is_no_answer : {before after : Memory} {about name : List ℕ} {it found : Item} {result checking_disabled : Bool}
+    {sort kind n : ℕ} {key : List ℕ} → Puts before after (note_key sort about) it result
+    → HasAt (answer_keys checking_disabled kind name) n key → Holds after key found → Holds before key found
+unfolding note_key
+note_is_no_answer {name} {checking_disabled} {kind} {n} {key} puts there holds =
+    let (space, _, below, is, _) = answer_space checking_disabled kind name n key there in
+    others_untouched puts (λ same. other_space {space = space} {other = 6} (omega below) (sym is ∙ same)) holds
+
+pub answer_is_no_note : {before after : Memory} {name about : List ℕ} {it found : Item} {result : Bool} {sort kind : ℕ}
+    (label : Label) (nature : Nature) → Puts before after (entry_key label nature kind name) it result
+    → Holds after (note_key sort about) found → Holds before (note_key sort about) found
+unfolding note_key entry_key
+answer_is_no_note label nature puts holds =
+    others_untouched puts (λ same. other_space {space = 6} {other = space_of label nature} (omega (entry_space label nature)) same) holds
 
 unchecked_space : (nature : Nature) → ¬ (nature ≡ Failure) → space_of Unchecked nature ≡ 2
 unchecked_space Records _ = refl

@@ -9,6 +9,7 @@ const UNCHECKED: u8 = 2;
 const FAILURES: u8 = 3;
 const REFERRALS: u8 = 4;
 const PROOFS: u8 = 5;
+const NOTES: u8 = 6;
 
 /// The key of what arrived for a name and a type.
 pub fn entry_key(label: Label, nature: Nature, kind: u16, name: &[u8]) -> Vec<u8>
@@ -39,6 +40,13 @@ pub fn referral_key(zone: &[u8]) -> Vec<u8>
     ensures { result ≡ specs.referral_key zone.now }
 {
     plain(REFERRALS, 0, zone)
+}
+
+/// The key of what the resolver noted itself about a name.
+pub fn note_key(sort: u16, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.note_key sort name.now }
+{
+    plain(NOTES, sort, name)
 }
 
 /// What the keys of all proofs of a zone and a type start with.

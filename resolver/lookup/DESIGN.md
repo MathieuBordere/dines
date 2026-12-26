@@ -34,7 +34,7 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 - Records that differ only in their TTL are given once (RFC 2181, section 5). Each is compared with the first 256, which bounds the work.
 - A question fails if what its aliases brought no longer fits in one message of 64 KB. Without this, a long chain with many signatures would fill the memory.
 - That the servers of a zone answered for a name in between is noted for an hour. Only this note saves asking them again, because other data of the name may come from a zone that starts there (R7).
-- Such notes are in the cache under the reserved types 0 and 65535. A question for one of these fails at once.
+- Such notes are in the cache under keys of their own, which no question can reach.
 - A question for type CNAME ends at the record that is made from a DNAME record (RFC 6672, section 3.1).
 - If a server has no IPv4 address that may be asked, its IPv6 address is looked up. An alias of a server's name isn't followed, because it may not have one (RFC 2181, section 10.3).
 - A question that has more to do goes on 1 ms later, not in the same moment. So calling `wake` until it gives `None` always ends.

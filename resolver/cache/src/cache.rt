@@ -1,7 +1,7 @@
 //! Answers, failures, referrals and proofs, for as long as the rules allow.
 
 use crate::item::{pack, unpack, Item, Label, Nature};
-use crate::key::{answer_keys, entry_key, proof_key, proof_prefix, referral_key};
+use crate::key::{answer_keys, entry_key, note_key, proof_key, proof_prefix, referral_key};
 use crate::life::{briefly, lifetime};
 use crate::store::Store;
 use packet::{after_first, Name, Record};
@@ -88,6 +88,37 @@ impl Cache {
             answers: servers,
             authority: addresses,
         })
+    }
+
+    /// Remembers something that the resolver found out about a name, and not what anyone said. No question finds it.
+    pub fn add_note(&mut self, now: u64, sort: u16, name: &Name, records: Vec<Record>) -> bool
+        ensures puts {
+            specs.Puts self.old self.new (specs.note_key sort name.now)
+                (specs.arriving now types.Insecure types.Records records []) result
+        }
+        ensures memory { specs.SameSize self.old self.new }
+    {
+        let authority = Vec::new();
+        let lifetime = lifetime(now, Label::Insecure, Nature::Records, &records, &authority);
+        self.put(&note_key(sort, name.bytes()), Item {
+            arrived: now,
+            lifetime,
+            label: Label::Insecure,
+            nature: Nature::Records,
+            answers: records,
+            authority,
+        })
+    }
+
+    pub fn note(&self, now: u64, sort: u16, name: &Name) -> Option<Item>
+        ensures {
+            elim result [
+                | None ↦ specs.FindsNone self.now now (specs.note_key sort name.now)
+                | Some it ↦ specs.Finds self.now now (specs.note_key sort name.now) it
+            ]
+        }
+    {
+        self.look(now, &note_key(sort, name.bytes()))
     }
 
     /// Remembers a validated NSEC or NSEC3 record with its signatures.
