@@ -1,0 +1,118 @@
+//! Numbers, digests and keys in text.
+
+/// A decimal number up to `most`.
+pub fn number(text: &[u8], most: u64) -> Option<u64>
+    requires { most < 2 ^ 48 }
+    ensures { (found : ℕ) → result ≡ Some found → (specs.number text.now ≡ Some found) × (found ≤ most) }
+{
+    if text.is_empty() {
+        return None;
+    }
+    let mut value = 0;
+    for &byte in text {
+        if byte < b'0' || byte > b'9' {
+            return None;
+        }
+        value = value * 10 + (byte - b'0') as u64;
+        if value > most {
+            return None;
+        }
+    }
+    Some(value)
+}
+
+/// The bytes that these words write as pairs of hexadecimal digits.
+pub fn from_hex(words: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut half = None;
+    for word in words {
+        for &byte in word {
+            let digit = hex_digit(byte)?;
+            match half {
+                None => half = Some(digit),
+                Some(high) => {
+                    out.push((high << 4) | digit);
+                    half = None;
+                }
+            }
+        }
+    }
+    match half {
+        None => Some(out),
+        Some(_) => None,
+    }
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// The bytes that these words write in base64 (RFC 4648, section 4). The padding may be missing.
+pub fn from_base64(words: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    // Four digits of 6 bits make three bytes.
+    let mut last = 0;
+    let mut place = Place::First;
+    let mut is_over = false;
+    for word in words {
+        for &byte in word {
+            if byte == b'=' {
+                is_over = true;
+                continue;
+            }
+            let digit = base64_digit(byte)?;
+            if is_over {
+                return None;
+            }
+            place = match place {
+                Place::First => Place::Second,
+                Place::Second => {
+                    out.push((last << 2) | (digit >> 4));
+                    Place::Third
+                }
+                Place::Third => {
+                    out.push((last << 4) | (digit >> 2));
+                    Place::Fourth
+                }
+                Place::Fourth => {
+                    out.push((last << 6) | digit);
+                    Place::First
+                }
+            };
+            last = digit;
+        }
+    }
+    // One digit alone says nothing. If the last one has bits that belong to no byte and aren't 0, the key was cut off.
+    let is_whole = match place {
+        Place::First => true,
+        Place::Second => false,
+        Place::Third => last & 15 == 0,
+        Place::Fourth => last & 3 == 0,
+    };
+    if is_whole { Some(out) } else { None }
+}
+
+/// Where the next digit goes.
+#[derive(Clone, Copy)]
+enum Place {
+    First,
+    Second,
+    Third,
+    Fourth,
+}
+
+fn base64_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}

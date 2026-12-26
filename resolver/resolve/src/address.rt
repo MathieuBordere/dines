@@ -33,7 +33,7 @@ impl Address {
     }
 
     /// Whether the first `bits` bits are those of `start`.
-    fn is_in(self, start: u128, bits: u32) -> bool
+    pub fn is_in(self, start: u128, bits: u32) -> bool
         requires { (1 ≤ bits) × (bits ≤ 128) }
         ensures { result ≡ specs.is_in self (start, bits) }
     {

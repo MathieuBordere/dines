@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Text {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.config.crate.needs {𝓁} as needs
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from std.List use append-nil, append_assoc
+
+pub text-lines-loop-byte-preserved : needs.text-lines-loop-byte-preserved-goal
+unfolding if◌then◌else◌
+text-lines-loop-byte-preserved known = grind (append_assoc, append-nil)
+
+pub text-words-loop-byte-preserved : needs.text-words-loop-byte-preserved-goal
+unfolding if◌then◌else◌
+text-words-loop-byte-preserved known = grind (append_assoc, append-nil)
+
+pub text-words-returns : needs.text-words-returns-goal
+unfolding if◌then◌else◌
+text-words-returns known = grind (append_assoc, append-nil)
+
+pub number-number-loop-byte-preserved : needs.number-number-loop-byte-preserved-goal
+unfolding if◌then◌else◌
+number-number-loop-byte-preserved known = grind_qf

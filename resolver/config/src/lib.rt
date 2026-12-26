@@ -1,0 +1,15 @@
+//! Reads the configuration: O1 of `docs/RULES.md`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod anchor;
+mod collected;
+mod entry;
+mod network;
+mod number;
+mod owner;
+mod text;
+
+pub use collected::{read, Config, Mistake};
+pub use network::Network;

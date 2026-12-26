@@ -25,6 +25,9 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `crypto` | Checks RSA, ECDSA and Ed25519 signatures and makes digests, by the rules K1 to K6 |
 | `cryptoshow` | Prints what `crypto` makes of keys and signatures, for the next one |
 | `cryptotest` | Go program that tests `crypto` |
+| `config` | Reads the configuration, by [the design of the program](serve/DESIGN.md) |
+| `configshow` | Prints what `config` makes of a text, for the next one |
+| `configtest` | Go program that tests `config` |
 
 ## Packets
 
@@ -213,6 +216,14 @@ It rests on the settings that the program started with, and on the calendar time
 
 For Ed25519, *k* isn't reduced modulo the order, as in RFC 8032 (section 5.1.7). Go reduces it, so the two can differ for keys with a part of small order. No honest signer makes those.
 
+## Configuration
+
+**Proven:** `read` never panics, whatever the text (O1). If it gives a configuration, then every line is empty, a comment or a known setting, and the settings are exactly those of the lines, or the usual value where none sets it. That goes for who may ask, the root servers, the address to listen on, every switch, and the size of the cache, with the text of addresses as Rattle's library defines it. `holds` tells exactly whether a network has a client: an IPv4 client is only in a network of IPv4, however either is written (N1). The proofs have no axioms.
+
+**Not proven:** that trust anchors and domains say what their text says. For an anchor only its type and class are proven. Neither is that a right text is accepted, that a repeated setting is refused, or that the reason and line of a mistake are right. Rattle's library doesn't promise that its reader for addresses ends, so nor does `read`.
+
+**Tested:** `configtest` compares with the reader of the frozen tests: on the configurations of all scenarios, on random ones, and on random ones with damage. It lists the few points where ours is stricter. It also has a case for each kind of mistake.
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
@@ -226,5 +237,6 @@ go run ./cachetest bazel-bin/cacheshow/cacheshow
 go run ./replytest bazel-bin/replyshow/replyshow
 go run ./dnssectest bazel-bin/dnssecshow/dnssecshow
 go run ./cryptotest -wycheproof bazel-bin/cryptoshow/cryptoshow
+go run ./configtest bazel-bin/configshow/configshow
 go test ./lookuptest -show $PWD/bazel-bin/lookupshow/lookupshow
 ```

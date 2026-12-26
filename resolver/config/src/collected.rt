@@ -1,0 +1,243 @@
+//! The whole configuration.
+
+use crate::entry::{entry, Entry};
+use crate::network::Network;
+use crate::text::lines;
+use packet::{Name, Record};
+use resolve::{Address, Reach};
+use std::net::SocketAddr;
+
+/// What the cache may use if the configuration doesn't say it.
+const USUAL_CACHE: usize = 32 << 20;
+
+#[derive(Drop)]
+pub struct Config {
+    pub listen: SocketAddr,
+    pub allow: Vec<Network>,
+    pub validation: dnssec::Settings,
+    pub reach: Reach,
+    pub minimise: bool,
+    pub cache_bytes: usize,
+}
+
+/// `line` is 0 if something is missing.
+#[derive(Clone, Copy)]
+pub struct Mistake {
+    pub line: usize,
+    pub why: &'static str,
+}
+
+#[partial]
+#[never_panics]
+pub fn read(text: &[u8]) -> Result<Config, Mistake>
+    ensures {
+        (it : _) → result ≡ Ok it
+        → (entries : List types.entry-Entry) × specs.AreRead (specs.lines text.now) entries × specs.IsMade entries it
+    }
+{
+    let entries = entries(&lines(text))?;
+    match collected(&entries) {
+        Ok(config) => Ok(config),
+        Err(why) => Err(Mistake { line: 0, why }),
+    }
+}
+
+#[partial]
+#[never_panics]
+fn entries(lines: &[Vec<u8>]) -> Result<Vec<Entry>, Mistake>
+    ensures { (it : _) → result ≡ Ok it → specs.AreRead lines.now it }
+{
+    let mut out = Vec::new();
+    for i in 0..lines.len() {
+        match entry(&lines[i]) {
+            Err(why) => return Err(Mistake { line: i + 1, why }),
+            Ok(None) => {}
+            Ok(Some(found)) => {
+                if has_sort(&out, sort(&found)) {
+                    return Err(Mistake { line: i + 1, why: "this setting occurs twice" });
+                }
+                out.push(found);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A number for each setting that may occur once, and `None` for the others.
+fn sort(entry: &Entry) -> Option<u8>
+    ensures { result ≡ specs.sort entry.now }
+{
+    match entry {
+        Entry::Allow(_) | Entry::RootServer(_) | Entry::TrustAnchor(_) | Entry::InsecureDomain(_) => None,
+        Entry::Listen(_) => Some(0),
+        Entry::PrivateServers(_) => Some(1),
+        Entry::Sha1(_) => Some(2),
+        Entry::Four(_) => Some(3),
+        Entry::Six(_) => Some(4),
+        Entry::Minimise(_) => Some(5),
+        Entry::CacheBytes(_) => Some(6),
+    }
+}
+
+fn has_sort(entries: &[Entry], wanted: Option<u8>) -> bool {
+    let Some(wanted) = wanted else {
+        return false;
+    };
+    for entry in entries {
+        if let Some(sort) = sort(entry) {
+            if sort == wanted {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn collected(entries: &[Entry]) -> Result<Config, &'static str>
+    ensures { (it : _) → result ≡ Ok it → specs.IsMade entries.now it }
+{
+    let Some(listen) = listen_in(entries) else {
+        return Err("no address to listen on");
+    };
+    let roots = roots_in(entries);
+    if roots.is_empty() {
+        return Err("no root server");
+    }
+    Ok(Config {
+        listen,
+        allow: networks_in(entries),
+        validation: dnssec::Settings {
+            anchors: anchors_in(entries),
+            insecure: domains_in(entries),
+            sha1: sha1_in(entries),
+        },
+        reach: Reach { roots, private: private_in(entries), four: four_in(entries), six: six_in(entries) },
+        minimise: minimise_in(entries),
+        cache_bytes: size_in(entries),
+    })
+}
+
+fn listen_in(entries: &[Entry]) -> Option<SocketAddr>
+    ensures { result ≡ specs.listen_in entries.now }
+{
+    for entry in entries {
+        if let Entry::Listen(it) = entry {
+            return Some(*it);
+        }
+    }
+    None
+}
+
+fn networks_in(entries: &[Entry]) -> Vec<Network>
+    ensures { result ≡ specs.networks_in entries.now }
+{
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Entry::Allow(it) = entry {
+            out.push(*it);
+        }
+    }
+    out
+}
+
+fn roots_in(entries: &[Entry]) -> Vec<Address>
+    ensures { result ≡ specs.roots_in entries.now }
+{
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Entry::RootServer(it) = entry {
+            out.push(*it);
+        }
+    }
+    out
+}
+
+fn anchors_in(entries: &[Entry]) -> Vec<Record>
+    ensures { result ≡ specs.anchors_in entries.now }
+{
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Entry::TrustAnchor(it) = entry {
+            out.push(it.copy());
+        }
+    }
+    out
+}
+
+fn domains_in(entries: &[Entry]) -> Vec<Name>
+    ensures { result ≡ specs.domains_in entries.now }
+{
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Entry::InsecureDomain(it) = entry {
+            out.push(it.copy());
+        }
+    }
+    out
+}
+
+fn private_in(entries: &[Entry]) -> bool
+    ensures { result ≡ specs.private_in entries.now }
+{
+    for entry in entries {
+        if let Entry::PrivateServers(it) = entry {
+            return *it;
+        }
+    }
+    false
+}
+
+fn sha1_in(entries: &[Entry]) -> bool
+    ensures { result ≡ specs.sha1_in entries.now }
+{
+    for entry in entries {
+        if let Entry::Sha1(it) = entry {
+            return *it;
+        }
+    }
+    false
+}
+
+fn four_in(entries: &[Entry]) -> bool
+    ensures { result ≡ specs.four_in entries.now }
+{
+    for entry in entries {
+        if let Entry::Four(it) = entry {
+            return *it;
+        }
+    }
+    true
+}
+
+fn six_in(entries: &[Entry]) -> bool
+    ensures { result ≡ specs.six_in entries.now }
+{
+    for entry in entries {
+        if let Entry::Six(it) = entry {
+            return *it;
+        }
+    }
+    true
+}
+
+fn minimise_in(entries: &[Entry]) -> bool
+    ensures { result ≡ specs.minimise_in entries.now }
+{
+    for entry in entries {
+        if let Entry::Minimise(it) = entry {
+            return *it;
+        }
+    }
+    true
+}
+
+fn size_in(entries: &[Entry]) -> usize
+    ensures { result ≡ specs.size_in entries.now }
+{
+    for entry in entries {
+        if let Entry::CacheBytes(it) = entry {
+            return *it;
+        }
+    }
+    USUAL_CACHE
+}

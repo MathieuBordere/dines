@@ -1,0 +1,42 @@
+-- Which clients may ask: N1.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌^◌
+from Rattle.config.specs.Text use number
+from Rattle.config.types use network-Network as Network
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌, ◌==◌
+from Rattle.resolve.specs.Addresses use is_four, is_in
+from Rattle.resolve.types use address-Address as Address
+from Rattle.std.specs.System.Net use IsIp
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- IPv4 addresses are on the left. a.b.c.d is kept as ::ffff:a.b.c.d.
+abbrev pub address_of : ℕ ⊎ ℕ → Address
+address_of (inl four) = record { number = 0xffff * 2 ^ 32 + four; }
+address_of (inr six) = record { number = six; }
+
+abbrev pub network : (ip : ℕ ⊎ ℕ) (bits : ℕ) → Option Network
+network (inl four) bits =
+    if bits ≤? 32 then some (record { start = address_of (inl four); bits = 96 + bits; }) else none
+network (inr six) bits = if bits ≤? 128 then some (record { start = address_of (inr six); bits = bits; }) else none
+
+abbrev pub is_four_network : Network → Bool
+is_four_network it = is_four it.start && 96 ≤? it.bits
+
+abbrev pub same : Bool → Bool → Bool
+same true other = other
+same false other = not other
+
+-- An IPv4 client is only in a network of IPv4, however either is written.
+abbrev pub holds : Network → Address → Bool
+holds it address =
+    same (is_four address) (is_four_network it) && (it.bits == 0 || is_in address (it.start.number, it.bits))
+
+-- `ADDRESS/BITS`
+abbrev pub IsNetwork : (text : List ℕ) → Network → Type 0
+IsNetwork text it =
+    (before after : List ℕ) × (ip : ℕ ⊎ ℕ) × (bits : ℕ)
+    × (text ≡ before ++ 47 ∷ after) × IsIp before ip × (number after ≡ some bits) × (network ip bits ≡ some it)

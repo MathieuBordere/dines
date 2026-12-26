@@ -1,0 +1,86 @@
+//! Lines and words.
+
+const NEWLINE: u8 = 10;
+const HASH: u8 = b'#';
+
+pub fn lines(text: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.lines text.now }
+{
+    let mut out = Vec::new();
+    let mut line = Vec::new();
+    for &byte in text {
+        if byte == NEWLINE {
+            out.push(line);
+            line = Vec::new();
+        } else {
+            line.push(byte);
+        }
+    }
+    out.push(line);
+    out
+}
+
+/// What is between the spaces.
+pub fn words(line: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.words line.now }
+{
+    let mut out = Vec::new();
+    let mut word = Vec::new();
+    for &byte in line {
+        if !is_space(byte) {
+            word.push(byte);
+        } else if !word.is_empty() {
+            out.push(word);
+            word = Vec::new();
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+fn is_space(byte: u8) -> bool
+    ensures { result ≡ specs.is_space byte }
+{
+    byte == b' ' || byte == b'\t' || byte == b'\r'
+}
+
+/// Whether a line with these words says nothing.
+pub fn is_idle(words: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.is_idle words.now }
+{
+    if words.is_empty() {
+        return true;
+    }
+    let first = &words[0];
+    !first.is_empty() && first[0] == HASH
+}
+
+/// Words as in a zone file. Brackets only join lines there, and a comment starts with a semicolon. A backslash keeps
+/// the next byte from having such a meaning.
+pub fn zone_words(line: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut word = Vec::new();
+    let mut is_escaped = false;
+    for &byte in line {
+        if is_escaped {
+            word.push(byte);
+            is_escaped = false;
+        } else if byte == b';' {
+            break;
+        } else if is_space(byte) || byte == b'(' || byte == b')' {
+            if !word.is_empty() {
+                out.push(word);
+                word = Vec::new();
+            }
+        } else {
+            is_escaped = byte == b'\\';
+            word.push(byte);
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}

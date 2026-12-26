@@ -1,0 +1,143 @@
+//! Trust anchors, as DS or DNSKEY records in the form of a zone file.
+
+use crate::number::{from_base64, from_hex, number};
+use crate::owner::owner;
+use packet::{new_record, Record};
+
+const DS: u16 = 43;
+const DNSKEY: u16 = 48;
+const ZONE_KEY: u16 = 0x100;
+const REVOKED: u16 = 0x80;
+/// The most that a record can hold.
+const MOST_DATA: usize = 65535;
+
+/// Reads the words `trust-anchor NAME [TTL] [IN] TYPE DATA`. DNSKEY records that can't be the key of a zone are
+/// refused, unless only their algorithm is unknown.
+pub fn anchor(words: &[Vec<u8>]) -> Option<Record>
+    ensures { (it : _) → result ≡ Some it → (it.class ≡ 1) × ((it.kind ≡ 43) ⊎ (it.kind ≡ 48)) }
+{
+    if words.len() < 2 {
+        return None;
+    }
+    let owner = owner(&words[1])?;
+    let mut at = 2;
+    while at < words.len() && (is_ttl(&words[at]) || is_word(&words[at], b"IN")) {
+        at += 1;
+    }
+    if at == words.len() {
+        return None;
+    }
+    let kind = &words[at];
+    let rest = &words[at + 1..];
+    if is_word(kind, b"DS") {
+        return new_record(owner, DS, 0, &digest(rest)?);
+    }
+    if is_word(kind, b"DNSKEY") {
+        return new_record(owner, DNSKEY, 0, &key(rest)?);
+    }
+    None
+}
+
+/// The data of a DS record: `TAG ALGORITHM DIGEST-TYPE DIGEST`. The frozen tests want a digest of the wrong length to
+/// be accepted. It fits no key, so nothing is secure with it.
+fn digest(words: &[Vec<u8>]) -> Option<Vec<u8>> {
+    if words.len() < 4 {
+        return None;
+    }
+    let tag = (number(&words[0], 0xffff)? as u16).to_be_bytes();
+    let algorithm = algorithm(&words[1])?;
+    let kind = number(&words[2], 0xff)? as u8;
+    let digest = from_hex(&words[3..])?;
+    if digest.is_empty() {
+        return None;
+    }
+    joined([tag[0], tag[1], algorithm, kind], &digest)
+}
+
+/// The data of a DNSKEY record: `FLAGS PROTOCOL ALGORITHM KEY`.
+fn key(words: &[Vec<u8>]) -> Option<Vec<u8>> {
+    if words.len() < 4 {
+        return None;
+    }
+    let flags = number(&words[0], 0xffff)? as u16;
+    let protocol = number(&words[1], 0xff)? as u8;
+    let algorithm = algorithm(&words[2])?;
+    let key = from_base64(&words[3..])?;
+    let is_right = match algorithm {
+        5 | 7 | 8 | 10 => is_rsa(&key),
+        13 => key.len() == 64,
+        14 => key.len() == 96,
+        15 => key.len() == 32,
+        _ => !key.is_empty(),
+    };
+    if !is_right || protocol != 3 || flags & ZONE_KEY == 0 || flags & REVOKED != 0 {
+        return None;
+    }
+    let flags = flags.to_be_bytes();
+    joined([flags[0], flags[1], protocol, algorithm], &key)
+}
+
+fn joined(start: [u8; 4], rest: &[u8]) -> Option<Vec<u8>> {
+    if rest.len() > MOST_DATA - 4 {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(&start);
+    out.extend_from_slice(rest);
+    Some(out)
+}
+
+/// Whether the sizes of the exponent and the modulus are ones that `crypto` takes (RFC 3110).
+fn is_rsa(key: &[u8]) -> bool {
+    let Some((size, rest)) = key.split_first() else {
+        return false;
+    };
+    let size = *size as usize;
+    size >= 1 && size <= 5 && rest.len() >= size + 64 && rest.len() <= size + 512
+}
+
+/// As a number, or with its name from the registry of IANA.
+fn algorithm(word: &[u8]) -> Option<u8> {
+    let names: [(&[u8], u8); 11] = [
+        (b"RSAMD5", 1),
+        (b"DSA", 3),
+        (b"RSASHA1", 5),
+        (b"DSA-NSEC3-SHA1", 6),
+        (b"RSASHA1-NSEC3-SHA1", 7),
+        (b"RSASHA256", 8),
+        (b"RSASHA512", 10),
+        (b"ECDSAP256SHA256", 13),
+        (b"ECDSAP384SHA384", 14),
+        (b"ED25519", 15),
+        (b"ED448", 16),
+    ];
+    for i in 0..names.len() {
+        let (name, value) = names[i];
+        if is_word(word, name) {
+            return Some(value);
+        }
+    }
+    Some(number(word, 0xff)? as u8)
+}
+
+/// A number, or some with units, as in `1d12h`. Trust anchors don't age, so its value doesn't matter.
+fn is_ttl(word: &[u8]) -> bool {
+    let mut had_digit = false;
+    for i in 0..word.len() {
+        match word[i] {
+            b'0'..=b'9' => had_digit = true,
+            b's' | b'm' | b'h' | b'd' | b'w' | b'S' | b'M' | b'H' | b'D' | b'W' => {
+                if !had_digit {
+                    return false;
+                }
+                had_digit = i + 1 == word.len();
+            }
+            _ => return false,
+        }
+    }
+    had_digit
+}
+
+fn is_word(word: &[u8], other: &[u8]) -> bool {
+    word.eq_ignore_ascii_case(other)
+}

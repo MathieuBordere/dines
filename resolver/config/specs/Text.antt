@@ -1,0 +1,46 @@
+-- Lines, words and numbers.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub lines_from : (line rest : List ℕ) → List (List ℕ)
+lines_from line [] = [ line ]
+lines_from line (byte ∷ rest) =
+    if byte == 10 then line ∷ lines_from [] rest else lines_from (line ++ [ byte ]) rest
+
+abbrev pub lines : (text : List ℕ) → List (List ℕ)
+lines = lines_from []
+
+abbrev pub is_space : ℕ → Bool
+is_space byte = byte == 32 || byte == 9 || byte == 13
+
+-- A word, unless it is empty.
+abbrev pub ended : (word : List ℕ) → List (List ℕ)
+ended [] = []
+ended (first ∷ rest) = [ first ∷ rest ]
+
+abbrev pub words_from : (word rest : List ℕ) → List (List ℕ)
+words_from word [] = ended word
+words_from word (byte ∷ rest) =
+    if is_space byte then ended word ++ words_from [] rest else words_from (word ++ [ byte ]) rest
+
+abbrev pub words : (line : List ℕ) → List (List ℕ)
+words = words_from []
+
+-- A comment starts with `#`.
+abbrev pub is_idle : (words : List (List ℕ)) → Bool
+is_idle [] = true
+is_idle ([] ∷ _) = false
+is_idle ((first ∷ _) ∷ _) = first == 35
+
+abbrev pub number_from : (value : ℕ) → List ℕ → Option ℕ
+number_from value [] = some value
+number_from value (byte ∷ rest) =
+    if byte <? 48 || 57 <? byte then none else number_from (value * 10 + (byte - 48)) rest
+
+abbrev pub number : List ℕ → Option ℕ
+number [] = none
+number (first ∷ rest) = number_from 0 (first ∷ rest)

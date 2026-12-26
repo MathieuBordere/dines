@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Networks {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.config.crate.needs {𝓁} as needs
+from Rattle.packet.specs.Reader use if◌then◌else◌
+
+pub network-impl-Network-new-returns-then-bits : needs.network-impl-Network-new-returns-then-bits-goal
+unfolding if◌then◌else◌
+network-impl-Network-new-returns-then-bits known = grind_qf
+
+pub network-impl-Network-new-returns-then-bits-gt128 : needs.network-impl-Network-new-returns-then-bits-gt128-goal
+unfolding if◌then◌else◌
+network-impl-Network-new-returns-then-bits-gt128 known = grind_qf
+
+pub network-impl-Network-new-returns : needs.network-impl-Network-new-returns-goal
+unfolding if◌then◌else◌
+network-impl-Network-new-returns known = grind_qf

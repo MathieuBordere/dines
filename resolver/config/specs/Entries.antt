@@ -1,0 +1,144 @@
+-- What a configuration means.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.config.specs.Networks use IsNetwork, address_of
+from Rattle.config.specs.Text use is_idle, number, words
+from Rattle.config.types use
+    Allow, CacheBytes, Four, InsecureDomain, Listen, Minimise, PrivateServers, RootServer, Sha1, Six, TrustAnchor,
+    collected-Config as Config, entry-ALLOW as ALLOW, entry-ALLOW_PRIVATE_SERVERS as ALLOW_PRIVATE_SERVERS,
+    entry-CACHE_BYTES as CACHE_BYTES, entry-INSECURE_DOMAIN as INSECURE_DOMAIN, entry-IPV4 as IPV4,
+    entry-IPV6 as IPV6, entry-LISTEN as LISTEN, entry-NO as NO, entry-QNAME_MINIMISATION as QNAME_MINIMISATION,
+    entry-ROOT_SERVER as ROOT_SERVER, entry-SHA1_SIGNATURES as SHA1_SIGNATURES, entry-TRUST_ANCHOR as TRUST_ANCHOR,
+    entry-YES as YES, entry-Entry as Entry, network-Network as Network
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.packet.specs.Messages use Record
+from Rattle.resolve.types use address-Address as Address
+from Rattle.std.specs.System.Net use IsIp, IsSocket, SocketV4, SocketV6
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub switched : Bool → List ℕ
+switched true = YES
+switched false = NO
+
+-- What a key and its value say. The text of trust anchors and domains is left to the tests.
+abbrev pub Means : (key value : List ℕ) → Entry → Type 0
+Means key value (Listen socket) = (key ≡ LISTEN) × IsSocket value socket
+Means key value (Allow network) = (key ≡ ALLOW) × IsNetwork value network
+Means key value (RootServer address) = (key ≡ ROOT_SERVER) × (ip : ℕ ⊎ ℕ) × IsIp value ip × (address ≡ address_of ip)
+Means key _ (TrustAnchor it) = (key ≡ TRUST_ANCHOR) × (it.class ≡ 1) × ((it.kind ≡ 43) ⊎ (it.kind ≡ 48))
+Means key _ (InsecureDomain _) = key ≡ INSECURE_DOMAIN
+Means key value (PrivateServers on) = (key ≡ ALLOW_PRIVATE_SERVERS) × (value ≡ switched on)
+Means key value (Sha1 on) = (key ≡ SHA1_SIGNATURES) × (value ≡ switched on)
+Means key value (Four on) = (key ≡ IPV4) × (value ≡ switched on)
+Means key value (Six on) = (key ≡ IPV6) × (value ≡ switched on)
+Means key value (Minimise on) = (key ≡ QNAME_MINIMISATION) × (value ≡ switched on)
+Means key value (CacheBytes size) =
+    (key ≡ CACHE_BYTES) × (number value ≡ some size) × (2 ^ 20 ≤ size) × (size ≤ 2 ^ 32)
+
+abbrev pub Says : (line : List ℕ) → Entry → Type 0
+Says line it =
+    (is_idle (words line) ≡ false) × (key value : List ℕ) × HasAt (words line) 0 key × Means key value it
+    × ((key ≡ TRUST_ANCHOR) ⊎ (words line ≡ [ key, value ]))
+
+abbrev pub IsRead : {Error : Type 0} (line : List ℕ) → Result (Option Entry) Error → Type 0
+IsRead _ (Err _) = Unit
+IsRead line (Ok none) = is_idle (words line) ≡ true
+IsRead line (Ok (some it)) = Says line it
+
+-- Nothing else has an entry.
+abbrev pub HaveLines : (lines : List (List ℕ)) → List Entry → Type 0
+HaveLines lines entries =
+    (n : ℕ) (it : Entry) → HasAt entries n it → (at : ℕ) × (line : List ℕ) × HasAt lines at line × Says line it
+
+-- Each of the first lines that isn't idle has an entry.
+abbrev pub HaveEntries : (count : ℕ) (lines : List (List ℕ)) → List Entry → Type 0
+HaveEntries count lines entries =
+    (at : ℕ) (line : List ℕ) → at < count → HasAt lines at line → is_idle (words line) ≡ false
+    → (n : ℕ) × (it : Entry) × HasAt entries n it × Says line it
+
+abbrev pub AreRead : (lines : List (List ℕ)) → List Entry → Type 0
+AreRead lines entries = HaveLines lines entries × HaveEntries (length lines) lines entries
+
+-- One that may only occur once has a number.
+abbrev pub sort : Entry → Option ℕ
+sort (Allow _) = none
+sort (RootServer _) = none
+sort (TrustAnchor _) = none
+sort (InsecureDomain _) = none
+sort (Listen _) = some 0
+sort (PrivateServers _) = some 1
+sort (Sha1 _) = some 2
+sort (Four _) = some 3
+sort (Six _) = some 4
+sort (Minimise _) = some 5
+sort (CacheBytes _) = some 6
+
+abbrev pub listen_in : List Entry → Option (SocketV4 ⊎ SocketV6)
+listen_in [] = none
+listen_in (Listen it ∷ _) = some it
+listen_in (_ ∷ rest) = listen_in rest
+
+abbrev pub networks_in : List Entry → List Network
+networks_in [] = []
+networks_in (Allow it ∷ rest) = it ∷ networks_in rest
+networks_in (_ ∷ rest) = networks_in rest
+
+abbrev pub roots_in : List Entry → List Address
+roots_in [] = []
+roots_in (RootServer it ∷ rest) = it ∷ roots_in rest
+roots_in (_ ∷ rest) = roots_in rest
+
+abbrev pub anchors_in : List Entry → List Record
+anchors_in [] = []
+anchors_in (TrustAnchor it ∷ rest) = it ∷ anchors_in rest
+anchors_in (_ ∷ rest) = anchors_in rest
+
+abbrev pub domains_in : List Entry → List (List ℕ)
+domains_in [] = []
+domains_in (InsecureDomain it ∷ rest) = it ∷ domains_in rest
+domains_in (_ ∷ rest) = domains_in rest
+
+abbrev pub private_in : List Entry → Bool
+private_in [] = false
+private_in (PrivateServers it ∷ _) = it
+private_in (_ ∷ rest) = private_in rest
+
+abbrev pub sha1_in : List Entry → Bool
+sha1_in [] = false
+sha1_in (Sha1 it ∷ _) = it
+sha1_in (_ ∷ rest) = sha1_in rest
+
+abbrev pub four_in : List Entry → Bool
+four_in [] = true
+four_in (Four it ∷ _) = it
+four_in (_ ∷ rest) = four_in rest
+
+abbrev pub six_in : List Entry → Bool
+six_in [] = true
+six_in (Six it ∷ _) = it
+six_in (_ ∷ rest) = six_in rest
+
+abbrev pub minimise_in : List Entry → Bool
+minimise_in [] = true
+minimise_in (Minimise it ∷ _) = it
+minimise_in (_ ∷ rest) = minimise_in rest
+
+abbrev pub size_in : List Entry → ℕ
+size_in [] = 32 * 2 ^ 20
+size_in (CacheBytes it ∷ _) = it
+size_in (_ ∷ rest) = size_in rest
+
+abbrev pub IsMade : List Entry → Config → Type 0
+IsMade entries it =
+    (listen_in entries ≡ some it.listen) × (it.allow ≡ networks_in entries)
+    × (it.validation ≡ record { anchors = anchors_in entries; insecure = domains_in entries; sha1 = sha1_in entries; })
+    × (it.reach ≡ record {
+        roots = roots_in entries; private = private_in entries; four = four_in entries; six = six_in entries;
+      })
+    × (it.minimise ≡ minimise_in entries) × (it.cache_bytes ≡ size_in entries)

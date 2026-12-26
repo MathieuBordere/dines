@@ -1,0 +1,9 @@
+-- What the configuration means: O1 of `docs/RULES.md`.
+pub mod Text
+pub mod Networks
+pub mod Entries
+pub from Rattle.core.specs.Sequences.Slice use HasAt
+pub from Rattle.std.specs.System.Net use IsIp, IsSocket
+pub from Text use *
+pub from Networks use *
+pub from Entries use *

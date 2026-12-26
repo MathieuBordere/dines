@@ -1,0 +1,128 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Entries {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.config.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Rattle.config.specs.Entries use HaveEntries, HaveLines, IsRead, Says
+from Rattle.config.specs.Text use is_idle, words
+from Rattle.config.types use entry-Entry as Entry
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Sequences.Slice use HasAt
+from RattleGenerated.Prelude use Ok
+from RattleLanguage.Target use address_space
+from native.List use drop, get_elem?, length, length-append, take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  two_are : (list : List A) (one two : A) → length list ≡ 2 → HasAt list 0 one → HasAt list 1 two → list ≡ [ one, two ]
+  two_are [] _ _ size _ _ = absurd (omega only size)
+  two_are (_ ∷ []) _ _ size _ _ = absurd (omega only size)
+  two_are (_ ∷ _ ∷ _ ∷ _) _ _ size _ _ = absurd (omega only size)
+  two_are (_ ∷ _ ∷ []) _ _ _ first second = cc only (first, second)
+
+  split_at : (list : List A) (n : ℕ) (x : A) → HasAt list n x → list ≡ take n list ++ x ∷ drop (n + 1) list
+  split_at [] _ _ at = absurd (cc only at)
+  split_at (_ ∷ _) zero _ at = grind
+  split_at (first ∷ rest) (suc n) x at = let later = split_at rest n x at in grind
+
+pub entry-is-returns : needs.entry-is-returns-goal
+entry-is-returns known holds = (same_bytes _ _).0 (sym known.eq.ensures.value ∙ holds)
+
+pub entry-network-returns : needs.entry-network-returns-goal
+entry-network-returns known it is =
+    let text = known.args.value.now in
+    let at = known.in_ok-at.field-0 in
+    let (_, slash) = known.slash-at.ensures.value at known.in_ok-at.is in
+    let front : known.index.result.now ≡ take at text = known.index.ensures.value in
+    let back : known.index-digits.result.now ≡ drop (at + 1) text = known.index-digits.ensures.value in
+    (known.index.result.now, known.index-digits.result.now, known.in_ok-ip.field-0, known.in_ok-number.field-0,
+      split_at text at 47 slash ∙ (λ i. sym front i ++ 47 ∷ sym back i),
+      known.ip-ip.ensures.value _ known.in_ok-ip.is, (known.number.ensures.value _ known.in_ok-number.is).0,
+      sym known.new.ensures.value ∙ is)
+
+pub entry-entry-returns : needs.entry-entry-returns-goal
+entry-entry-returns known =
+    let all = words known.args.line.now in
+    let idle : is_idle all ≡ false = ap is_idle (sym known.words-words.ensures.value ∙ sym known.deref.ensures.value)
+      ∙ sym known.is_idle.ensures.value ∙ known.if-is_idle.is in
+    let key = known.deref-5.result.now in
+    let value = known.deref-7.result.now in
+    let two : length known.words-words.result ≡ 2 = sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let first : HasAt known.words-words.result 0 key =
+      cc only (known.element-value-2.is, known.deref-4.ensures.value, known.deref-5.ensures.value) in
+    let second : HasAt known.words-words.result 1 value =
+      cc only (known.element-value-3.is, known.deref-6.ensures.value, known.deref-7.ensures.value) in
+    let whole = two_are known.words-words.result key value two first second in
+    let same : all ≡ [ key, value ] = sym known.words-words.ensures.value ∙ whole in
+    (idle, key, value, ap (λ l. get_elem? l 0) same, known.setting.ensures.value _ known.in_ok-setting.is, inr same)
+
+-- What one more line does to the entries.
+mod _ (lines : List (List ℕ)) (entries : List Entry) (i : ℕ) (line : List ℕ) (here : HasAt lines i line) where
+  one_line : (other : List ℕ) → HasAt lines i other → other ≡ line
+  one_line other there = cc only (here, there)
+
+  idle_line : is_idle (words line) ≡ true → HaveEntries i lines entries → HaveEntries (i + 1) lines entries
+  idle_line idle done at other below there isnt = elim (split at below) [
+    | inl before ↦ done at other before there isnt
+    | inr same ↦
+        let equal = one_line other (subst (λ n. HasAt lines n other) same there) in
+        absurd (cc only (idle, isnt, equal))
+  ]
+    where
+      split : (at : ℕ) → at < i + 1 → (at < i) ⊎ (at ≡ i)
+      split at below = omega
+
+  more_entries : (it : Entry) → Says line it → HaveLines lines entries → HaveEntries i lines entries
+      → HaveLines lines (entries ++ [ it ]) × HaveEntries (i + 1) lines (entries ++ [ it ])
+  more_entries it says known done = (old_or_new, each)
+    where
+      split : (n m : ℕ) → n < m + 1 → (n < m) ⊎ (n ≡ m)
+      split n m below = omega
+      new : HasAt (entries ++ [ it ]) (length entries) it
+      new = at_back entries [ it ] (length entries) 0 omega
+      old_or_new : HaveLines lines (entries ++ [ it ])
+      old_or_new n x at =
+          let bound : n < length entries + 1 =
+            omega only (at_bound (entries ++ [ it ]) n at, length-append entries [ it ]) in
+          elim (split n (length entries) bound) [
+            | inl before ↦ known n x (sym (at_front entries [ it ] n before) ∙ at)
+            | inr last ↦
+                let equal : it ≡ x = cc only (new, at, last) in
+                (i, line, here, subst (Says line) equal says)
+          ]
+      each : HaveEntries (i + 1) lines (entries ++ [ it ])
+      each at other below there isnt = elim (split at i below) [
+        | inl before ↦
+            let (n, x, found, said) = done at other before there isnt in
+            (n, x, at_front entries [ it ] n (at_bound entries n found) ∙ found, said)
+        | inr same ↦
+            let equal = one_line other (subst (λ n. HasAt lines n other) same there) in
+            (length entries, it, new, subst (λ l. Says l it) (sym equal) says)
+      ]
+
+pub collected-entries-loop-i-preserved : needs.collected-entries-loop-i-preserved-goal
+collected-entries-loop-i-preserved known =
+    let lines = known.args.lines.now in
+    let entries = known.loop-i.out in
+    let i = known.loop-i.i in
+    let line = known.deref.result.now in
+    let here : HasAt lines i line = cc only (known.element-lines.is, known.deref.ensures.value) in
+    let next : (known.loop-i.i + 1) % address_space known.target ≡ i + 1 = grind in
+    let read : IsRead line known.entry.result = known.entry.ensures.value in
+    let (known_lines, done) = known.loop-i.invariant in
+    elim known.match-entry-in-Ok.branch [
+      | inl way ↦
+          let idle = subst (IsRead line) (known.in-Ok.is ∙ ap Ok way.in-None.is) read in
+          let more = idle_line lines entries i line here idle done in
+          (subst (HaveLines lines) (sym way.out-is) known_lines,
+            coe 0 1 (n. HaveEntries (sym next n) lines (sym way.out-is n)) more)
+      | inr way ↦
+          let says = subst (IsRead line) (known.in-Ok.is ∙ ap Ok way.in-Some.is) read in
+          let (all, more) = more_entries lines entries i line here way.in-Some.field-0 says known_lines done in
+          let out = sym (way.out-is ∙ way.push.ensures.value) in
+          (subst (HaveLines lines) out all, coe 0 1 (n. HaveEntries (sym next n) lines (out n)) more)
+    ]

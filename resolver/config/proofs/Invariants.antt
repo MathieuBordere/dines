@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.config.crate.given use
+    anchor-anchor-given, collected-anchors_in-given, collected-domains_in-given, collected-entries-given,
+    collected-four_in-given, collected-listen_in-given, collected-minimise_in-given, collected-networks_in-given,
+    collected-private_in-given, collected-roots_in-given, collected-sha1_in-given, collected-six_in-given,
+    collected-size_in-given, number-number-given, owner-owner-given, text-lines-given, text-words-given
+from Rattle.config.specs.Entries use
+    HaveEntries, HaveLines, anchors_in, domains_in, four_in, listen_in, minimise_in, networks_in, private_in, roots_in,
+    sha1_in, six_in, size_in
+from Rattle.config.specs.Text use lines, lines_from, number_from, words, words_from
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub text-lines {𝓁} : text-lines-given {𝓁, _}
+text-lines = record { loop-byte = λ now. lines now.args.text.now ≡ now.out ++ lines_from now.line now.byte-iterator; }
+
+abbrev pub text-words {𝓁} : text-words-given {𝓁, _}
+text-words = record { loop-byte = λ now. words now.args.line.now ≡ now.out ++ words_from now.word now.byte-iterator; }
+
+abbrev pub number-number {𝓁} : number-number-given {𝓁, _}
+number-number = record {
+  loop-byte = λ now.
+      now.value ≤ now.args.most × (number_from 0 now.args.text.now ≡ number_from now.value now.byte-iterator);
+}
+
+abbrev pub owner-owner {𝓁} : owner-owner-given {𝓁, _}
+owner-owner = record {
+  loop-at = λ now. now.at ≤ length now.args.text.now;
+  loop-at-measure = λ now. length now.args.text - now.at;
+}
+
+abbrev pub anchor-anchor {𝓁} : anchor-anchor-given {𝓁, _}
+anchor-anchor = record {
+  loop-at = λ now. now.at ≤ length now.args.words.now;
+  loop-at-measure = λ now. length now.args.words - now.at;
+}
+
+abbrev pub collected-entries {𝓁} : collected-entries-given {𝓁, _}
+collected-entries = record {
+  loop-i = λ now. HaveLines now.args.lines.now now.out × HaveEntries now.i now.args.lines.now now.out;
+}
+
+abbrev pub collected-listen_in {𝓁} : collected-listen_in-given {𝓁, _}
+collected-listen_in = record { loop-entry = λ now. listen_in now.args.entries.now ≡ listen_in now.entry-iterator; }
+
+abbrev pub collected-networks_in {𝓁} : collected-networks_in-given {𝓁, _}
+collected-networks_in = record {
+  loop-entry = λ now. networks_in now.args.entries.now ≡ now.out ++ networks_in now.entry-iterator;
+}
+
+abbrev pub collected-roots_in {𝓁} : collected-roots_in-given {𝓁, _}
+collected-roots_in = record {
+  loop-entry = λ now. roots_in now.args.entries.now ≡ now.out ++ roots_in now.entry-iterator;
+}
+
+abbrev pub collected-anchors_in {𝓁} : collected-anchors_in-given {𝓁, _}
+collected-anchors_in = record {
+  loop-entry = λ now. anchors_in now.args.entries.now ≡ now.out ++ anchors_in now.entry-iterator;
+}
+
+abbrev pub collected-domains_in {𝓁} : collected-domains_in-given {𝓁, _}
+collected-domains_in = record {
+  loop-entry = λ now. domains_in now.args.entries.now ≡ now.out ++ domains_in now.entry-iterator;
+}
+
+abbrev pub collected-private_in {𝓁} : collected-private_in-given {𝓁, _}
+collected-private_in = record { loop-entry = λ now. private_in now.args.entries.now ≡ private_in now.entry-iterator; }
+
+abbrev pub collected-sha1_in {𝓁} : collected-sha1_in-given {𝓁, _}
+collected-sha1_in = record { loop-entry = λ now. sha1_in now.args.entries.now ≡ sha1_in now.entry-iterator; }
+
+abbrev pub collected-four_in {𝓁} : collected-four_in-given {𝓁, _}
+collected-four_in = record { loop-entry = λ now. four_in now.args.entries.now ≡ four_in now.entry-iterator; }
+
+abbrev pub collected-six_in {𝓁} : collected-six_in-given {𝓁, _}
+collected-six_in = record { loop-entry = λ now. six_in now.args.entries.now ≡ six_in now.entry-iterator; }
+
+abbrev pub collected-minimise_in {𝓁} : collected-minimise_in-given {𝓁, _}
+collected-minimise_in = record {
+  loop-entry = λ now. minimise_in now.args.entries.now ≡ minimise_in now.entry-iterator;
+}
+
+abbrev pub collected-size_in {𝓁} : collected-size_in-given {𝓁, _}
+collected-size_in = record { loop-entry = λ now. size_in now.args.entries.now ≡ size_in now.entry-iterator; }

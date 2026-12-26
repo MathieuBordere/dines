@@ -1,0 +1,61 @@
+//! Which clients may ask.
+
+use resolve::Address;
+use std::net::IpAddr;
+
+const MAPPED: u128 = 0xffff_0000_0000;
+/// The bits before those of an IPv4 address.
+const BEFORE: u32 = 96;
+
+/// All addresses that begin with the same bits. For IPv4, these start with those of `::ffff:0:0/96`.
+#[derive(Clone, Copy)]
+pub struct Network {
+    pub start: Address,
+    pub bits: u32,
+    ghost fits: { bits ≤ 128 },
+}
+
+impl Network {
+    /// `None` if the address doesn't have so many bits.
+    pub fn new(ip: IpAddr, bits: u32) -> Option<Network>
+        ensures { result ≡ specs.network ip bits }
+    {
+        let start = address(ip);
+        match ip {
+            IpAddr::V4(_) => {
+                if bits > 128 - BEFORE {
+                    return None;
+                }
+                Some(Network { start, bits: BEFORE + bits })
+            }
+            IpAddr::V6(_) => {
+                if bits > 128 {
+                    return None;
+                }
+                Some(Network { start, bits })
+            }
+        }
+    }
+
+    /// N1. A network of IPv6 has no IPv4 addresses, not even `::/0`.
+    pub fn holds(self, address: Address) -> bool
+        ensures { result ≡ specs.holds self address }
+    {
+        address.is_four() == self.is_four() && (self.bits == 0 || address.is_in(self.start.number, self.bits))
+    }
+
+    fn is_four(self) -> bool
+        ensures { result ≡ specs.is_four_network self }
+    {
+        self.start.is_four() && self.bits >= BEFORE
+    }
+}
+
+pub fn address(ip: IpAddr) -> Address
+    ensures { result ≡ specs.address_of ip }
+{
+    match ip {
+        IpAddr::V4(four) => Address { number: MAPPED + four.to_bits() as u128 },
+        IpAddr::V6(six) => Address { number: six.to_bits() },
+    }
+}

@@ -1,0 +1,152 @@
+//! Reads configurations for `configtest`.
+//!
+//! Every message on standard input and output has its size in front, in 4 bytes. One on the input has the text of a
+//! configuration, with its own size in front, and then addresses of clients in 16 bytes each.
+//!
+//! The reply to a mistake has a 0, the line in 4 bytes, and the reason. Else it has:
+//!
+//! - a 1, the address to listen on in 16 bytes, and the port in 2
+//! - a byte each for private servers, IPv4, IPv6, minimising and signatures with SHA-1
+//! - the size of the cache in 8 bytes
+//! - the networks, each with its address and a byte for its bits, and the root servers, both after their number in 4
+//!   bytes
+//! - a packet with the trust anchors as answers and the insecure domains as questions, after its size
+//! - a byte for each client, which is 1 if it may ask
+
+#![targets("x86_64-linux")]
+
+use config::{read, Config, Mistake, Network};
+use packet::{write, Message, Question};
+use resolve::Address;
+use std::io::{self, Read, Write};
+use std::net::IpAddr;
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = io::stdin();
+    let mut output = io::stdout();
+    while let Some(event) = next(&mut input) {
+        let Some(out) = reply(&event) else {
+            eprintln!("configshow: a damaged message");
+            std::process::exit(1)
+        };
+        let mut whole = Vec::new();
+        part(&out, &mut whole);
+        if output.write_all(&whole).is_err() || output.flush().is_err() {
+            return;
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+fn next(input: &mut io::Stdin) -> Option<Vec<u8>> {
+    let mut size = [0; 4];
+    if input.read_exact(&mut size).is_err() {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.resize(u32::from_be_bytes(size) as usize, 0);
+    if input.read_exact(&mut out).is_err() {
+        return None;
+    }
+    Some(out)
+}
+
+#[partial]
+fn reply(event: &[u8]) -> Option<Vec<u8>> {
+    let (text, clients) = take(event)?;
+    let mut out = Vec::new();
+    match read(text) {
+        Ok(config) => {
+            out.push(1);
+            show(config, clients, &mut out)?;
+        }
+        Err(Mistake { line, why }) => {
+            out.push(0);
+            size(line, &mut out);
+            out.extend_from_slice(why.as_bytes());
+        }
+    }
+    Some(out)
+}
+
+fn show(config: Config, clients: &[u8], out: &mut Vec<u8>) -> Option<()> {
+    let Config { listen, allow, validation, reach, minimise, cache_bytes } = config;
+    match listen.ip() {
+        IpAddr::V4(it) => number(0xffff_0000_0000 + it.to_bits() as u128, out),
+        IpAddr::V6(it) => number(it.to_bits(), out),
+    }
+    out.extend_from_slice(&listen.port().to_be_bytes());
+    out.push(reach.private as u8);
+    out.push(reach.four as u8);
+    out.push(reach.six as u8);
+    out.push(minimise as u8);
+    out.push(validation.sha1 as u8);
+    out.extend_from_slice(&(cache_bytes as u64).to_be_bytes());
+    size(allow.len(), out);
+    for network in &allow {
+        number(network.start.number, out);
+        out.push(network.bits as u8);
+    }
+    size(reach.roots.len(), out);
+    for root in &reach.roots {
+        number(root.number, out);
+    }
+    let mut questions = Vec::new();
+    for name in &validation.insecure {
+        questions.push(Question { owner: name.copy(), kind: 1, class: 1 });
+    }
+    let all = Message {
+        id: 0,
+        flags: 0,
+        questions,
+        answers: validation.anchors,
+        authority: Vec::new(),
+        additional: Vec::new(),
+    };
+    part(&write(&all)?, out);
+    let mut rest = clients;
+    while !rest.is_empty() {
+        out.push(may_ask(&allow, Address::new(rest.get(..16)?)?) as u8);
+        rest = &rest[16..];
+    }
+    Some(())
+}
+
+fn may_ask(allow: &[Network], address: Address) -> bool {
+    for network in allow {
+        if network.holds(address) {
+            return true;
+        }
+    }
+    false
+}
+
+fn number(number: u128, out: &mut Vec<u8>) {
+    out.extend_from_slice(&number.to_be_bytes());
+}
+
+/// The low 4 bytes of a size, which is far below 4 GB here.
+fn size(size: usize, out: &mut Vec<u8>) {
+    out.extend_from_slice(&size.to_be_bytes()[4..]);
+}
+
+fn part(data: &[u8], out: &mut Vec<u8>) {
+    size(data.len(), out);
+    out.extend_from_slice(data);
+}
+
+/// Bytes after their number in 4 bytes, and what follows them.
+fn take(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    if input.len() < 4 {
+        return None;
+    }
+    let size = u32::from_be_bytes([input[0], input[1], input[2], input[3]]) as usize;
+    let rest = &input[4..];
+    if rest.len() < size {
+        return None;
+    }
+    Some((&rest[..size], &rest[size..]))
+}

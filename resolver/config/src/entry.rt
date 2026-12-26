@@ -1,0 +1,198 @@
+//! What one line says.
+
+use crate::anchor::anchor;
+use crate::network::{address, Network};
+use crate::number::number;
+use crate::owner::owner;
+use crate::text::{is_idle, words, zone_words};
+use packet::{Name, Record};
+use resolve::Address;
+use std::net::{IpAddr, SocketAddr};
+
+const LISTEN: [u8; 6] = *b"listen";
+const ALLOW: [u8; 5] = *b"allow";
+const ROOT_SERVER: [u8; 11] = *b"root-server";
+const TRUST_ANCHOR: [u8; 12] = *b"trust-anchor";
+const INSECURE_DOMAIN: [u8; 15] = *b"insecure-domain";
+const ALLOW_PRIVATE_SERVERS: [u8; 21] = *b"allow-private-servers";
+const SHA1_SIGNATURES: [u8; 15] = *b"sha1-signatures";
+const IPV4: [u8; 4] = *b"ipv4";
+const IPV6: [u8; 4] = *b"ipv6";
+const QNAME_MINIMISATION: [u8; 18] = *b"qname-minimisation";
+const CACHE_BYTES: [u8; 11] = *b"cache-bytes";
+const YES: [u8; 3] = *b"yes";
+const NO: [u8; 2] = *b"no";
+
+const SLASH: u8 = b'/';
+/// The store needs some room for its index, and can't use more than 4 GB.
+const LEAST_CACHE: u64 = 1 << 20;
+const MOST_CACHE: u64 = 1 << 32;
+
+#[derive(Drop)]
+pub enum Entry {
+    Listen(SocketAddr),
+    Allow(Network),
+    RootServer(Address),
+    TrustAnchor(Record),
+    InsecureDomain(Name),
+    PrivateServers(bool),
+    Sha1(bool),
+    Four(bool),
+    Six(bool),
+    Minimise(bool),
+    CacheBytes(usize),
+}
+
+/// `None` for an empty line or a comment. An error says what was expected.
+#[partial]
+#[never_panics]
+pub fn entry(line: &[u8]) -> Result<Option<Entry>, &'static str>
+    ensures { specs.IsRead line.now result }
+{
+    let words = words(line);
+    if is_idle(&words) {
+        return Ok(None);
+    }
+    if is(&words[0], &TRUST_ANCHOR) {
+        return match anchor(&zone_words(line)) {
+            Some(record) => Ok(Some(Entry::TrustAnchor(record))),
+            None => Err("expected a DS or DNSKEY record"),
+        };
+    }
+    if words.len() != 2 {
+        return Err("expected one value");
+    }
+    Ok(Some(setting(&words[0], &words[1])?))
+}
+
+#[partial]
+#[never_panics]
+fn setting(key: &[u8], value: &[u8]) -> Result<Entry, &'static str>
+    ensures { (it : _) → result ≡ Ok it → specs.Means key.now value.now it }
+{
+    if is(key, &LISTEN) {
+        return match socket(value) {
+            Some(socket) => Ok(Entry::Listen(socket)),
+            None => Err("expected an address and a port"),
+        };
+    }
+    if is(key, &ALLOW) {
+        return match network(value) {
+            Some(network) => Ok(Entry::Allow(network)),
+            None => Err("expected a network"),
+        };
+    }
+    if is(key, &ROOT_SERVER) {
+        return match ip(value) {
+            Some(ip) => Ok(Entry::RootServer(address(ip))),
+            None => Err("expected an address"),
+        };
+    }
+    if is(key, &INSECURE_DOMAIN) {
+        return match owner(value) {
+            Some(name) => Ok(Entry::InsecureDomain(name)),
+            None => Err("expected a domain"),
+        };
+    }
+    if is(key, &CACHE_BYTES) {
+        return match size(value) {
+            Some(size) => Ok(Entry::CacheBytes(size)),
+            None => Err("expected a number from 1048576 to 4294967296"),
+        };
+    }
+    let is_on = switch(value);
+    if is(key, &ALLOW_PRIVATE_SERVERS) {
+        return Ok(Entry::PrivateServers(is_on?));
+    }
+    if is(key, &SHA1_SIGNATURES) {
+        return Ok(Entry::Sha1(is_on?));
+    }
+    if is(key, &IPV4) {
+        return Ok(Entry::Four(is_on?));
+    }
+    if is(key, &IPV6) {
+        return Ok(Entry::Six(is_on?));
+    }
+    if is(key, &QNAME_MINIMISATION) {
+        return Ok(Entry::Minimise(is_on?));
+    }
+    Err("unknown setting")
+}
+
+fn switch(value: &[u8]) -> Result<bool, &'static str>
+    ensures { (it : _) → result ≡ Ok it → value.now ≡ specs.switched it }
+{
+    if is(value, &YES) {
+        return Ok(true);
+    }
+    if is(value, &NO) {
+        return Ok(false);
+    }
+    Err("expected yes or no")
+}
+
+fn size(value: &[u8]) -> Option<usize>
+    ensures {
+        (it : ℕ) → result ≡ Some it → (specs.number value.now ≡ Some it) × (2 ^ 20 ≤ it) × (it ≤ 2 ^ 32)
+    }
+{
+    let size = number(value, MOST_CACHE)?;
+    if size < LEAST_CACHE {
+        return None;
+    }
+    Some(size as usize)
+}
+
+/// Port 0 would let the kernel choose one that no client knows.
+#[partial]
+#[never_panics]
+fn socket(value: &[u8]) -> Option<SocketAddr>
+    ensures { (it : _) → result ≡ Some it → specs.IsSocket value.now it }
+{
+    let text = std::str::from_utf8(value).ok()?;
+    let socket: SocketAddr = text.parse().ok()?;
+    if socket.port() == 0 {
+        return None;
+    }
+    Some(socket)
+}
+
+#[partial]
+#[never_panics]
+fn ip(value: &[u8]) -> Option<IpAddr>
+    ensures { (it : _) → result ≡ Some it → specs.IsIp value.now it }
+{
+    let text = std::str::from_utf8(value).ok()?;
+    text.parse().ok()
+}
+
+#[partial]
+#[never_panics]
+fn network(value: &[u8]) -> Option<Network>
+    ensures { (it : _) → result ≡ Some it → specs.IsNetwork value.now it }
+{
+    let at = slash(value)?;
+    let digits = &value[at + 1..];
+    if digits.len() > 1 && digits[0] == b'0' {
+        return None;
+    }
+    let ip = ip(&value[..at])?;
+    Network::new(ip, number(digits, 128)? as u32)
+}
+
+fn slash(value: &[u8]) -> Option<usize>
+    ensures { (at : ℕ) → result ≡ Some at → at < length value.now × specs.HasAt value.now at types.entry-SLASH }
+{
+    for i in 0..value.len() {
+        if value[i] == SLASH {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn is(text: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ true → text.now ≡ other.now }
+{
+    text == other
+}

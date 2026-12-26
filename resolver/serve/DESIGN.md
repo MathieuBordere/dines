@@ -1,6 +1,6 @@
 # Design: the program
 
-How the parts become a program that serves clients, for the rules N1 to N4, O1 to O3, D13 and D17. The owner has not approved it yet.
+How the parts become a program that serves clients, for the rules N1 to N4, O1 to O3, D13 and D17. The owner approved it on 26 December 2026.
 
 ## Crates
 
@@ -56,7 +56,7 @@ How the parts become a program that serves clients, for the rules N1 to N4, O1 t
 
 **Configuration**
 
-- **A15.** A key that isn't repeatable may occur once. Bits of a network behind its prefix are ignored. A trust anchor is written as in a zone file, on one line: with an optional TTL and class, spaces within the digest or key, and a number or name for the algorithm. The frozen scenarios use all of these. The length is checked if the digest type of a DS record or the algorithm of a DNSKEY record is known. An anchor with an unknown algorithm or digest type is ignored, as the contract says.
+- **A15.** A key that isn't repeatable may occur once. Bits of a network behind its prefix are ignored. A trust anchor is written as in a zone file, on one line: with an optional TTL and class, spaces within the digest or key, and a number or name for the algorithm. The frozen scenarios use all of these. A DNSKEY record of a known algorithm has to be one that a zone can use. A digest of the wrong length is no mistake, because a frozen scenario has one and expects SERVFAIL. An anchor with an unknown algorithm or digest type is ignored, as the contract says.
 - **A16.** `cache-bytes` is from 1 MB to 4 GB, the most that the cache can use, and 32 MB without it.
 
 **Stopping**

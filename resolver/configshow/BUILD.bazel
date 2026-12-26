@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "configshow",
+    deps = [
+        "//config",
+        "//dnssec",
+        "//packet",
+        "//resolve",
+        "@rattle//library/std",
+    ],
+)
