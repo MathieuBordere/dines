@@ -120,6 +120,14 @@ func ecdsaCases(random *rand.Rand, kind ecdsaKind, private *big.Int, all bool) [
 	if above := new(big.Int).Add(s, order); above.Cmp(high) <= 0 {
 		surely("the order added to s", key, kind.two(r, above), false)
 	}
+	// A key for which s is small enough to add the order.
+	tiny, nonce := big.NewInt(1+random.Int64N(1000)), randomBelow(random, order)
+	r1, _ := kind.sign(one, nonce, digest)
+	secret := new(big.Int).Mul(tiny, nonce)
+	secret.Sub(secret, new(big.Int).SetBytes(digest)).Mul(secret, new(big.Int).ModInverse(r1, order)).Mod(secret, order)
+	x1, y1 := kind.curve.ScalarBaseMult(secret.Bytes())
+	surely("a small s", kind.two(x1, y1), kind.two(r1, tiny), true)
+	surely("the order added to a small s", kind.two(x1, y1), kind.two(r1, new(big.Int).Add(tiny, order)), false)
 	surely("the opposite key", kind.two(x, new(big.Int).Sub(prime, y)), signature, false)
 	surely("the coordinates exchanged", kind.two(y, x), signature, false)
 	surely("the numbers exchanged", key, kind.two(s, r), false)

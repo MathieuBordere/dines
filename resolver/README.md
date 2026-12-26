@@ -21,6 +21,9 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `dnssec` | Judges signatures, keys and proofs that something is missing, by [this design](dnssec/DESIGN.md) |
 | `dnssecshow` | Prints what `dnssec` makes of records with toy crypto, for the next one |
 | `dnssectest` | Go program that tests `dnssec` |
+| `crypto` | Checks RSA, ECDSA and Ed25519 signatures and makes digests, by the rules K1 to K6 |
+| `cryptoshow` | Prints what `crypto` makes of keys and signatures, for the next one |
+| `cryptotest` | Go program that tests `crypto` |
 
 ## Packets
 
@@ -169,6 +172,23 @@ The proofs have no axioms. They hold for any crypto that does what the trait `Cr
 
 **Tested:** `dnssectest` shows records of random zones, some of them damaged or forged, and compares the results with a model in Go that was written from the rules, and with what the zone really has. Undamaged records must prove all that is missing. More questions have signed records that no honest zone has. Cases with fixed results come from RFC 4035 (appendix B), and from each rule and limit. With `-speed`, it measures replies of nearly 64 KB: at most 3 ms for 420 signed NSEC records, on the computer where it was written, without real crypto.
 
+## Crypto
+
+`Standard` implements the trait `Crypto` of `dnssec`, for algorithms 5, 7, 8, 10, 13, 14 and 15 and digests 1, 2 and 4. `lookup` doesn't use it yet.
+
+**Proven:** for all bytes, `fits` says yes exactly if the formulas in [`specs`](crypto/specs) do, and `digest` gives exactly what they define (K1 to K6). That includes every check on lengths, ranges, padding and keys. Both end without a panic. The proofs have no axioms.
+
+**Not proven,** but taken from the standards and the literature:
+
+- That the formulas for adding points really add points, for any two points: Renes, Costello and Batina (2015) for P-256 and P-384, RFC 8032 for Ed25519.
+- That the primes and orders of the curves are prime. The specification divides by *y* by multiplying with *y*^(*m* - 2), which is only right for a prime *m*.
+
+**Tested:** `cryptotest` compares digests and signatures with Go's crypto: right, forged and malformed ones, and numbers at each limit. Go accepts Ed25519 keys that RFC 8032 refuses, so special points are compared with a slow check written for this. With `-wycheproof`, it also downloads and asks 2,306 tests of Project Wycheproof.
+
+**Speed:** the 60 checks that a question may cost take at most 0.2 seconds, for P-384, on the computer where it was written. The contract allows 1 second.
+
+For Ed25519, *k* isn't reduced modulo the order, as in RFC 8032 (section 5.1.7). Go reduces it, so the two can differ for keys with a part of small order. No honest signer makes those.
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
@@ -181,5 +201,6 @@ go run ./storetest bazel-bin/storeshow/storeshow
 go run ./cachetest bazel-bin/cacheshow/cacheshow
 go run ./replytest bazel-bin/replyshow/replyshow
 go run ./dnssectest bazel-bin/dnssecshow/dnssecshow
+go run ./cryptotest -wycheproof bazel-bin/cryptoshow/cryptoshow
 go test ./lookuptest -show $PWD/bazel-bin/lookupshow/lookupshow
 ```

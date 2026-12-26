@@ -211,6 +211,11 @@ func rsaCases(random *rand.Rand, hash rsaHash, key rsaKey, all bool) []question 
 	add("a zero before the modulus", slices.Concat([]byte{byte(len(exponent))}, exponent, []byte{0}, modulus), signature, false)
 	add("a zero before the modulus and the signature",
 		slices.Concat([]byte{byte(len(exponent))}, exponent, []byte{0}, modulus), append([]byte{0}, signature...), false)
+	if key.modulus.Bytes()[0] > 1 {
+		add("a modulus that is a byte longer because of its zero",
+			slices.Concat([]byte{byte(len(exponent))}, exponent, []byte{0}, modulus),
+			append([]byte{0}, key.sign(padded(size+1, hash.prefix, digest))...), false)
+	}
 	// The message itself fits an exponent of 1.
 	message := padded(size, hash.prefix, digest)
 	add("an exponent of 1", slices.Concat([]byte{1, 1}, modulus), message, false)

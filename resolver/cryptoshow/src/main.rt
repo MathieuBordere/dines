@@ -1,13 +1,13 @@
 //! Prints what `crypto` computes, for `cryptotest`.
 //!
-//! The input is a list of questions. `H` asks for a digest: the next byte is 1 for SHA-1, 2 for SHA-256, 4 for SHA-384 or
-//! 5 for SHA-512. Then come the size of the data in 4 bytes and the data. The output is the digest. `S` asks whether a
-//! signature fits: the next byte is the algorithm. Then come the key, the text and the signature, each with its size. The
-//! output is a byte, 1 for yes and 0 for no.
+//! The input is a list of questions. `H` asks for a digest: the next byte is its number in DS records, or 0 for SHA-512.
+//! Then come the size of the data in 4 bytes and the data. The output is the digest, and nothing for an unknown number. `S`
+//! asks whether a signature fits: the next byte is the algorithm. Then come the key, the text and the signature, each with
+//! its size. The output is a byte, 1 for yes and 0 for no.
 
 #![targets("x86_64-linux")]
 
-use crypto::{Standard, sha1, sha256, sha384, sha512};
+use crypto::{Standard, sha512};
 use dnssec::Crypto;
 use std::io::{self, Read, Write};
 
@@ -48,10 +48,8 @@ fn answer<'a>(input: &'a [u8], out: &mut Vec<u8>) -> Option<&'a [u8]> {
         return Some(rest);
     }
     match (*letter, *kind) {
-        (b'H', 1) => out.extend_from_slice(&sha1(data)),
-        (b'H', 2) => out.extend_from_slice(&sha256(data)),
-        (b'H', 4) => out.extend_from_slice(&sha384(data)),
-        (b'H', 5) => out.extend_from_slice(&sha512(data)),
+        (b'H', 0) => out.extend_from_slice(&sha512(data)),
+        (b'H', _) => out.extend_from_slice(&Standard::digest(*kind, data)),
         _ => return None,
     }
     Some(rest)

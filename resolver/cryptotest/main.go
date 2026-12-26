@@ -159,11 +159,11 @@ func digests(random *rand.Rand, count int) []question {
 	var out []question
 	add := func(size int) {
 		data := randomBytes(random, size)
-		one, two, three, five := sha1.Sum(data), sha256.Sum256(data), sha512.Sum384(data), sha512.Sum512(data)
+		one, two, four, long := sha1.Sum(data), sha256.Sum256(data), sha512.Sum384(data), sha512.Sum512(data)
 		for _, hash := range []struct {
 			kind byte
 			want []byte
-		}{{1, one[:]}, {2, two[:]}, {4, three[:]}, {5, five[:]}} {
+		}{{1, one[:]}, {2, two[:]}, {4, four[:]}, {0, long[:]}} {
 			about := fmt.Sprintf("digest %d of %d bytes", hash.kind, size)
 			out = append(out, question{about, append([]byte{'H', hash.kind}, part(data)...), hash.want})
 		}
@@ -173,6 +173,9 @@ func digests(random *rand.Rand, count int) []question {
 	}
 	for range count {
 		add(random.IntN(100001))
+	}
+	for _, kind := range []byte{3, 5, 6, 255} {
+		out = append(out, question{fmt.Sprintf("the unknown digest %d", kind), append([]byte{'H', kind}, part([]byte{1})...), nil})
 	}
 	return out
 }
