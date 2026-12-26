@@ -3,7 +3,7 @@
 use crate::checker::{Checker, Crypto};
 use crate::fields::{byte_at, from, name_at, pair_at, quad_at};
 use crate::settings::Settings;
-use packet::{is_same, signed_form, signed_order, Record};
+use packet::{counted_part, is_same, label_count, signed_form, signed_order, Record};
 
 const IN: u16 = 1;
 const RRSIG: u16 = 46;
@@ -45,6 +45,7 @@ pub fn signed_by<C: Crypto>(
         (n : ℕ) → result ≡ Some n
         → specs.IsSigned C-Crypto.does settings.now now zone.now keys.now set.now signatures.now n
     }
+    ensures bounds { (n : ℕ) → result ≡ Some n → n < length signatures.now }
     ensures costs { checker.new.checks ≤ checker.old.checks }
 {
     if !is_set(set) {
@@ -238,4 +239,18 @@ fn head(signature: &Record) -> Vec<u8>
         text.extend_from_slice(&signer);
     }
     text
+}
+
+/// Whether the signature counts fewer labels than the owner has, so that the data came from a wildcard: D3.
+pub fn is_expanded(owner: &[u8], signature: &Record) -> bool
+    ensures { result ≡ specs.is_expanded owner.now signature.now }
+{
+    (byte_at(&signature.rdata, 3) as usize) < counted_labels(owner)
+}
+
+/// The labels without a leading `*`.
+fn counted_labels(owner: &[u8]) -> usize
+    ensures { result ≡ specs.label_count (specs.counted_part owner.now) }
+{
+    label_count(counted_part(owner))
 }

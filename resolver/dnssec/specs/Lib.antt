@@ -7,8 +7,11 @@ pub mod Spans
 pub mod Hashes
 pub mod Arcs
 pub mod Proofs
+pub mod Chain
+pub mod Judge
+pub from Rattle.core.specs.Sequences.Slice use HasAt
 pub from Rattle.packet.specs.Canonical use lower
-pub from Rattle.packet.specs.Canonical use by_bytes, signed_form
+pub from Rattle.packet.specs.Canonical use by_bytes, counted_part, label_count, signed_form
 pub from Rattle.packet.specs.Tree use is_same, labels
 pub from native.List use drop, take
 pub from Fields use *
@@ -19,3 +22,5 @@ pub from Spans use *
 pub from Hashes use *
 pub from Arcs use *
 pub from Proofs use *
+pub from Chain use *
+pub from Judge use *

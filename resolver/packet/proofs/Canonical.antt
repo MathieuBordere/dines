@@ -248,13 +248,7 @@ pub canonical-signed_owner-returns-then-count-labels : needs.canonical-signed_ow
 unfolding signed_owner
 canonical-signed_owner-returns-then-count-labels known =
     let name = known.args.name.now in
-    let own : known.if-is_wildcard.counted.now ≡ counted_part name =
-      elim known.if-is_wildcard.branch [
-        | inl way ↦ ap (λ s. s.now) way.counted-is ∙ way.after_label-counted.ensures.value
-            ∙ sym (yes (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
-        | inr way ↦ ap (λ s. s.now) way.counted-is
-            ∙ sym (no (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
-      ] in
+    let own = known.counted_part-counted.ensures.value in
     let count : known.label_count-count.result ≡ label_count (counted_part name) =
       known.label_count-count.ensures.value ∙ ap label_count own in
     let few : label_count (counted_part name) <? known.args.labels ≡ true =
@@ -265,13 +259,7 @@ pub canonical-signed_owner-returns-then-count-labels-2 : needs.canonical-signed_
 unfolding signed_owner
 canonical-signed_owner-returns-then-count-labels-2 known =
     let name = known.args.name.now in
-    let own : known.if-is_wildcard.counted.now ≡ counted_part name =
-      elim known.if-is_wildcard.branch [
-        | inl way ↦ ap (λ s. s.now) way.counted-is ∙ way.after_label-counted.ensures.value
-            ∙ sym (yes (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
-        | inr way ↦ ap (λ s. s.now) way.counted-is
-            ∙ sym (no (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
-      ] in
+    let own = known.counted_part-counted.ensures.value in
     let count : known.label_count-count.result ≡ label_count (counted_part name) =
       known.label_count-count.ensures.value ∙ ap label_count own in
     let enough : label_count (counted_part name) <? known.args.labels ≡ false =
@@ -284,13 +272,7 @@ pub canonical-signed_owner-returns : needs.canonical-signed_owner-returns-goal
 unfolding signed_owner
 canonical-signed_owner-returns known =
     let name = known.args.name.now in
-    let own : known.if-is_wildcard.counted.now ≡ counted_part name =
-      elim known.if-is_wildcard.branch [
-        | inl way ↦ ap (λ s. s.now) way.counted-is ∙ way.after_label-counted.ensures.value
-            ∙ sym (yes (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
-        | inr way ↦ ap (λ s. s.now) way.counted-is
-            ∙ sym (no (sym known.is_wildcard.ensures.value ∙ way.if-is_wildcard.is))
-      ] in
+    let own = known.counted_part-counted.ensures.value in
     let count : known.label_count-count.result ≡ label_count (counted_part name) =
       known.label_count-count.ensures.value ∙ ap label_count own in
     let enough : label_count (counted_part name) <? known.args.labels ≡ false =
@@ -300,12 +282,19 @@ canonical-signed_owner-returns known =
     let star = known.push-2.ensures.value
       ∙ ap (λ l. l ++ [ 42 ]) (known.push.ensures.value ∙ ap (λ l. l ++ [ 1 ]) known.new-out.ensures.value) in
     let left = known.without_labels.ensures.value
-      ∙ ap (λ n. without_labels (n - known.args.labels) known.if-is_wildcard.counted.now) count
+      ∙ ap (λ n. without_labels (n - known.args.labels) known.counted_part-counted.result.now) count
       ∙ ap (without_labels (label_count (counted_part name) - known.args.labels)) own in
     ap some (known.add_lower-2.ensures.value ∙ ap (λ l. l ++ lower known.without_labels.result.now) star
       ∙ ap (λ l. [ 1, 42 ] ++ lower l) left) ∙ sym (no enough ∙ no fewer)
 
 -- ---- Labels
+
+pub canonical-counted_part-returns-then-is_wildcard : needs.canonical-counted_part-returns-then-is_wildcard-goal
+canonical-counted_part-returns-then-is_wildcard known =
+    known.after_label.ensures.value ∙ sym (yes (sym known.is_wildcard.ensures.value ∙ known.if-is_wildcard.is))
+
+pub canonical-counted_part-returns : needs.canonical-counted_part-returns-goal
+canonical-counted_part-returns known = sym (no (sym known.is_wildcard.ensures.value ∙ known.if-is_wildcard.is))
 
 pub canonical-is_wildcard-returns : needs.canonical-is_wildcard-returns-goal
 canonical-is_wildcard-returns known =

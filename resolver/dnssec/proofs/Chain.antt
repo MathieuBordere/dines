@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Chain {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.crate.proofs.Lists use each_pushed, same_text
+from Rattle.dnssec.specs.Chain use AnyVouches, AreVouched
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Messages use Record
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌∙◌
+
+pub chain-fits-returns-then-kind-eq48-clause-right : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.chain-fits-returns-then-kind-eq48-clause-right-goal
+chain-fits-returns-then-kind-eq48-clause-right _ known is =
+    inl (known.if-kind-eq48.is,
+      same_text known.as_slice.ensures.value known.as_slice-then-kind-eq48.ensures.value known.eq.ensures.value is)
+
+pub chain-vouched-loop-i-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.chain-vouched-loop-i-preserved-goal
+chain-vouched-loop-i-preserved C known =
+    let does = C.C-Crypto.does in
+    let settings = known.args.settings.now in
+    let zone = known.args.zone.now in
+    let vouchers = known.args.vouchers.now in
+    let keys = known.args.keys.now in
+    let (costs, all) = known.loop-i.invariant in
+    let after : known.borrow-any_vouches.new.checks ≤ known.args.checker.old.checks =
+      omega (costs, known.any_vouches.ensures.costs) in
+    let P : Record → Type 0 = λ key. ((at : ℕ) × HasAt keys at key) × AnyVouches does settings zone vouchers key in
+    elim known.if-any_vouches.branch [
+      | inl way ↦
+          let one : P known.element-keys.value =
+            ((known.loop-i.i, known.element-keys.is), known.any_vouches.ensures.right way.if-any_vouches.is) in
+          (after, each_pushed P (way.out-is ∙ way.push.ensures.value) all (subst P (sym way.copy.ensures.value) one))
+      | inr way ↦ (after, subst (AreVouched does settings zone vouchers keys) (sym way.out-is) all)
+    ]

@@ -1,0 +1,140 @@
+//! Verdicts on answers. `Holds` stands for secure, `Open` for insecure by D11.4, and `Nothing` for bogus.
+
+use crate::arc::Proof;
+use crate::checker::{Checker, Crypto};
+use crate::fields::byte_at;
+use crate::hashes::Hashes;
+use crate::proofs::Proofs;
+use crate::settings::{is_over, Settings};
+use crate::signature::{is_expanded, signed_by};
+use packet::{ending, labels, Name, Record};
+
+const DS: u16 = 43;
+
+/// Judges a set of records, and gives the place of its signature: D3 and D6. The keys are those of the zone of the
+/// proofs.
+pub fn judge_set<C: Crypto>(
+    checker: &mut Checker,
+    hashes: &mut Hashes<C>,
+    settings: &Settings,
+    now: u64,
+    keys: &[Record],
+    proofs: &Proofs,
+    set: &[Record],
+    signatures: &[Record],
+) -> Option<(usize, Proof)>
+    ensures right {
+        (n : ℕ) (proof : types.arc-Proof) → result ≡ Some (n, proof)
+        → specs.SetHolds C-Crypto.does settings.now now keys.now proofs.now set.now signatures.now n proof
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    let n = signed_by::<C>(checker, settings, now, proofs.zone.bytes(), keys, set, signatures)?;
+    if set.is_empty() {
+        return None;
+    }
+    match judge_owner(hashes, proofs, &set[0].owner, &signatures[n]) {
+        Proof::Nothing => None,
+        proof => Some((n, proof)),
+    }
+}
+
+/// Whether records with this signature may have this owner, also if they came from a wildcard.
+fn judge_owner<C: Crypto>(hashes: &mut Hashes<C>, proofs: &Proofs, owner: &Name, signature: &Record) -> Proof
+    ensures { result ≢ types.Nothing → result ≡ specs.owner_holds C-Crypto.does proofs.now owner.now signature.now }
+{
+    if !is_expanded(owner.bytes(), signature) {
+        return Proof::Holds;
+    }
+    let next = ending(owner, byte_at(&signature.rdata, 3) as usize + 1);
+    proofs.deny_closer(hashes, &next)
+}
+
+/// Judges the claim that a name doesn't exist: D9.
+pub fn judge_name<C: Crypto>(
+    hashes: &mut Hashes<C>,
+    settings: &Settings,
+    proofs: &Proofs,
+    name: &Name,
+    kind: u16,
+) -> Proof
+    ensures { result ≢ types.Nothing → specs.NameMissing C-Crypto.does settings.now proofs.now name.now kind result }
+{
+    if !settings.may_speak(proofs.zone.bytes(), name.bytes(), kind) {
+        return Proof::Nothing;
+    }
+    proofs.deny_name(hashes, name)
+}
+
+/// Judges the claim that a name has no such type: D10.
+pub fn judge_type<C: Crypto>(
+    hashes: &mut Hashes<C>,
+    settings: &Settings,
+    proofs: &Proofs,
+    name: &Name,
+    kind: u16,
+) -> Proof
+    ensures { result ≢ types.Nothing → specs.TypeMissing C-Crypto.does settings.now proofs.now name.now kind result }
+{
+    if !settings.may_speak(proofs.zone.bytes(), name.bytes(), kind) {
+        return Proof::Nothing;
+    }
+    proofs.deny_type(hashes, name, kind)
+}
+
+/// Whether an unsigned delegation makes these records insecure: D11.2.
+pub fn is_unsigned_below<C: Crypto>(
+    hashes: &mut Hashes<C>,
+    settings: &Settings,
+    proofs: &Proofs,
+    delegation: &Name,
+    name: &Name,
+    kind: u16,
+) -> bool
+    ensures {
+        result ≡ true
+        → specs.IsUnsignedBelow C-Crypto.does settings.now proofs.now delegation.now name.now kind
+    }
+{
+    if !matters(settings, delegation, name, kind) {
+        return false;
+    }
+    if !settings.may_speak(proofs.zone.bytes(), delegation.bytes(), DS) {
+        return false;
+    }
+    proofs.deny_keys(hashes, delegation)
+}
+
+/// Whether a secure DS set makes these records insecure, since we support none of it: D11.3.
+pub fn is_unknown_below(settings: &Settings, set: &[Record], name: &Name, kind: u16) -> bool
+    ensures { result ≡ true → specs.IsUnknownBelow settings.now set.now name.now kind }
+{
+    if set.is_empty() || set[0].kind != DS {
+        return false;
+    }
+    matters(settings, &set[0].owner, name, kind) && !any_known(settings, set)
+}
+
+fn any_known(settings: &Settings, set: &[Record]) -> bool
+    ensures { result ≡ specs.any_known settings.now set.now }
+{
+    for record in set {
+        if settings.supports_digest(&record.rdata) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a delegation is at or above these records, and below their closest trust anchor.
+fn matters(settings: &Settings, delegation: &Name, name: &Name, kind: u16) -> bool
+    ensures { result ≡ specs.matters settings.now delegation.now name.now kind }
+{
+    if !is_over(delegation.bytes(), name.bytes(), kind) {
+        return false;
+    }
+    match settings.closest_anchor(name.bytes(), kind) {
+        Some(count) => count < labels(delegation.bytes()),
+        None => false,
+    }
+}

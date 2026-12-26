@@ -1,0 +1,140 @@
+-- Verdicts: what is secure (D3 to D10), and what is insecure (D11). Everything else is bogus.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Chain use KeysHold, ProofsHold, is_for
+from Rattle.dnssec.specs.Fields use byte_at
+from Rattle.dnssec.specs.Proofs use denies_closer, denies_keys, denies_name, denies_type
+from Rattle.dnssec.specs.Settings use any, closest_anchor, is_exempt, is_over, may_speak, supports_digest
+from Rattle.dnssec.specs.Signatures use IsSigned, Primitives, is_expanded
+from Rattle.dnssec.types use Holds, Open, arc-Proof as Proof, proofs-Proofs as Proofs, settings-Settings as Settings
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use ending, is_same, labels
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+-- D3: a set that came from a wildcard needs a proof that the next closer name is missing.
+unfoldable pub owner_holds : Primitives → Proofs → (owner : List ℕ) (signature : Record) → Proof
+owner_holds does proofs owner signature =
+    if is_expanded owner signature
+      then denies_closer does proofs (ending owner (byte_at signature.rdata 3 + 1))
+      else Holds
+
+-- D6. The proof says whether that is secure (`Holds`) or insecure (`Open`).
+abbrev pub SetHolds : Primitives → Settings → (now : ℕ) (keys : List Record) → Proofs
+    → (set signatures : List Record) (n : ℕ) → Proof → Type 0
+SetHolds does settings now keys proofs [] signatures n proof = ⊥
+SetHolds does settings now keys proofs (first ∷ others) signatures n proof =
+    IsSigned does settings now proofs.zone keys (first ∷ others) signatures n
+    × (signature : Record) × HasAt signatures n signature
+    × (owner_holds does proofs first.owner signature ≡ proof)
+
+-- D9
+abbrev pub NameMissing : Primitives → Settings → Proofs → (name : List ℕ) (kind : ℕ) → Proof → Type 0
+NameMissing does settings proofs name kind proof =
+    (may_speak settings proofs.zone name kind ≡ true) × (denies_name does proofs name ≡ proof)
+
+-- D10
+abbrev pub TypeMissing : Primitives → Settings → Proofs → (name : List ℕ) (kind : ℕ) → Proof → Type 0
+TypeMissing does settings proofs name kind proof =
+    (may_speak settings proofs.zone name kind ≡ true) × (denies_type does proofs name kind ≡ proof)
+
+-- The delegation is at or above the records, and below their closest trust anchor.
+unfoldable pub matters : Settings → (delegation name : List ℕ) (kind : ℕ) → Bool
+matters settings delegation name kind =
+    is_over delegation name kind
+    && elim (closest_anchor settings name kind) [ none ↦ false | some count ↦ count <? labels delegation ]
+
+-- D11.2
+abbrev pub IsUnsignedBelow : Primitives → Settings → Proofs → (delegation name : List ℕ) (kind : ℕ) → Type 0
+IsUnsignedBelow does settings proofs delegation name kind =
+    (matters settings delegation name kind ≡ true) × (may_speak settings proofs.zone delegation 43 ≡ true)
+    × (denies_keys does proofs delegation ≡ true)
+
+abbrev pub any_known : Settings → List Record → Bool
+any_known settings = any (λ it. supports_digest settings it.rdata)
+
+-- D11.3
+abbrev pub IsUnknownBelow : Settings → (set : List Record) (name : List ℕ) (kind : ℕ) → Type 0
+IsUnknownBelow _ [] _ _ = ⊥
+IsUnknownBelow settings (first ∷ others) name kind =
+    (first.kind ≡ 43) × (matters settings first.owner name kind ≡ true)
+    × (any_known settings (first ∷ others) ≡ false)
+
+-- ---- The whole derivation
+
+abbrev pub has_anchor : Settings → (zone : List ℕ) → Bool
+has_anchor settings zone = any (is_for settings zone) settings.anchors
+
+abbrev pub IsDelegation : (zone : List ℕ) (set : List Record) → Type 0
+IsDelegation _ [] = ⊥
+IsDelegation zone (first ∷ _) = (first.kind ≡ 43) × (is_same first.owner zone ≡ true)
+
+-- What a reply says about a name and a type.
+pub data Claim : Type 0 where
+  found : (set : List Record) → Claim
+  missing_name : Claim
+  missing_type : Claim
+
+-- `Happened` are the moments at which something was checked. Every step counts at its own moment.
+mod _ (does : Primitives) (settings : Settings) (Happened : ℕ → Type 0) where
+  -- D4: these are the keys of a secure zone. The chain begins at a trust anchor, and goes on over secure DS records where
+  -- there is no trust anchor.
+  pub data Chain : (zone : List ℕ) (keys : List Record) → Type 0 where
+    anchored : {zone : List ℕ} {keys : List Record} (now : ℕ) (signatures : List Record) (n : ℕ)
+        → Happened now → KeysHold does settings now zone settings.anchors keys signatures n
+        → Chain zone keys
+    delegated : {zone : List ℕ} {keys : List Record} (now : ℕ) (signatures : List Record) (n : ℕ)
+        → (earlier : ℕ) (parent : List ℕ) (parent_keys records : List Record) (proofs : Proofs)
+        → (set set_signatures : List Record) (m : ℕ)
+        → Chain parent parent_keys
+        → Happened earlier → ProofsHold does settings earlier parent parent_keys records proofs
+        → SetHolds does settings earlier parent_keys proofs set set_signatures m Holds
+        → IsDelegation zone set → has_anchor settings zone ≡ false
+        → Happened now → KeysHold does settings now zone set keys signatures n
+        → Chain zone keys
+
+  -- Proofs that a secure zone signed.
+  pub record Evidence (proofs : Proofs) (keys : List Record) (now : ℕ) : Type 0 where
+    pub chain : Chain proofs.zone keys
+    pub records : List Record
+    pub happened : Happened now
+    pub hold : ProofsHold does settings now proofs.zone keys records proofs
+
+  -- D3 to D10
+  pub data IsSecure : Claim → (name : List ℕ) (kind : ℕ) → Type 0 where
+    signed : (now : ℕ) (keys signatures : List Record) (proofs : Proofs) (n : ℕ) (first : Record) (others : List Record)
+        → Evidence proofs keys now → SetHolds does settings now keys proofs (first ∷ others) signatures n Holds
+        → IsSecure (found (first ∷ others)) first.owner first.kind
+    no_name : {name : List ℕ} {kind : ℕ} (now : ℕ) (keys : List Record) (proofs : Proofs)
+        → Evidence proofs keys now → NameMissing does settings proofs name kind Holds
+        → IsSecure missing_name name kind
+    no_type : {name : List ℕ} {kind : ℕ} (now : ℕ) (keys : List Record) (proofs : Proofs)
+        → Evidence proofs keys now → TypeMissing does settings proofs name kind Holds
+        → IsSecure missing_type name kind
+
+  -- D11, in the order of the rule. Only the first three go for every claim.
+  pub data IsInsecure : Claim → (name : List ℕ) (kind : ℕ) → Type 0 where
+    exempt : {claim : Claim} {name : List ℕ} {kind : ℕ}
+        → is_exempt settings name kind ≡ true → IsInsecure claim name kind
+    unsigned : {claim : Claim} {name : List ℕ} {kind : ℕ} (now : ℕ) (keys : List Record) (proofs : Proofs)
+        → (delegation : List ℕ)
+        → Evidence proofs keys now → IsUnsignedBelow does settings proofs delegation name kind
+        → IsInsecure claim name kind
+    unknown : {claim : Claim} {name zone : List ℕ} {kind : ℕ} (set : List Record)
+        → IsSecure (found set) zone 43 → IsUnknownBelow settings set name kind → IsInsecure claim name kind
+    open_set : (now : ℕ) (keys signatures : List Record) (proofs : Proofs) (n : ℕ)
+        → (first : Record) (others : List Record)
+        → Evidence proofs keys now
+        → SetHolds does settings now keys proofs (first ∷ others) signatures n Open
+        → IsInsecure (found (first ∷ others)) first.owner first.kind
+    open_name : {name : List ℕ} {kind : ℕ} (now : ℕ) (keys : List Record) (proofs : Proofs)
+        → Evidence proofs keys now → NameMissing does settings proofs name kind Open
+        → IsInsecure missing_name name kind
+    open_type : {name : List ℕ} {kind : ℕ} (now : ℕ) (keys : List Record) (proofs : Proofs)
+        → Evidence proofs keys now → TypeMissing does settings proofs name kind Open
+        → IsInsecure missing_type name kind
+    signatures : {set : List Record} {name : List ℕ} → IsInsecure (found set) name 46

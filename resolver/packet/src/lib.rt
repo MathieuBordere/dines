@@ -12,7 +12,7 @@ mod reader;
 mod tree;
 mod writer;
 
-pub use canonical::{is_same_name, signed_form, signed_order};
+pub use canonical::{counted_part, is_same_name, label_count, signed_form, signed_order};
 pub use message::{message, new_record, Message, Question, Record};
 pub use name::{name, whole_name, Name};
 pub use tree::{after_first, ending, is_same, is_within, labels, moved};

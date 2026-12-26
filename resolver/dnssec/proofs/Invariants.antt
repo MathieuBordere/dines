@@ -4,19 +4,23 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.dnssec.crate.given use
     arc-any_at-given, arc-any_lacking-given, arc-any_unsigned-given, arc-any_whole-given, arc-gap-given,
-    arc-is_hash-given, fields-lists-given, hashes-base32-given, hashes-hashed-given,
+    arc-is_hash-given, chain-any_strong-given, chain-any_vouches-given, chain-vouched-given,
+    fields-lists-given, hashes-base32-given, gather-arcs_in-given, gather-are_alike-given, gather-set_from-given, gather-spans_in-given,
+    hashes-hashed-given, judge-any_known-given,
     proofs-impl-Proofs-encloser-given, order-labels_down-given, settings-impl-Settings-closest_anchor-given,
     settings-impl-Settings-is_exempt-given, signature-fits_any-given, signature-is_set-given, signature-key_tag-given,
     signature-signed_by-given, span-any_missing-given, span-any_without-given, span-deny_keys-given,
     span-deny_name-given, span-deny_type-given, span-shared-given
 from Rattle.dnssec.specs.Arcs use all_digits, any_at, any_lacking, any_unsigned, any_whole, covers
+from Rattle.dnssec.specs.Chain use AreVouched, ArcsHold, SpansHold, any_strong
 from Rattle.dnssec.specs.Fields use lists, lists_in
 from Rattle.dnssec.specs.Hashes use base32, hashed
+from Rattle.dnssec.specs.Judge use any_known
 from Rattle.dnssec.specs.Order use labels_up
 from Rattle.dnssec.specs.Proofs use encloser
 from Rattle.dnssec.specs.Settings use any, closest, closest_anchor, is_over
 from Rattle.dnssec.specs.Signatures use all_fit, is_set, tag_sum
-from Rattle.dnssec.types use Holds, Nothing
+from Rattle.dnssec.types use Holds, Nothing, arc-Arc as Arc
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Messages use Record
 from Rattle.dnssec.specs.Spans use
@@ -185,4 +189,58 @@ proofs-impl-Proofs-encloser C = record {
       encloser C.C-Crypto.does now.args.self.now (labels now.args.name.now) now.args.name.now
       ≡ encloser C.C-Crypto.does now.args.self.now now.left now.next;
   loop-left-measure = λ now. now.left;
+}
+
+abbrev pub chain-any_strong {𝓁} : chain-any_strong-given {𝓁, _}
+chain-any_strong = record {
+  loop-voucher = λ now.
+      any_strong now.args.settings.now now.args.zone.now now.args.vouchers.now
+      ≡ any_strong now.args.settings.now now.args.zone.now now.voucher-iterator;
+}
+
+abbrev pub chain-any_vouches {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → chain-any_vouches-given {𝓁, _} C
+chain-any_vouches _ = record {
+  loop-i = λ now. now.checker.old.checks ≤ now.args.checker.old.checks;
+}
+
+abbrev pub chain-vouched {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → chain-vouched-given {𝓁, _} C
+chain-vouched C = record {
+  loop-i = λ now.
+      (now.checker.old.checks ≤ now.args.checker.old.checks)
+      × AreVouched C.C-Crypto.does now.args.settings.now now.args.zone.now now.args.vouchers.now now.args.keys.now
+        now.out;
+}
+
+abbrev pub gather-spans_in {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → gather-spans_in-given {𝓁, _} C
+gather-spans_in C = record {
+  loop-i = λ now.
+      (now.checker.old.checks ≤ now.args.checker.old.checks)
+      × SpansHold C.C-Crypto.does now.args.settings.now now.args.now now.args.zone.now now.args.keys.now
+        now.args.records.now now.out;
+}
+
+abbrev pub gather-arcs_in {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → gather-arcs_in-given {𝓁, _} C
+gather-arcs_in C = record {
+  loop-i = λ now.
+      (now.checker.old.checks ≤ now.args.checker.old.checks)
+      × ArcsHold C.C-Crypto.does now.args.settings.now now.args.now now.args.zone.now now.args.keys.now
+        now.args.records.now now.out;
+}
+
+abbrev pub gather-set_from {𝓁} : gather-set_from-given {𝓁, _}
+gather-set_from = record {
+  loop-other = λ now.
+      (it : _) → get_elem? now.args.records.now now.args.at ≡ some it → get_elem? now.out 0 ≡ some it;
+}
+
+abbrev pub gather-are_alike {𝓁} : gather-are_alike-given {𝓁, _}
+gather-are_alike = record {
+  loop-i = λ now.
+      (n : ℕ) (first arc : Arc) → n < now.i → get_elem? now.args.arcs.now 0 ≡ some first
+      → get_elem? now.args.arcs.now n ≡ some arc → (arc.salt ≡ first.salt) × (arc.rounds ≡ first.rounds);
+}
+
+abbrev pub judge-any_known {𝓁} : judge-any_known-given {𝓁, _}
+judge-any_known = record {
+  loop-record = λ now. any_known now.args.settings.now now.args.set.now ≡ any_known now.args.settings.now now.record-iterator;
 }

@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Lists
 pub mod Fields
 pub mod Order
 pub mod Settings
@@ -10,4 +11,7 @@ pub mod Span
 pub mod Hashes
 pub mod Arc
 pub mod Proofs
+pub mod Chain
+pub mod Gather
+pub mod Judge
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

@@ -1,0 +1,105 @@
+-- Which keys a zone has, and what it signed: D4 to D6.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Arcs use arc_of
+from Rattle.dnssec.specs.Fields use byte_at, pair_at
+from Rattle.dnssec.specs.Settings use any, is_anchor
+from Rattle.dnssec.specs.Signatures use IsSigned, Primitives, has_tag, is_expanded, may_sign
+from Rattle.dnssec.specs.Spans use span_of
+from Rattle.dnssec.types use arc-Arc as Arc, proofs-Proofs as Proofs, settings-Settings as Settings, span-Span as Span
+from Rattle.packet.specs.Canonical use lower
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use ◌==◌
+from Rattle.packet.specs.Tree use is_same
+from native.List use drop
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- Vouchers: trust anchors, or DS records
+
+-- For this zone, and of a kind that we support.
+abbrev pub is_for : Settings → (zone : List ℕ) (voucher : Record) → Bool
+is_for settings zone voucher = is_anchor settings voucher && is_same voucher.owner zone
+
+abbrev pub has_kind : (voucher : Record) (kind : ℕ) → Bool
+has_kind voucher kind = voucher.kind == 43 && byte_at voucher.rdata 3 == kind
+
+abbrev pub any_strong : Settings → (zone : List ℕ) (vouchers : List Record) → Bool
+any_strong settings zone vouchers =
+    any (λ it. is_for settings zone it && (has_kind it 2 || has_kind it 4)) vouchers
+
+-- A digest with SHA-1 doesn't count next to one with SHA-2 (decision 3).
+abbrev pub counts : Settings → (zone : List ℕ) (vouchers : List Record) (voucher : Record) → Bool
+counts settings zone vouchers voucher =
+    is_for settings zone voucher && (not (has_kind voucher 1) || not (any_strong settings zone vouchers))
+
+-- D5. A DS record has the tag, the algorithm, the kind of digest, and the digest of the zone's name and the key.
+abbrev pub Fits : Primitives → (zone : List ℕ) (voucher key : Record) → Type 0
+Fits does zone voucher key =
+    ((voucher.kind ≡ 48) × (voucher.rdata ≡ key.rdata))
+    ⊎ ((voucher.kind ≡ 43) × (has_tag (pair_at voucher.rdata 0) (byte_at voucher.rdata 2) key ≡ true)
+      × (does.digest (byte_at voucher.rdata 3) (lower zone ++ key.rdata) ≡ drop 4 voucher.rdata))
+
+abbrev pub AnyVouches : Primitives → Settings → (zone : List ℕ) (vouchers : List Record) (key : Record) → Type 0
+AnyVouches does settings zone vouchers key =
+    (may_sign settings zone key ≡ true)
+    × (voucher : Record) × (at : ℕ) × HasAt vouchers at voucher × (counts settings zone vouchers voucher ≡ true)
+    × Fits does zone voucher key
+
+abbrev pub AreVouched : Primitives → Settings → (zone : List ℕ) (vouchers keys vouched : List Record) → Type 0
+AreVouched does settings zone vouchers keys vouched =
+    (n : ℕ) (key : Record) → HasAt vouched n key
+    → ((at : ℕ) × HasAt keys at key) × AnyVouches does settings zone vouchers key
+
+-- ---- D4
+
+abbrev pub are_keys : List Record → Bool
+are_keys [] = false
+are_keys (first ∷ _) = first.kind == 48
+
+-- One of the keys is vouched for, and signed them all.
+abbrev pub KeysHold : Primitives → Settings → (now : ℕ) (zone : List ℕ) (vouchers keys signatures : List Record)
+    → (n : ℕ) → Type 0
+KeysHold does settings now zone vouchers keys signatures n =
+    (are_keys keys ≡ true)
+    × (vouched : List Record) × AreVouched does settings zone vouchers keys vouched
+    × IsSigned does settings now zone vouched keys signatures n
+
+-- ---- The proofs that a zone signed
+
+mod _ (does : Primitives) (settings : Settings) (now : ℕ) (zone : List ℕ) (keys records : List Record) where
+  -- The zone signed a set that begins with this record, and under its own name instead of that of a wildcard.
+  abbrev pub IsPlain : Record → Type 0
+  IsPlain it =
+      (others : List Record) × (n : ℕ) × (signature : Record)
+      × IsSigned does settings now zone keys (it ∷ others) records n
+      × HasAt records n signature × (is_expanded it.owner signature ≡ false)
+
+  abbrev pub SpanHolds : Span → Type 0
+  SpanHolds span =
+      (it : Record) × (at : ℕ) × HasAt records at it × (it.kind ≡ 47) × (span_of it ≡ some span) × IsPlain it
+
+  abbrev pub SpansHold : List Span → Type 0
+  SpansHold spans = (n : ℕ) (span : Span) → HasAt spans n span → SpanHolds span
+
+  abbrev pub ArcHolds : Arc → Type 0
+  ArcHolds arc =
+      (it : Record) × (at : ℕ) × HasAt records at it × (it.kind ≡ 50) × (arc_of zone it ≡ some arc) × IsPlain it
+
+  abbrev pub ArcsHold : List Arc → Type 0
+  ArcsHold arcs = (n : ℕ) (arc : Arc) → HasAt arcs n arc → ArcHolds arc
+
+  -- All hashes were made in the same way (RFC 5155, section 8.2).
+  abbrev pub ProofsHold : Proofs → Type 0
+  ProofsHold proofs =
+      (proofs.zone ≡ zone) × SpansHold proofs.spans × ArcsHold proofs.arcs
+      × ((n : ℕ) (arc : Arc) → HasAt proofs.arcs n arc → (arc.salt ≡ proofs.salt) × (arc.rounds ≡ proofs.rounds))
+
+abbrev pub AreAlike : List Arc → Type 0
+AreAlike arcs =
+    (n : ℕ) (first arc : Arc) → HasAt arcs 0 first → HasAt arcs n arc
+    → (arc.salt ≡ first.salt) × (arc.rounds ≡ first.rounds)

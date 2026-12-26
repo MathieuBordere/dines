@@ -1,0 +1,131 @@
+//! Which keys a zone has: D4 and D5.
+
+use crate::checker::{Checker, Crypto};
+use crate::fields::{byte_at, from, pair_at};
+use crate::settings::Settings;
+use crate::signature::{has_tag, may_sign, signed_by};
+use packet::{is_same, Record};
+
+const DS: u16 = 43;
+const DNSKEY: u16 = 48;
+
+/// The place of the signature that shows that these are the keys of the zone, or `None`. One of the keys that a voucher
+/// fits has to have made it. Vouchers are trust anchors, or the DS records of the zone.
+pub fn keys_hold<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    vouchers: &[Record],
+    keys: &[Record],
+    signatures: &[Record],
+) -> Option<usize>
+    ensures right {
+        (n : ℕ) → result ≡ Some n
+        → specs.KeysHold C-Crypto.does settings.now now zone.now vouchers.now keys.now signatures.now n
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    if keys.is_empty() || keys[0].kind != DNSKEY {
+        return None;
+    }
+    let vouched = vouched::<C>(checker, settings, zone, vouchers, keys);
+    signed_by::<C>(checker, settings, now, zone, &vouched, keys, signatures)
+}
+
+fn vouched<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    zone: &[u8],
+    vouchers: &[Record],
+    keys: &[Record],
+) -> Vec<Record>
+    ensures right { specs.AreVouched C-Crypto.does settings.now zone.now vouchers.now keys.now result }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    let mut out = Vec::new();
+    for i in 0..keys.len() {
+        if any_vouches::<C>(checker, settings, zone, vouchers, &keys[i]) {
+            out.push(keys[i].copy());
+        }
+    }
+    out
+}
+
+fn any_vouches<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    zone: &[u8],
+    vouchers: &[Record],
+    key: &Record,
+) -> bool
+    ensures right {
+        result ≡ true → specs.AnyVouches C-Crypto.does settings.now zone.now vouchers.now key.now
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    if !may_sign(settings, zone, key) {
+        return false;
+    }
+    for i in 0..vouchers.len() {
+        if counts(settings, zone, vouchers, &vouchers[i]) && fits::<C>(checker, zone, &vouchers[i], key) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a voucher is for this zone, and of a kind that we support. SHA-1 doesn't count next to SHA-2 (decision 3).
+fn counts(settings: &Settings, zone: &[u8], vouchers: &[Record], voucher: &Record) -> bool
+    ensures { result ≡ specs.counts settings.now zone.now vouchers.now voucher.now }
+{
+    if !is_for(settings, zone, voucher) {
+        return false;
+    }
+    !has_kind(voucher, 1) || !any_strong(settings, zone, vouchers)
+}
+
+pub fn is_for(settings: &Settings, zone: &[u8], voucher: &Record) -> bool
+    ensures { result ≡ specs.is_for settings.now zone.now voucher.now }
+{
+    settings.is_anchor(voucher) && is_same(voucher.owner.bytes(), zone)
+}
+
+/// Whether this is a DS record with such a digest.
+fn has_kind(voucher: &Record, kind: u8) -> bool
+    ensures { result ≡ specs.has_kind voucher.now kind }
+{
+    voucher.kind == DS && byte_at(&voucher.rdata, 3) == kind
+}
+
+fn any_strong(settings: &Settings, zone: &[u8], vouchers: &[Record]) -> bool
+    ensures { result ≡ specs.any_strong settings.now zone.now vouchers.now }
+{
+    for voucher in vouchers {
+        if is_for(settings, zone, voucher) && (has_kind(voucher, 2) || has_kind(voucher, 4)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// D5
+fn fits<C: Crypto>(checker: &mut Checker, zone: &[u8], voucher: &Record, key: &Record) -> bool
+    requires { length key.now.rdata < 65536 }
+    ensures right { result ≡ true → specs.Fits C-Crypto.does zone.now voucher.now key.now }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    if voucher.kind == DNSKEY {
+        return voucher.rdata.as_slice() == key.rdata.as_slice();
+    }
+    if voucher.kind != DS {
+        return false;
+    }
+    if !has_tag(pair_at(&voucher.rdata, 0), byte_at(&voucher.rdata, 2), key) {
+        return false;
+    }
+    let mut text = zone.to_vec();
+    text.make_ascii_lowercase();
+    text.extend_from_slice(&key.rdata);
+    checker.has_digest::<C>(byte_at(&voucher.rdata, 3), &text, from(&voucher.rdata, 4))
+}

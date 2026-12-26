@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from std.Bool use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  abbrev pub Each : (P : A → Type 0) → List A → Type 0
+  Each P list = (n : ℕ) (x : A) → HasAt list n x → P x
+
+  pub each_more : (P : A → Type 0) (list : List A) (last : A) → Each P list → P last → Each P (list ++ [ last ])
+  each_more P [] last _ one zero x at = let same : last ≡ x = cc only at in subst P same one
+  each_more _ [] _ _ _ (suc _) _ at = absurd (cc only at)
+  each_more _ (_ ∷ _) _ all _ zero x at = all zero x at
+  each_more P (_ ∷ others) last all one (suc n) x at =
+      each_more P others last (λ m y there. all (suc m) y there) one n x at
+
+  -- After a push.
+  pub each_pushed : (P : A → Type 0) {before after : List A} {last : A} → after ≡ before ++ [ last ] → Each P before
+      → P last → Each P after
+  each_pushed P {before} {last} is all one = subst (Each P) (sym is) (each_more P before last all one)
+
+  pub starts_with : (list : List A) {x : A} → HasAt list 0 x → (others : List A) × (list ≡ x ∷ others)
+  starts_with [] at = absurd (cc only at)
+  starts_with (y ∷ others) {x} at = let same : y ≡ x = cc only at in (others, λ i. same i ∷ others)
+
+-- What a test of two slices says.
+pub same_text : {one other seen seen_other : List ℕ} {result : Bool} → seen ≡ one → seen_other ≡ other
+    → result ≡ list_eq (λ x y. is_eq (nat_cmp x y)) seen seen_other → result ≡ true → one ≡ other
+same_text is is_other test holds = sym is ∙ (same_bytes _ _).0 (sym test ∙ holds) ∙ is_other

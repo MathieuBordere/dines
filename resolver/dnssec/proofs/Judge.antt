@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Judge {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Rattle.dnssec.specs.Judge use matters, owner_holds
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Reader use if◌then◌else◌
+
+pub judge-judge_owner-returns-then-not-is_expanded : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_owner-returns-then-not-is_expanded-goal
+unfolding owner_holds if◌then◌else◌
+judge-judge_owner-returns-then-not-is_expanded _ known = grind_qf
+
+pub judge-judge_owner-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.judge-judge_owner-returns-goal
+unfolding owner_holds if◌then◌else◌
+judge-judge_owner-returns _ known = grind_qf
+
+pub judge-matters-returns-then-not-is_over : needs.judge-matters-returns-then-not-is_over-goal
+unfolding matters
+judge-matters-returns-then-not-is_over known = grind_qf
+
+pub judge-matters-returns : needs.judge-matters-returns-goal
+unfolding matters
+judge-matters-returns known = grind_qf

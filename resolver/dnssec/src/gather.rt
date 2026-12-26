@@ -1,0 +1,195 @@
+//! Collects the proofs of a zone from a reply. Only signed records count, and none that came from a wildcard.
+
+use crate::arc::{arc_of, Arc};
+use crate::checker::{Checker, Crypto};
+use crate::proofs::Proofs;
+use crate::settings::Settings;
+use crate::signature::{is_expanded, signed_by};
+use crate::span::{span_of, Span};
+use packet::{is_same, Name, Record};
+
+const NSEC: u16 = 47;
+const NSEC3: u16 = 50;
+
+/// All proofs in these records that the zone signed. The signatures are among the records.
+pub fn gather<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &Name,
+    keys: &[Record],
+    records: &[Record],
+) -> Proofs
+    ensures right { specs.ProofsHold C-Crypto.does settings.now now zone.now keys.now records.now result }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    let spans = spans_in::<C>(checker, settings, now, zone.bytes(), keys, records);
+    let arcs = arcs_in::<C>(checker, settings, now, zone.bytes(), keys, records);
+    if arcs.is_empty() || !are_alike(&arcs) {
+        return Proofs {
+            zone: zone.copy(),
+            spans,
+            arcs: Vec::new(),
+            salt: Vec::new(),
+            rounds: 0,
+        };
+    }
+    let salt = arcs[0].salt.to_vec();
+    let rounds = arcs[0].rounds;
+    Proofs { zone: zone.copy(), spans, arcs, salt, rounds }
+}
+
+fn spans_in<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    keys: &[Record],
+    records: &[Record],
+) -> Vec<Span>
+    ensures right { specs.SpansHold C-Crypto.does settings.now now zone.now keys.now records.now result }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    let mut out = Vec::new();
+    for i in 0..records.len() {
+        if let Some(span) = span_at::<C>(checker, settings, now, zone, keys, records, i) {
+            out.push(span);
+        }
+    }
+    out
+}
+
+fn span_at<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    keys: &[Record],
+    records: &[Record],
+    at: usize,
+) -> Option<Span>
+    requires { at < length records.now }
+    ensures right {
+        (span : types.span-Span) → result ≡ Some span
+        → specs.SpanHolds C-Crypto.does settings.now now zone.now keys.now records.now span
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    if records[at].kind != NSEC {
+        return None;
+    }
+    if !is_plain::<C>(checker, settings, now, zone, keys, records, at) {
+        return None;
+    }
+    span_of(&records[at])
+}
+
+fn arcs_in<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    keys: &[Record],
+    records: &[Record],
+) -> Vec<Arc>
+    ensures right { specs.ArcsHold C-Crypto.does settings.now now zone.now keys.now records.now result }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    let mut out = Vec::new();
+    for i in 0..records.len() {
+        if let Some(arc) = arc_at::<C>(checker, settings, now, zone, keys, records, i) {
+            out.push(arc);
+        }
+    }
+    out
+}
+
+fn arc_at<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    keys: &[Record],
+    records: &[Record],
+    at: usize,
+) -> Option<Arc>
+    requires { at < length records.now }
+    ensures right {
+        (arc : types.arc-Arc) → result ≡ Some arc
+        → specs.ArcHolds C-Crypto.does settings.now now zone.now keys.now records.now arc
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    if records[at].kind != NSEC3 {
+        return None;
+    }
+    // This is free, and a signature isn't.
+    let arc = arc_of(zone, &records[at])?;
+    if !is_plain::<C>(checker, settings, now, zone, keys, records, at) {
+        return None;
+    }
+    Some(arc)
+}
+
+/// Whether the zone signed the set of this record under its own name.
+fn is_plain<C: Crypto>(
+    checker: &mut Checker,
+    settings: &Settings,
+    now: u64,
+    zone: &[u8],
+    keys: &[Record],
+    records: &[Record],
+    at: usize,
+) -> bool
+    requires { at < length records.now }
+    ensures right {
+        result ≡ true
+        → (it : _) → specs.HasAt records.now at it
+        → specs.IsPlain C-Crypto.does settings.now now zone.now keys.now records.now it
+    }
+    ensures costs { checker.new.checks ≤ checker.old.checks }
+{
+    let set = set_from(records, at);
+    let Some(n) = signed_by::<C>(checker, settings, now, zone, keys, &set, records) else {
+        return false;
+    };
+    !is_expanded(records[at].owner.bytes(), &records[n])
+}
+
+/// The record, and all later ones with the same name and type. If there are earlier ones, the set isn't whole. Then no
+/// signature fits, but one did at the first of them.
+fn set_from(records: &[Record], at: usize) -> Vec<Record>
+    requires { at < length records.now }
+    ensures { (it : _) → specs.HasAt records.now at it → specs.HasAt result 0 it }
+{
+    let first = &records[at];
+    let mut out = Vec::new();
+    out.push(first.copy());
+    for other in &records[at + 1..] {
+        if other.kind == first.kind && is_same(other.owner.bytes(), first.owner.bytes()) {
+            out.push(other.copy());
+        }
+    }
+    out
+}
+
+/// Whether all hashes were made in the same way (RFC 5155, section 8.2).
+fn are_alike(arcs: &[Arc]) -> bool
+    ensures { result ≡ true → specs.AreAlike arcs.now }
+{
+    if arcs.is_empty() {
+        return true;
+    }
+    for i in 0..arcs.len() {
+        if !is_like(&arcs[i], &arcs[0]) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_like(arc: &Arc, first: &Arc) -> bool
+    ensures { result ≡ true → (arc.now.salt ≡ first.now.salt) × (arc.now.rounds ≡ first.now.rounds) }
+{
+    arc.rounds == first.rounds && arc.salt.as_slice() == first.salt.as_slice()
+}

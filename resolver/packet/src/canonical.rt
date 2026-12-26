@@ -138,7 +138,7 @@ fn without_repeats(items: Vec<Vec<u8>>) -> Vec<Vec<u8>>
 fn signed_owner(name: &[u8], labels: usize) -> Option<Vec<u8>>
     ensures { result ≡ specs.signed_owner labels name.now }
 {
-    let counted = if is_wildcard(name) { after_label(name) } else { name };
+    let counted = counted_part(name);
     let count = label_count(counted);
     if count < labels {
         return None;
@@ -152,6 +152,16 @@ fn signed_owner(name: &[u8], labels: usize) -> Option<Vec<u8>>
     out.push(b'*');
     add_lower(without_labels(count - labels, counted), &mut out);
     Some(out)
+}
+
+/// The name without a leading `*`.
+pub fn counted_part(name: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.counted_part name.now }
+{
+    if is_wildcard(name) {
+        return after_label(name);
+    }
+    name
 }
 
 fn is_wildcard(name: &[u8]) -> bool
@@ -179,7 +189,8 @@ fn without_labels(count: usize, name: &[u8]) -> &[u8]
     rest
 }
 
-fn label_count(name: &[u8]) -> usize
+/// The number of labels, without the root.
+pub fn label_count(name: &[u8]) -> usize
     ensures { result ≡ specs.label_count name.now }
 {
     let mut count = 0;
