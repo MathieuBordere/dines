@@ -11,8 +11,8 @@
 //!   of the signature. The next bytes say if the name is missing, and if the type is. Here 1 means insecure and 2 secure.
 //!   The last two are 1 if the name is insecure since the delegation is unsigned, or since the set is a DS set that we
 //!   don't support.
-//! - `H` asks for the hashes of the names in the questions, with 2 extra rounds and the 9 bytes as salt. Each comes after
-//!   its size in 4 bytes, which is 0 if none are left.
+//! - `H` asks for the hashes of the names in the questions. Their type is the number of extra rounds, and their class how
+//!   many of the 9 bytes are the salt. Each hash comes after its size in 4 bytes, which is 0 if none are left.
 
 #![targets("x86_64-linux")]
 
@@ -108,7 +108,8 @@ fn answer<'a>(input: &'a [u8], out: &mut Vec<u8>) -> Option<&'a [u8]> {
         b'H' => {
             let mut hashes = Hashes::<Toy>::new();
             for question in &asked.questions {
-                let hash = hashes.hash(fixed, 2, question.owner.bytes()).unwrap_or(Vec::new());
+                let salt = &fixed[..(question.class as usize).min(fixed.len())];
+                let hash = hashes.hash(salt, question.kind, question.owner.bytes()).unwrap_or(Vec::new());
                 out.extend_from_slice(&hash.len().to_be_bytes()[4..]);
                 out.extend_from_slice(&hash);
             }

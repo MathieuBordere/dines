@@ -32,6 +32,7 @@ pub struct Hashes<C: Crypto> {
     left: u32,
     crypto: PhantomData<C>,
     ghost right: { specs.AreRight C-Crypto.does known },
+    ghost few: { length known + left ≡ 300 },
 }
 
 impl<C: Crypto> Hashes<C> {
@@ -48,7 +49,9 @@ impl<C: Crypto> Hashes<C> {
     /// The hash of a name as NSEC3 records write it, or `None` if none is left.
     pub fn hash(&mut self, salt: &[u8], rounds: u16, name: &[u8]) -> Option<Vec<u8>>
         ensures right { (hash : List ℕ) → result ≡ Some hash → hash ≡ specs.hash_of C-Crypto.does salt.now rounds name.now }
-        ensures costs { self.new.left ≤ self.old.left }
+        ensures costs {
+            (self.new ≡ self.old) ⊎ ((length self.new.known ≡ length self.old.known + 1) × (self.old.left ≡ self.new.left + 1))
+        }
         ensures complete { result ≡ None → self.old.left ≡ 0 }
     {
         let mut lower = name.to_vec();

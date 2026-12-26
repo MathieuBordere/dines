@@ -176,6 +176,14 @@ func signatures() []question {
 		return []dnstest.RR{example.sign(set, labels, start, end)}
 	}
 	fine := func(set []dnstest.RR) []dnstest.RR { return sign(set, labelCount(set[0].Name), moment-10, moment+10) }
+	// covering is a signature that fits, but says that it is for another type.
+	covering := func(kind uint16, set []dnstest.RR) dnstest.RR {
+		sig := fine(set)[0]
+		fields := sig.Data[:len(sig.Data)-32]
+		binary.BigEndian.PutUint16(fields, kind)
+		copy(sig.Data[len(fields):], toySignature(13, example.rr.Data[4:], signedText(set, fields)))
+		return sig
+	}
 	anchors := []dnstest.RR{example.anchor()}
 	good, bad := place(holds, 0), place(nothing, 0)
 	const last = 1<<32 - 1
@@ -198,6 +206,8 @@ func signatures() []question {
 		{"D1: after the end of 32 bits", &settings{anchors: anchors, now: 1<<32 + 10}, example, address, sign(address, 3, last-5, 9), bad, false},
 		{"D1: too many labels", trusting(anchors...), example, address, sign(address, 4, moment, moment), bad, false},
 		{"D1: a signature without keys", trusting(anchors...), &key{example.zone, address[0]}, address, fine(address), bad, false},
+		{"D1: made for another type", trusting(anchors...), example, address, []dnstest.RR{covering(16, address)}, bad, false},
+		{"D1: keys of a zone below", trusting(anchors...), example, []dnstest.RR{deep.rr}, fine([]dnstest.RR{deep.rr}), bad, false},
 		{"D2: the second signature", trusting(anchors...), example, address, append(sign(address, 3, moment+1, moment+2), fine(address)...), place(holds, 1), false},
 		{"D2: the first one lacks the proof for its wildcard", trusting(anchors...), example, address, append(sign(address, 1, moment, moment), fine(address)...), place(holds, 1), false},
 		{"D3: no proof for the wildcard", trusting(anchors...), example, address, sign(address, 2, moment, moment), bad, false},
@@ -275,22 +285,31 @@ func limits() []question {
 		out = append(out, s.keys(fmt.Sprintf("D16: %d digests", c.vouchers), example.zone, vouchers, []dnstest.RR{example.rr}, []dnstest.RR{example.sign([]dnstest.RR{example.rr}, 1, moment, moment)}, c.want))
 	}
 
-	// The same name costs nothing, also in other letter case.
+	// The same name costs nothing, also in other letter case, but it does with
+	// another salt or number of rounds.
 	m := &dnstest.Msg{}
 	var want []byte
 	salt := binary.BigEndian.AppendUint64([]byte{0}, moment)
-	for i := range 303 {
-		n := name(fmt.Sprintf("n%d.example.", i))
+	for i := range 305 {
+		q := dnstest.Question{Name: name(fmt.Sprintf("n%d.example.", i)), Type: 2, Class: 9}
 		switch i {
 		case 7:
-			n = name("N6.example.")
+			q.Name = name("N6.example.")
+		case 8:
+			q.Name, q.Type = name("n6.example."), 3
+		case 9:
+			q.Name, q.Class = name("n6.example."), 8
 		case 302:
-			n = name("n300.example.")
+			q.Name = name("n300.example.")
+		case 303:
+			q.Name, q.Class = name("n6.example."), 8
+		case 304:
+			q.Name, q.Class = name("n6.example."), 7
 		}
-		m.Question = append(m.Question, dnstest.Question{Name: n, Class: 1})
+		m.Question = append(m.Question, q)
 		var hash []byte
-		if i != 301 {
-			hash = bytes.ToLower([]byte(digits.EncodeToString(hashOf(n, salt, 2))))
+		if i != 301 && i != 304 {
+			hash = bytes.ToLower([]byte(digits.EncodeToString(hashOf(q.Name, salt[:q.Class], int(q.Type)))))
 		}
 		want = part(want, hash)
 	}
@@ -315,6 +334,10 @@ func keys() []question {
 		ds.Data[4]++
 		return ds
 	}
+	// These have the right digest, but claim to be for another key.
+	tag, algorithm := example.ds(2), example.ds(2)
+	tag.Data[1]++
+	algorithm.Data[2] = 15
 	foreign := example.ds(2)
 	foreign.Name = name("example.org.")
 	dead := example.ds(2)
@@ -338,6 +361,8 @@ func keys() []question {
 		{"D5: SHA-384", []dnstest.RR{example.ds(4)}, both, []dnstest.RR{by(example, both)}, good},
 		{"D5: an unknown digest", []dnstest.RR{example.ds(3)}, both, []dnstest.RR{by(example, both)}, bad},
 		{"D5: a wrong digest", []dnstest.RR{wrong(2)}, both, []dnstest.RR{by(example, both)}, bad},
+		{"D5: a wrong tag", []dnstest.RR{tag}, both, []dnstest.RR{by(example, both)}, bad},
+		{"D5: a wrong algorithm", []dnstest.RR{algorithm}, both, []dnstest.RR{by(example, both)}, bad},
 		{"decision 3: SHA-1 next to a wrong SHA-256", []dnstest.RR{example.ds(1), wrong(2)}, both, []dnstest.RR{by(example, both)}, bad},
 		{"decision 3: SHA-1 next to a wrong SHA-384", []dnstest.RR{wrong(4), example.ds(1)}, both, []dnstest.RR{by(example, both)}, bad},
 		{"decision 3: SHA-1 next to an unknown algorithm", []dnstest.RR{example.ds(1), dead}, both, []dnstest.RR{by(example, both)}, good},

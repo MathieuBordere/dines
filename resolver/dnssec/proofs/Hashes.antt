@@ -12,7 +12,7 @@ from std.Logic use inl, inr
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
 from Rattle.dnssec.specs.Signatures use Primitives
 from Rattle.packet.specs.Reader use if◌then◌else◌
-from native.List use drop, get_elem?, length
+from native.List use drop, get_elem?, length, length-append
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -137,4 +137,9 @@ hashes-impl-Hashes-C-hash-invariant_of-self C known =
       ∙ known.deref-4.ensures.value ∙ known.base32-hash.ensures.value ∙ ap base32 known.deref-3.ensures.value
       ∙ ap base32 known.hashed.ensures.value in
     let right = hash ∙ ap base32 (rw (known.deref-2.ensures.value, salt) refl) in
-    record { right = rw (known.push.ensures.value) (one_more does known.args.self.old.known _ known.ranges.self-invariant.right right) }
+    let old = known.args.self.old.known in
+    let grown = ap length known.push.ensures.value ∙ length-append old _ in
+    record {
+      right = rw (known.push.ensures.value) (one_more does old _ known.ranges.self-invariant.right right);
+      few = omega (grown, known.ranges.self-invariant.few, known.if-left-eq0.is);
+    }
