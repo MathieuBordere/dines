@@ -67,6 +67,11 @@ impl Table {
         }
     {
         let mut out = none();
+        let mut question = Question::new(name.copy(), kind, checking_disabled, client, moment);
+        if let Some(found) = self.find_known(&mut question, moment) {
+            out.finished.push(Finished { clients: question.asked.clients, found });
+            return out;
+        }
         match self.find_place(moment, &name, kind, checking_disabled, &mut out) {
             Place::Full => {
                 out.finished.push(refused(client));
@@ -79,9 +84,7 @@ impl Table {
             Place::New => {}
         }
         let turn = self.turn(moment);
-        let mut question = Question::new(name, kind, checking_disabled, client, moment);
-        let step = question.work(&self.settings, turn, &mut self.memory);
-        self.go_on(question, step, turn, &mut out);
+        self.go_on(question, Step::Begin, turn, &mut out);
         out
     }
 
@@ -163,6 +166,20 @@ impl Table {
         Turn { moment, token }
     }
 
+    /// The answer, if no server is needed for it. This takes no place, so a flood of slow questions doesn't stop it.
+    fn find_known(&self, question: &mut Question, moment: Moment) -> Option<Found>
+        ensures { specs.Same question.old question.new }
+    {
+        let asked = &question.asked;
+        if let Place::At(_) = place(&self.questions, &asked.name, asked.kind, asked.checking_disabled) {
+            return None;
+        }
+        match question.look(&self.settings, moment.calendar, &self.memory.cache) {
+            Step::End(found) => Some(found),
+            _ => None,
+        }
+    }
+
     /// Finds a place for one more client. If there is none, an old question gives way.
     fn find_place(&mut self, moment: Moment, name: &Name, kind: u16, checking_disabled: bool, out: &mut Actions) -> Place
         ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
@@ -183,6 +200,7 @@ impl Table {
 
     /// Ends the oldest question, unless it is still young.
     fn make_room(&mut self, moment: Moment, out: &mut Actions)
+        requires { specs.IsFull (specs.views self.old.questions) }
         ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
         ensures evicts {
             (finished : List types.question-Finished) × (out.new.finished ≡ out.old.finished ++ finished)
@@ -428,6 +446,7 @@ fn has_place(questions: &[Question], is_new: bool) -> bool
         result ≡ true
         → (length (specs.people (specs.views questions.now)) < 4000) × (is_new ≡ true → length questions.now < 500)
     }
+    ensures full { result ≡ false → specs.IsFull (specs.views questions.now) }
 {
     if is_new && questions.len() >= MOST_QUESTIONS {
         return false;

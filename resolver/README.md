@@ -124,7 +124,7 @@ All of it ends without a panic, and the proofs have no axioms.
 - **R7:** `next_exchange` decides what servers see. For the first 4 steps of a descent, that is one label more than lies in their zone.
 - **R8:** in any run of events, each client that asked either still waits or got exactly one answer. A question ends when its 13 seconds are over and `wake` is called. `next_timer` gives the first time at which a question has to go on, and calling `wake` until it gives `None` ends.
 - **R9:** a question never sends more than 150 queries, nor the same one to an address more than 3 times over UDP and 3 times over TCP.
-- **N4:** at most 500 questions are open, with 4,000 clients and 4 queries each. Only the oldest question gives way, and only if it is over 2 seconds old.
+- **N4:** at most 500 questions are open, for at most 4,000 clients together, and each has at most 4 queries open. A question only gives way if there are 500 questions or 4,000 clients, and then only the oldest one, if it is at least 2 seconds old.
 
 Each query has the ID that comes from the random bytes of its event (N3), and one ordinary question.
 
@@ -135,7 +135,7 @@ Each query has the ID that comes from the random bytes of its event (N3), and on
 - That the cache only gets what `said` gave, and that each socket is closed.
 - What the caller has to do: give each query a new socket with a random port, pass on every event with the right time, call `wake` when `next_timer` says so, and give each client a new number.
 
-**Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need validation or the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed.
+**Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need validation or the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
 
 **Speed:** the costliest event that we measured takes 3.6 ms, for a reply with 2,200 addresses, on the computer where it was written.
 

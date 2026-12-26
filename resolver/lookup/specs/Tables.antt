@@ -76,9 +76,12 @@ IsOldest questions at count =
     (it : Question) × HasAt questions at it
     × ((i : ℕ) (one : Question) → i < count → HasAt questions i one → it.asked.started ≤ one.asked.started)
 
+abbrev pub IsFull : List View → Type 0
+IsFull before = (500 ≤ length before) ⊎ (4000 ≤ length (people before))
+
 -- One more client fits here: 500 questions and 4,000 clients are the most.
 abbrev pub IsPlace : List Question → (name : List ℕ) (kind : ℕ) (checking_disabled : Bool) → Place → Type 0
-IsPlace _ _ _ _ Full = Unit
+IsPlace questions _ _ _ Full = IsFull (views questions)
 IsPlace questions name kind checking_disabled (At at) =
     ((it : Question) × HasAt questions at it × IsFor it.asked name kind checking_disabled)
     × (length (people (views questions)) < 4000)
@@ -120,11 +123,11 @@ Moves before after reach turn queries finished =
     ⊎ ((one : View) × (others : List View) × Permᴰ before (one ∷ others)
       × GoesOn one others after reach turn queries finished)
 
--- The question that gives way was at least 2 seconds old, and nobody asked earlier.
+-- A question only gives way in a full table, if it is at least 2 seconds old, and nobody asked earlier.
 abbrev pub Evicts : (now : ℕ) → (before after : List View) → List Finished → Type 0
 Evicts now before after finished =
     ((after ≡ before) × (finished ≡ []))
-    ⊎ ((one : View) × (found : Found) × Permᴰ before (one ∷ after) × (2000 ≤ now - one.asked.started)
+    ⊎ ((one : View) × (found : Found) × Permᴰ before (one ∷ after) × IsFull before × (2000 ≤ now - one.asked.started)
       × ((i : ℕ) (other : View) → HasAt before i other → one.asked.started ≤ other.asked.started)
       × (finished ≡ [ record { clients = one.asked.clients; found = found; } ]))
 

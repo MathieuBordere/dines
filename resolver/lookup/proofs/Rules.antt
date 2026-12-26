@@ -159,7 +159,7 @@ evicts_people {before} {after} (inl (same, none_gone)) =
     subst (λ l. Permᴰ (people before) (people after ++ served l)) (sym none_gone)
       (subst (Permᴰ (people before)) (sym (append-nil (people after)))
         (subst (λ l. Permᴰ (people before) (people l)) (sym same) (Permᴰ.refl (people before))))
-evicts_people {before} {after} (inr (one, _, taken, _, _, gone)) =
+evicts_people {before} {after} (inr (one, _, taken, _, _, _, gone)) =
     subst (λ l. Permᴰ (people before) (people after ++ served l)) (sym gone)
       (subst (λ l. Permᴰ (people before) (people after ++ l)) (sym (append-nil one.asked.clients))
         (Permᴰ.trans (same_people taken) (Permᴰ.append_comm one.asked.clients (people after))))

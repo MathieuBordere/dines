@@ -84,6 +84,16 @@ table-has_place-loop-question-preserved known =
         length-append clients (people (views known.borrow-next.new))),
       few)
 
+-- The clients that were counted so far are at least 4000.
+pub table-has_place-returns-then-count-left-clause-full : needs.table-has_place-returns-then-count-left-clause-full-goal
+unfolding people
+table-has_place-returns-then-count-left-clause-full known _ =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (_, all, _) = known.loop-question.invariant in
+    let clients = known.in-Some.field-0.now.asked.clients in
+    inr (omega (all, ap (λ l. length (people (views l))) left, known.if-count-left.is, known.len-count.ensures.value,
+      length-append clients (people (views known.borrow-next.new))))
+
 pub table-has_place-returns : needs.table-has_place-returns-goal
 unfolding people
 table-has_place-returns known _ =
@@ -240,6 +250,7 @@ table-impl-Table-make_room-returns-clause-evicts known =
       ap (λ t. views t.questions) known.end-self ∙ same in
     (finished, adds, inr (view one, found,
       subst (λ l. Permᴰ (views before) (view one ∷ l)) (sym after) (Permᴰ.map view known.take_out-question.ensures.perm),
+      known.requires,
       omega (known.if-saturating_sub-lt2000.is, known.saturating_sub.ensures.value, ap (λ q. q.asked.started) is_value),
       λ i other has.
         let (question, there, is) = view_at before i other has in
@@ -417,13 +428,24 @@ table-impl-Table-wake-returns-clause-moves known =
 
 -- ---- A client asks
 
+-- An answer that needs no server changes nothing for the others.
+pub table-impl-Table-ask-returns-in-Some-clause-asks : needs.table-impl-Table-ask-returns-in-Some-clause-asks-goal
+unfolding served
+table-impl-Table-ask-returns-in-Some-clause-asks known =
+    let same = known.find_known.ensures.value.0 in
+    let rest : List Finished = [ record { clients = known.borrow-find_known.new.asked.clients; found = known.in-Some.field-0; } ] in
+    (views known.args.self.old.questions, [], rest, inl (refl, refl),
+      known.push.ensures.value ∙ ap (λ l. l ++ rest) known.none-out.ensures.value.2,
+      inl (ap (λ t. views t.questions) known.end-self, known.none-out.ensures.value.1,
+        append-nil _ ∙ ap (λ a. a.clients) same ∙ known.new-question.ensures.client))
+
 pub table-impl-Table-ask-returns-in-Full-clause-asks : needs.table-impl-Table-ask-returns-in-Full-clause-asks-goal
 unfolding served
 table-impl-Table-ask-returns-in-Full-clause-asks known =
     let (gone, adds, evicts) = known.find_place.ensures.evicts in
     let is_gone = adds ∙ ap (λ l. l ++ gone) known.none-out.ensures.value.2 in
     (views known.borrow-find_place-2.new.questions, gone, [ known.refused.result ], evicts,
-      known.push.ensures.value ∙ ap (λ l. l ++ [ known.refused.result ]) is_gone,
+      known.push-in-Full.ensures.value ∙ ap (λ l. l ++ [ known.refused.result ]) is_gone,
       inl (ap (λ t. views t.questions) known.end-self, known.find_place.ensures.quiet ∙ known.none-out.ensures.value.1,
         append-nil _ ∙ known.refused.ensures.value))
 
@@ -477,14 +499,13 @@ table-impl-Table-ask-returns-clause-asks known =
     let is_gone = adds ∙ ap (λ l. l ++ gone) known.none-out.ensures.value.2 in
     let turned = known.turn-turn.ensures.same in
     let (queries, finished, (more, ends), goes) = known.go_on.ensures.moves []
-      (subst (λ l. Logged l known.borrow-work-2.new.log known.borrow-turn.new.settings.reach known.turn-turn.result
-        known.work-step.result) new.ensures.log known.work-step.ensures.goes.1) in
+      (known.find_known.ensures.value.1 ∙ new.ensures.log) in
     let same = known.find_place.ensures.same in
     let is_queries = more ∙ ap (λ l. l ++ queries) (known.find_place.ensures.quiet ∙ known.none-out.ensures.value.1) in
     let is_turn = known.turn-turn.ensures.turn ∙ λ i. record { moment = known.args.moment; token = same.1 i } in
     (views known.borrow-find_place-2.new.questions, gone, finished, evicts, ends ∙ ap (λ l. l ++ finished) is_gone,
-      inr (inr (new.result.asked, new.ensures.client, new.ensures.about.0, new.ensures.about.1, new.ensures.about.2,
+      inr (inr (new.result.asked, new.ensures.client, new.ensures.about.0 ∙ known.copy.ensures.value, new.ensures.about.1, new.ensures.about.2,
         new.ensures.time.0,
-        coe 0 1 (i. GoesOn (record { asked = known.work-step.ensures.goes.0 i; sent = [] }) (views (turned i).questions)
-          (views (sym known.end-self i).questions)
+        coe 0 1 (i. GoesOn (record { asked = known.find_known.ensures.value.0 i; sent = [] }) (views (turned i).questions)
+          (views known.args.self.new.questions)
           ((ap (λ t. t.settings.reach) turned ∙ ap (λ s. s.reach) same.0) i) (is_turn i) (sym is_queries i) finished) goes)))

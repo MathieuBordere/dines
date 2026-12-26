@@ -271,6 +271,22 @@ impl Question {
         self.fail()
     }
 
+    /// Works as far as it gets without a server, so a new question may get its answer before it has a place.
+    pub fn look(&mut self, settings: &Settings, calendar: u64, cache: &Cache) -> Step
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        'steps: for _ in 0..MOST_STEPS {
+            let Some(top) = self.stack.pop() else {
+                return self.fail();
+            };
+            match self.plan(top, settings, calendar, cache) {
+                Step::Again => {}
+                other => return other,
+            }
+        }
+        self.fail()
+    }
+
     /// The time that `timer` says has come.
     pub fn wake(&mut self, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
@@ -454,7 +470,7 @@ impl Question {
     fn finish_or_work(&mut self, top: Descent, found: Outcome, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
-        match self.finish(top, found, settings, turn, memory) {
+        match self.finish(top, found, settings) {
             Step::Again => self.work(settings, turn, memory),
             other => other,
         }
@@ -466,66 +482,76 @@ impl Question {
         let Some(top) = self.stack.pop() else {
             return self.fail();
         };
-        if !top.ready {
-            return self.start(top, settings, turn, memory);
-        }
-        let begun = match &top.exchange {
+        let has_begun = match &top.exchange {
             Some(exchange) => exchange.begun,
-            None => return self.prepare(top, settings, turn, memory),
+            None => false,
         };
-        if !begun {
-            return self.begin(top);
+        if !top.ready || !has_begun {
+            return self.plan(top, settings, turn.moment.calendar, &memory.cache);
         }
         self.next_server(top, settings, turn, memory)
     }
 
+    /// What comes before the first query of an exchange. This can't change the cache.
+    fn plan(&mut self, top: Descent, settings: &Settings, calendar: u64, cache: &Cache) -> Step
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        if !top.ready {
+            return self.start(top, settings, cache);
+        }
+        if top.exchange.is_none() {
+            return self.prepare(top, settings, calendar, cache);
+        }
+        self.begin(top)
+    }
+
     /// Looks in the cache, and for the closest zone that is known.
-    fn start(&mut self, top: Descent, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    fn start(&mut self, top: Descent, settings: &Settings, cache: &Cache) -> Step
+        ensures quiet { specs.GoesQuietly self.old self.new result }
     {
         let mut top = top;
         if top.kind == ALL_SERVERS || top.kind == SAME_ZONE {
-            return self.finish(top, Outcome::Failure, settings, turn, memory);
+            return self.finish(top, Outcome::Failure, settings);
         }
         match special(top.name.bytes()) {
-            Some(Special::Loopback) => return self.finish(top, Outcome::Loopback, settings, turn, memory),
+            Some(Special::Loopback) => return self.finish(top, Outcome::Loopback, settings),
             Some(Special::Missing) => {
-                return self.finish(top, Outcome::MissingName { proofs: Vec::new() }, settings, turn, memory);
+                return self.finish(top, Outcome::MissingName { proofs: Vec::new() }, settings);
             }
             None => {}
         }
         if !self.stack.is_empty() {
             // The cache may know a bad address or a failure of this server.
-            find_glue(&mut top, self.asked.arrived, settings, turn, memory);
+            find_glue(&mut top, self.asked.arrived, cache);
         }
-        if let Some(item) = memory.cache.answer(self.asked.arrived, top.kind, &top.name, self.asked.checking_disabled) {
+        if let Some(item) = cache.answer(self.asked.arrived, top.kind, &top.name, self.asked.checking_disabled) {
             if top.kind == CNAME && has_dname(&item.answers) {
                 // The CNAME record still has to be made.
                 if let Some(target) = leads_to(&top.name, &item.answers) {
                     let found = Outcome::Alias { target, records: item.answers, proofs: item.authority };
-                    return self.finish(top, found, settings, turn, memory);
+                    return self.finish(top, found, settings);
                 }
             }
-            return self.finish_with(top, item, settings, turn, memory);
+            return self.finish_with(top, item, settings);
         }
         if top.kind != CNAME {
-            if let Some(item) = memory.cache.answer(self.asked.arrived, CNAME, &top.name, self.asked.checking_disabled) {
+            if let Some(item) = cache.answer(self.asked.arrived, CNAME, &top.name, self.asked.checking_disabled) {
                 if let Some(target) = leads_to(&top.name, &item.answers) {
                     let found = Outcome::Alias { target, records: item.answers, proofs: item.authority };
-                    return self.finish(top, found, settings, turn, memory);
+                    return self.finish(top, found, settings);
                 }
             }
         }
         // The DS records of a zone belong to the zone above it.
         let from = if top.kind == DS { top.name.above() } else { top.name.copy() };
-        enter_closest(&mut top, &from, self.asked.arrived, settings, turn, memory);
+        enter_closest(&mut top, &from, self.asked.arrived, settings, cache);
         top.remembered = true;
         self.stack.push(top);
         Step::Again
     }
 
-    fn finish_with(&mut self, top: Descent, item: Item, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    fn finish_with(&mut self, top: Descent, item: Item, settings: &Settings) -> Step
+        ensures quiet { specs.GoesQuietly self.old self.new result }
     {
         let found = match item.nature {
             Nature::Records => Outcome::Records { records: item.answers, proofs: item.authority },
@@ -533,12 +559,12 @@ impl Question {
             Nature::MissingName => Outcome::MissingName { proofs: item.authority },
             Nature::Failure => Outcome::Failure,
         };
-        self.finish(top, found, settings, turn, memory)
+        self.finish(top, found, settings)
     }
 
     /// Decides what to ask the servers of this zone.
-    fn prepare(&mut self, top: Descent, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    fn prepare(&mut self, top: Descent, settings: &Settings, calendar: u64, cache: &Cache) -> Step
+        ensures quiet { specs.GoesQuietly self.old self.new result }
     {
         let mut top = top;
         renew(&mut top.servers);
@@ -548,13 +574,13 @@ impl Question {
             self.stack.push(top);
             return Step::Again;
         }
-        if let Some(item) = memory.cache.answer(self.asked.arrived, A, &exchange.name, self.asked.checking_disabled) {
+        if let Some(item) = cache.answer(self.asked.arrived, A, &exchange.name, self.asked.checking_disabled) {
             if let Nature::MissingName = item.nature {
-                return self.finish(top, Outcome::MissingName { proofs: item.authority }, settings, turn, memory);
+                return self.finish(top, Outcome::MissingName { proofs: item.authority }, settings);
             }
         }
         // Other data of the name may come from a zone that starts there. Then these servers don't get to see more.
-        if is_in_zone(&exchange.name, &top.zone, turn.moment.calendar, &memory.cache) {
+        if is_in_zone(&exchange.name, &top.zone, calendar, cache) {
             top.known = exchange.labels;
             self.stack.push(top);
             return Step::Again;
@@ -638,7 +664,7 @@ impl Question {
         memory.cache.add_failure(calendar, ALL_SERVERS, &top.zone, FAILURE_LIFE);
         self.close_all();
         let from = top.zone.above();
-        enter_closest(&mut top, &from, self.asked.arrived, settings, turn, memory);
+        enter_closest(&mut top, &from, self.asked.arrived, settings, &memory.cache);
         top.steps = 0;
         top.retried = true;
         self.stack.push(top);
@@ -649,7 +675,7 @@ impl Question {
         ensures quiet { specs.GoesQuietly self.old self.new result }
     {
         memory.cache.add_failure(turn.moment.calendar, top.kind, &top.name, FAILURE_LIFE);
-        self.finish(top, Outcome::Failure, settings, turn, memory)
+        self.finish(top, Outcome::Failure, settings)
     }
 
     fn send(&mut self, top: Descent, server: usize, tcp: bool, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
@@ -728,7 +754,7 @@ impl Question {
     }
 
     /// Ends the descent that was worked on.
-    fn finish(&mut self, top: Descent, found: Outcome, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
+    fn finish(&mut self, top: Descent, found: Outcome, settings: &Settings) -> Step
         ensures quiet { specs.GoesQuietly self.old self.new result }
     {
         self.close_all();
@@ -923,10 +949,10 @@ fn is_in_zone(name: &Name, zone: &Name, calendar: u64, cache: &Cache) -> bool {
 }
 
 /// Looks for a zone above this server that has an address for it.
-fn find_glue(top: &mut Descent, arrived: u64, settings: &Settings, turn: Turn, memory: &mut Memory) {
+fn find_glue(top: &mut Descent, arrived: u64, cache: &Cache) {
     let mut from = top.name.copy();
     for _ in 0..labels(top.name.bytes()) {
-        let Some((above, item)) = memory.cache.referral(arrived, &from) else {
+        let Some((above, item)) = cache.referral(arrived, &from) else {
             return;
         };
         top.keep_glue(&item.authority);
@@ -938,8 +964,8 @@ fn find_glue(top: &mut Descent, arrived: u64, settings: &Settings, turn: Turn, m
     }
 }
 
-fn enter_closest(top: &mut Descent, from: &Name, arrived: u64, settings: &Settings, turn: Turn, memory: &mut Memory) {
-    if let Some((above, item)) = memory.cache.referral(arrived, from) {
+fn enter_closest(top: &mut Descent, from: &Name, arrived: u64, settings: &Settings, cache: &Cache) {
+    if let Some((above, item)) = cache.referral(arrived, from) {
         let count = labels(from.bytes());
         let zone = ending(from, if above <= count { count - above } else { 0 });
         top.enter(zone, &item.answers, &item.authority, &settings.reach);

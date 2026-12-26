@@ -687,6 +687,109 @@ func TestTableIsBounded(t *testing.T) {
 	})
 }
 
+// slowNames never replies about names that start with n, except the third time
+// about n0.
+func slowNames() server {
+	count := 0
+	return func(_ string, q *dnstest.Msg) (time.Duration, []byte) {
+		name := q.Question[0].Name.String()
+		switch {
+		case name == "alias.":
+			return quick, answers("alias. 600 CNAME known.")(q).Pack()
+		case name == "a.old.":
+			return quick, answers("old. 600 DNAME .")(q).Pack()
+		case name == "missing.":
+			m := rcode(dnstest.RcodeNXDomain)(q)
+			m.Flags |= dnstest.FlagAA
+			m.Authority = append(m.Authority, dnstest.MustRR(". 600 SOA . . 1 2 3 4 600"))
+			return quick, m.Pack()
+		case name == "n0.":
+			if count++; count == 3 {
+				return time.Second, answers("n0. 600 A 192.0.2.8")(q).Pack()
+			}
+			return -1, nil
+		case name[0] == 'n':
+			return -1, nil
+		}
+		return quick, answers(name + " 600 A 192.0.2.7")(q).Pack()
+	}
+}
+
+// What needs no server is answered at once in a full table, and nobody gives way for it.
+func TestFullTableStillAnswers(t *testing.T) {
+	inLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, map[string]server{root: slowNames()}, func(l *lab) {
+		known := map[string]int{"known.": 1, "alias.": 2, "a.old.": 3, "missing.": 0, "localhost.": 1, "x.invalid.": 0}
+		check := func() {
+			before := len(l.queries())
+			for name, count := range known {
+				m, took := l.ask(name, dnstest.TypeA)
+				if m.Rcode == dnstest.RcodeServFail || len(m.Answer) != count || took != 0 {
+					l.Errorf("%s: %v after %v", name, m, took)
+				}
+			}
+			if n := len(l.queries()); n != before {
+				l.Errorf("%d more queries", n-before)
+			}
+		}
+		l.ask("a.", dnstest.TypeA)
+		for name := range known {
+			l.ask(name, dnstest.TypeA)
+		}
+		began := time.Now()
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if m, _ := l.ask("n0.", dnstest.TypeA); len(m.Answer) != 1 {
+				l.Errorf("the oldest question gave way: %v", m)
+			}
+		})
+		time.Sleep(time.Millisecond)
+		for i := range 499 {
+			wg.Go(func() { l.ask(fmt.Sprintf("n%d.", i+1), dnstest.TypeA) })
+		}
+		time.Sleep(100 * time.Millisecond)
+		check()
+		if m, took := l.ask("other.", dnstest.TypeA); m.Rcode != dnstest.RcodeServFail || took != 0 {
+			l.Errorf("not full: %v after %v", m, took)
+		}
+		time.Sleep(2100*time.Millisecond - time.Since(began))
+		check()
+		wg.Wait()
+		// That it was refused isn't remembered.
+		if m, _ := l.ask("other.", dnstest.TypeA); len(m.Answer) != 1 {
+			l.Errorf("%v", m)
+		}
+	})
+}
+
+// If the oldest question gives way, a client can join another one that is open.
+func TestFullOfClients(t *testing.T) {
+	inLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, map[string]server{root: slowNames()}, func(l *lab) {
+		l.ask("known.", dnstest.TypeA)
+		var wg sync.WaitGroup
+		var gone time.Duration
+		wg.Go(func() { _, gone = l.ask("n1.", dnstest.TypeA) })
+		time.Sleep(time.Second)
+		for range 3999 {
+			wg.Go(func() { l.ask("n2.", dnstest.TypeA) })
+		}
+		time.Sleep(1100 * time.Millisecond)
+		if m, _ := l.ask("known.", dnstest.TypeA); len(m.Answer) != 1 || gone != 0 {
+			l.Errorf("%v; the oldest one ended after %v", m, gone)
+		}
+		before := len(l.queries())
+		wg.Go(func() {
+			if _, took := l.ask("n2.", dnstest.TypeA); took < time.Second {
+				l.Errorf("refused after %v", took)
+			}
+		})
+		synctest.Wait()
+		if gone != 2100*time.Millisecond || len(l.queries()) != before {
+			l.Errorf("the oldest one ended after %v, and %d queries went out", gone, len(l.queries())-before)
+		}
+		wg.Wait()
+	})
+}
+
 // chaos is a server that does something else for each name, but always the same.
 func chaos(seed maphash.Seed, address string) server {
 	return func(network string, q *dnstest.Msg) (time.Duration, []byte) {

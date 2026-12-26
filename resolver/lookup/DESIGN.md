@@ -23,7 +23,7 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 - **H.** After one round without success, servers without an address are looked up, before the second round.
 - **I.** Queries have EDNS with DO and a size of 1,232 bytes. After FORMERR they go out without it, within the 3 times of R9. A truncated reply over TCP is a failure.
 - **J.** Failures are remembered for 10 s, but not if the table was full.
-- **K.** At most 500 questions are open, and 4,000 clients wait. When full, the oldest question gets SERVFAIL if it is over 2 s old, otherwise the new one does.
+- **K.** At most 500 questions are open, and 4,000 clients wait. When full, the oldest question gets SERVFAIL if it is over 2 s old, otherwise the new one does. A question that can be answered without a server needs no place, so it always gets its answer.
 - **L.** If all servers of a remembered referral fail, the zone above is asked again, at most once per zone every 10 s.
 - **M.** If another question is asking the same servers for the same, this one waits for that once, and then looks in the cache.
 

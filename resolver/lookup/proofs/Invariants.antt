@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌
-from Rattle.lookup.crate.given use log-times-given, question-impl-Question-work-given, servers-choose-given, table-due-given, table-has_place-given, table-hurry-given,
+from Rattle.lookup.crate.given use log-times-given, question-impl-Question-look-given, question-impl-Question-work-given, servers-choose-given, table-due-given, table-has_place-given, table-hurry-given,
     table-oldest-given, table-soonest-given
 from Rattle.lookup.specs.Queries use HasAt, Sent, times
 from Rattle.lookup.specs.Questions use Same
@@ -24,6 +24,11 @@ log-times = record {
 
 abbrev pub question-impl-Question-work {𝓁} : question-impl-Question-work-given {𝓁, _}
 question-impl-Question-work = record {
+  steps = λ now. Same now.args.self.old now.self.old;
+}
+
+abbrev pub question-impl-Question-look {𝓁} : question-impl-Question-look-given {𝓁, _}
+question-impl-Question-look = record {
   steps = λ now. Same now.args.self.old now.self.old;
 }
 
