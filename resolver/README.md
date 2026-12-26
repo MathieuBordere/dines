@@ -182,6 +182,8 @@ The proofs have no axioms. They hold for any crypto that does what the trait `Cr
 
 - That the formulas for adding points really add points, for any two points: Renes, Costello and Batina (2015) for P-256 and P-384, RFC 8032 for Ed25519.
 - That the primes and orders of the curves are prime. The specification divides by *y* by multiplying with *y*^(*m* - 2), which is only right for a prime *m*.
+- That the number of points on P-256 and P-384 is their order. The formula needs that to work for all points, and so does checking a key only by the equation of its curve.
+- That for Ed25519, 2^((*p* - 1) / 4) is a square root of -1, and *d* isn't a square. Decoding needs the first, and that *Z* is never 0 needs the second.
 
 **Tested:** `cryptotest` compares digests and signatures with Go's crypto: right, forged and malformed ones, and numbers at each limit. Go accepts Ed25519 keys that RFC 8032 refuses, so special points are compared with a slow check written for this. With `-wycheproof`, it also downloads and asks 2,306 tests of Project Wycheproof.
 
