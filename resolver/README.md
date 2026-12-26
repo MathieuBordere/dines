@@ -29,6 +29,8 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `configshow` | Prints what `config` makes of a text, for the next one |
 | `configtest` | Go program that tests `config` |
 | `serve` | Decides everything between the sockets and `lookup`: who may ask, replies, TCP connections and the daily check of the root keys, by [this design](serve/DESIGN.md) |
+| `resolver` | The program: sockets, clocks, random numbers, signals and the log |
+| `resolvertest` | Go tests of the limits of the program, with real connections |
 
 ## Packets
 
@@ -244,9 +246,20 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 - That a question gets a reply at all: this depends on `lookup`, on servers, and on calls of `next`.
 - That numbers of connections and clients never repeat. They have 64 bits.
 - That every connection gets its turn, and that the first check begins soon.
-- That the keys for O3 come from the last 5 minutes. This follows from the lifetime of failures in `cache`.
+- That a client gets the records whenever they fit. The contract also allows an empty reply with the TC flag, or SERVFAIL over TCP.
+- That the server's own contract covers all of O3. `Desk::checked` promises to report exactly what follows from the answer that it got and from the failed keys in the cache. The contracts of `Server` don't say which cache, nor that `lookup` really asked the root.
 
-**Not tested yet:** it has no test of its own. The frozen tests and those of the program will run it.
+**Tested:** only as part of the program, see below.
+
+## The program
+
+`resolver` has one loop with `epoll`. It passes each event to `serve` and does what that says. The kernel only keeps some hundred UDP packets, so after each event the program moves them to a queue of its own, with at most 1,024 packets and about 1 MB.
+
+**Proven:** it has no undefined behaviour, and it calls the other crates as their contracts ask. All data is judged by the validation settings of the configuration.
+
+**Not proven, only tested:** that it passes on events and packets correctly. Mistakes here could send a packet to the wrong client, for example, although `serve` says where it goes. It may also panic, which ends the program. This is why it is small and decides nothing.
+
+**Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for connections, open questions and files (A6 to A8, A11), that every connection gets its turn, and the log (A14).
 
 ## Running it
 
@@ -263,4 +276,6 @@ go run ./dnssectest bazel-bin/dnssecshow/dnssecshow
 go run ./cryptotest -wycheproof bazel-bin/cryptoshow/cryptoshow
 go run ./configtest bazel-bin/configshow/configshow
 go test ./lookuptest -show $PWD/bazel-bin/lookupshow/lookupshow
+go test ./resolvertest -program $PWD/bazel-bin/resolver/resolver
+../test.sh -resolver bazel-bin/resolver/resolver    # the frozen tests
 ```

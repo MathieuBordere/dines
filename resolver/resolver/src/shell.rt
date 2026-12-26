@@ -1,0 +1,393 @@
+//! The event loop: A12. It passes on what happens, and does what `serve` says. It decides nothing.
+
+use crate::inbox::Inbox;
+use crate::log;
+use crate::system::{random, Epoll, Event, GONE, IN, OUT};
+use crate::upstream::Upstream;
+use lookup::Moment;
+use serve::{Actions, Server};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::os::fd::AsRawFd;
+use std::signal::Signals;
+use std::time::{Instant, SystemTime};
+use trust::World;
+
+/// Milliseconds. The calendar may jump, and it is only read after a wait.
+const LONGEST_WAIT: u64 = 1_000;
+/// How often memory goes back to the system.
+const RELEASE: u64 = 5_000;
+/// How much one source may do before the others get their turn.
+const TURNS: usize = 64;
+/// New connections at once. With 150 others and what is always open, they fit in the files kept for them.
+const ACCEPTS: usize = 32;
+/// More than there are connections, so that `Server::sweep` finds none that waited for its turn.
+const STEPS: usize = 256;
+const BUFFER: usize = 65_535;
+/// A connection keeps at most 64 KB that weren't looked at. This always fits beside a part of a question.
+const PIECE: usize = 32_768;
+
+/// The sort of a token for epoll. The number of the connection or query is below it, and they don't get this large
+/// within centuries.
+const CLIENT: u64 = 1 << 62;
+const UPSTREAM: u64 = 2 << 62;
+const NUMBER: u64 = CLIENT - 1;
+const SIGNALS: u64 = 0;
+const DATAGRAMS: u64 = 1;
+const LISTENER: u64 = 2;
+
+/// The socket of a connection in `Server::streams`.
+struct Client {
+    number: u64,
+    stream: TcpStream,
+    /// What epoll looks for.
+    flags: u32,
+}
+
+impl Drop for Client {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self);
+}
+
+#[keyed_by(World)]
+pub struct Shell<W: World> {
+    epoll: Epoll,
+    signals: Signals,
+    inbox: Inbox,
+    listener: TcpListener,
+    server: Server<W>,
+    clients: Vec<Client>,
+    upstreams: Vec<Upstream>,
+    most_upstreams: usize,
+    start: Instant,
+    /// Of the last wait: milliseconds since the start, and seconds of the calendar.
+    now: u64,
+    calendar: u64,
+}
+
+impl<W: World> Drop for Shell<W> {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self);
+}
+
+impl<W: World> Shell<W> {
+    #[unconfined]
+    #[partial]
+    pub fn new(
+        signals: Signals,
+        datagrams: UdpSocket,
+        listener: TcpListener,
+        server: Server<W>,
+        most_upstreams: usize,
+    ) -> io::Result<Shell<W>> {
+        let epoll = Epoll::new()?;
+        datagrams.set_nonblocking(true)?;
+        listener.set_nonblocking(true)?;
+        epoll.add(signals.as_raw_fd(), IN, SIGNALS)?;
+        epoll.add(datagrams.as_raw_fd(), IN, DATAGRAMS)?;
+        epoll.add(listener.as_raw_fd(), IN, LISTENER)?;
+        Ok(Shell {
+            epoll,
+            signals,
+            inbox: Inbox::new(datagrams),
+            listener,
+            server,
+            clients: Vec::new(),
+            upstreams: Vec::new(),
+            most_upstreams,
+            start: Instant::now(),
+            now: 0,
+            calendar: calendar(),
+        })
+    }
+
+    /// Until SIGTERM.
+    #[unconfined]
+    #[partial]
+    pub fn run(&mut self) -> io::Result<()>
+        requires { (now : ℕ) → W-World.happens now }
+    {
+        let mut buffer = Vec::zeroed(BUFFER);
+        let mut released = 0;
+        let mut is_busy = true;
+        loop {
+            let events = self.epoll.wait(if is_busy { 0 } else { self.patience() })?;
+            self.now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
+            self.calendar = calendar();
+            for event in events {
+                if event.token == SIGNALS {
+                    return Ok(());
+                }
+                self.handle(event, &mut buffer)?;
+                self.inbox.fill(&mut buffer);
+            }
+            self.hear_datagrams(&mut buffer)?;
+            is_busy = self.go_on(&mut buffer)?;
+            self.server.sweep(self.now);
+            is_busy |= self.settle() | !self.inbox.is_empty();
+            if self.now - released.min(self.now) >= RELEASE {
+                released = self.now;
+                std::alloc::release_kept();
+            }
+        }
+    }
+
+    /// Milliseconds until something has to be done.
+    fn patience(&self) -> u32 {
+        let wait = match self.server.next_timer() {
+            Some(timer) => timer.saturating_sub(self.now).min(LONGEST_WAIT),
+            None => LONGEST_WAIT,
+        };
+        wait as u32
+    }
+
+    /// With a new random number, for one event.
+    #[unconfined]
+    #[partial]
+    fn moment(&self) -> io::Result<Moment> {
+        Ok(Moment { now: self.now, calendar: self.calendar, random: random()? })
+    }
+
+    #[unconfined]
+    #[partial]
+    fn handle(&mut self, event: Event, buffer: &mut [u8]) -> io::Result<()>
+        requires { (now : ℕ) → W-World.happens now }
+    {
+        if event.token >= UPSTREAM {
+            return self.hear_server(event.token & NUMBER, buffer);
+        }
+        if event.token >= CLIENT {
+            self.hear_client(event.token & NUMBER, event.flags, buffer);
+            return Ok(());
+        }
+        if event.token == LISTENER {
+            self.accept();
+            return Ok(());
+        }
+        // `DATAGRAMS`: the inbox is filled after each event.
+        Ok(())
+    }
+
+    #[unconfined]
+    #[partial]
+    fn hear_datagrams(&mut self, buffer: &mut [u8]) -> io::Result<()>
+        requires { (now : ℕ) → W-World.happens now }
+    {
+        for _ in 0..TURNS {
+            let Some((from, packet)) = self.inbox.next() else {
+                return Ok(());
+            };
+            let actions = self.server.packet(self.moment()?, from, &packet);
+            self.perform(actions)?;
+            self.inbox.fill(buffer);
+        }
+        Ok(())
+    }
+
+    #[unconfined]
+    #[partial]
+    fn accept(&mut self) {
+        for _ in 0..ACCEPTS {
+            let Ok((stream, from)) = self.listener.accept() else {
+                return;
+            };
+            // Else the stream closes here.
+            if let Some(number) = self.server.connected(self.now, from.ip()) {
+                if self.prepare(&stream, number).is_ok() {
+                    self.clients.push(Client { number, stream, flags: IN });
+                } else {
+                    self.server.disconnected(number);
+                }
+            }
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn prepare(&self, stream: &TcpStream, number: u64) -> io::Result<()> {
+        stream.set_nonblocking(true)?;
+        // Replies are written whole, so waiting for more gains nothing.
+        stream.set_nodelay(true)?;
+        self.epoll.add(stream.as_raw_fd(), IN, CLIENT | number)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn hear_client(&mut self, number: u64, flags: u32, buffer: &mut [u8]) {
+        if flags & GONE != 0 {
+            self.server.disconnected(number);
+            return;
+        }
+        // With a question left, there may be no room for more.
+        let is_heard = match self.server.streams().iter().find(|it| it.number() == number) {
+            Some(it) => it.is_heard() && !it.has_question(),
+            None => false,
+        };
+        if flags & IN == 0 || !is_heard {
+            return;
+        }
+        let Some(client) = self.clients.iter().find(|it| it.number == number) else {
+            return;
+        };
+        let Some(piece) = buffer.get_mut(..PIECE) else {
+            return;
+        };
+        match (&client.stream).read(piece) {
+            Ok(0) => self.server.ended(number),
+            Ok(count) => {
+                if let Some(data) = piece.get(..count) {
+                    self.server.heard(number, data);
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(_) => self.server.disconnected(number),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn hear_server(&mut self, token: u64, buffer: &mut [u8]) -> io::Result<()> {
+        // An earlier event may have closed it.
+        let Some(upstream) = self.upstreams.iter_mut().find(|it| it.token == token) else {
+            return Ok(());
+        };
+        let origin = upstream.origin();
+        let heard = upstream.work(self.epoll, UPSTREAM | token, buffer);
+        for packet in heard.packets {
+            // One reply may have been enough.
+            if self.place(token).is_none() {
+                return Ok(());
+            }
+            let actions = self.server.arrived(self.moment()?, origin, &packet);
+            self.perform(actions)?;
+        }
+        if heard.is_broken {
+            if let Some(at) = self.place(token) {
+                self.upstreams.swap_remove(at);
+                let actions = self.server.broken(self.moment()?, token);
+                self.perform(actions)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn place(&self, token: u64) -> Option<usize> {
+        self.upstreams.iter().position(|it| it.token == token)
+    }
+
+    /// Questions that came over connections, and timers. Returns whether there may be more.
+    #[unconfined]
+    #[partial]
+    fn go_on(&mut self, buffer: &mut [u8]) -> io::Result<bool>
+        requires { (now : ℕ) → W-World.happens now }
+    {
+        for _ in 0..STEPS {
+            let Some(actions) = self.server.next(self.moment()?) else {
+                return Ok(false);
+            };
+            self.perform(actions)?;
+            self.inbox.fill(buffer);
+        }
+        Ok(true)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn perform(&mut self, actions: Actions) -> io::Result<()> {
+        // A query that can't be sent leads to others.
+        let mut todo = Vec::new();
+        todo.push(actions);
+        while let Some(actions) = todo.pop() {
+            for token in actions.closes {
+                if let Some(at) = self.place(token) {
+                    self.upstreams.swap_remove(at);
+                }
+            }
+            for datagram in actions.datagrams {
+                self.inbox.send(datagram.to, &datagram.packet);
+            }
+            for report in actions.reports {
+                log::report(report);
+            }
+            for query in actions.queries {
+                if self.upstreams.len() < self.most_upstreams {
+                    if let Ok(upstream) = Upstream::open(self.epoll, UPSTREAM | query.token, &query) {
+                        self.upstreams.push(upstream);
+                        continue;
+                    }
+                }
+                todo.push(self.server.broken(self.moment()?, query.token));
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes what waits for clients, and closes the sockets of connections that are gone. Returns whether a client took
+    /// something, because then it may ask more.
+    #[unconfined]
+    #[partial]
+    fn settle(&mut self) -> bool {
+        let mut has_moved = false;
+        let mut at = 0;
+        while at < self.clients.len() {
+            match self.tend(at) {
+                Some(moved) => {
+                    has_moved |= moved;
+                    at += 1;
+                }
+                None => {
+                    self.clients.swap_remove(at);
+                }
+            }
+        }
+        has_moved
+    }
+
+    /// `None` if this client has to go.
+    #[unconfined]
+    #[partial]
+    fn tend(&mut self, at: usize) -> Option<bool> {
+        let client = self.clients.get_mut(at)?;
+        let number = client.number;
+        let mut has_moved = false;
+        let stream = self.server.streams().iter().find(|it| it.number() == number)?;
+        if !stream.waiting().is_empty() {
+            match (&client.stream).write(stream.waiting()) {
+                Ok(count) => {
+                    self.server.took(self.now, number, count);
+                    has_moved = true;
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                Err(_) => {
+                    self.server.disconnected(number);
+                    return None;
+                }
+            }
+        }
+        let stream = self.server.streams().iter().find(|it| it.number() == number)?;
+        let hears = if stream.is_heard() { IN } else { 0 };
+        let writes = if stream.waiting().is_empty() { 0 } else { OUT };
+        if hears | writes != client.flags {
+            client.flags = hears | writes;
+            if self.epoll.change(client.stream.as_raw_fd(), client.flags, CLIENT | number).is_err() {
+                self.server.disconnected(number);
+                return None;
+            }
+        }
+        Some(has_moved)
+    }
+}
+
+/// Seconds since 1970.
+#[unconfined]
+#[partial]
+fn calendar() -> u64 {
+    match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(since) => since.as_secs(),
+        Err(_) => 0,
+    }
+}

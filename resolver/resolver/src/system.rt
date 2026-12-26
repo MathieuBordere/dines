@@ -1,0 +1,173 @@
+//! System calls that the standard library has no other way for.
+
+use std::io::{self, ErrorKind};
+use std::net::{SocketAddr, TcpStream};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::linux;
+
+const EPOLL_CLOEXEC: u32 = 0x8_0000;
+const EPOLL_CTL_ADD: u32 = 1;
+const EPOLL_CTL_MOD: u32 = 3;
+/// Something to read.
+pub const IN: u32 = 1;
+/// Room to write.
+pub const OUT: u32 = 4;
+/// An error, or closed in both directions. These come unasked.
+pub const GONE: u32 = 8 | 16;
+
+const EVENT_SIZE: usize = 12;
+/// Handled before the clocks are read again.
+pub const MOST_EVENTS: usize = 64;
+
+const AF_INET: u16 = 2;
+const AF_INET6: u16 = 10;
+/// SOCK_STREAM, SOCK_NONBLOCK and SOCK_CLOEXEC.
+const STREAM: u32 = 1 | 0x800 | 0x8_0000;
+const EBADF: i32 = 9;
+const EINPROGRESS: i32 = 115;
+const RLIMIT_NOFILE: u32 = 7;
+
+fn checked(answer: isize) -> io::Result<usize> {
+    // Linux's error numbers are at most 4095.
+    if answer >= -4095 && answer < 0 {
+        return Err(io::Error::from_raw_os_error(-answer as i32));
+    }
+    Ok(answer.cast_unsigned())
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub flags: u32,
+    pub token: u64,
+}
+
+/// Tells which sockets have something to do. It lives as long as the program, so nothing closes it.
+#[derive(Clone, Copy)]
+pub struct Epoll {
+    descriptor: u32,
+}
+
+impl Epoll {
+    #[unconfined]
+    #[partial]
+    pub fn new() -> io::Result<Epoll> {
+        let answer = checked(linux::epoll_create1(EPOLL_CLOEXEC))?;
+        match u32::try_from(answer) {
+            Ok(descriptor) => Ok(Epoll { descriptor }),
+            Err(_) => Err(io::Error::from_raw_os_error(EBADF)),
+        }
+    }
+
+    /// Closing a descriptor takes it out again.
+    #[unconfined]
+    #[partial]
+    pub fn add(self, descriptor: i32, flags: u32, token: u64) -> io::Result<()> {
+        let event = event(flags, token);
+        checked(linux::epoll_ctl_add(self.descriptor, EPOLL_CTL_ADD, descriptor.cast_unsigned(), Some(&event)))?;
+        Ok(())
+    }
+
+    #[unconfined]
+    #[partial]
+    pub fn change(self, descriptor: i32, flags: u32, token: u64) -> io::Result<()> {
+        let event = event(flags, token);
+        checked(linux::epoll_ctl_mod(self.descriptor, EPOLL_CTL_MOD, descriptor.cast_unsigned(), Some(&event)))?;
+        Ok(())
+    }
+
+    #[unconfined]
+    #[partial]
+    pub fn wait(self, milliseconds: u32) -> io::Result<Vec<Event>> {
+        let mut buffer = [0; EVENT_SIZE * MOST_EVENTS];
+        let count = match checked(linux::epoll_wait(self.descriptor, &mut buffer, MOST_EVENTS as u32, milliseconds)) {
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => 0,
+            Err(error) => return Err(error),
+        };
+        let mut out = Vec::new();
+        for i in 0..count.min(MOST_EVENTS) {
+            let at = EVENT_SIZE * i;
+            let mut flags = [0; 4];
+            flags.copy_from_slice(&buffer[at..at + 4]);
+            let mut token = [0; 8];
+            token.copy_from_slice(&buffer[at + 4..at + 12]);
+            out.push(Event { flags: u32::from_le_bytes(flags), token: u64::from_le_bytes(token) });
+        }
+        Ok(out)
+    }
+}
+
+fn event(flags: u32, token: u64) -> [u8; EVENT_SIZE] {
+    let [a, b, c, d] = flags.to_le_bytes();
+    let [e, f, g, h, i, j, k, l] = token.to_le_bytes();
+    [a, b, c, d, e, f, g, h, i, j, k, l]
+}
+
+/// From the kernel's random generator (N3).
+#[unconfined]
+#[partial]
+pub fn random() -> io::Result<u64> {
+    let mut bytes = [0; 8];
+    loop {
+        match checked(linux::getrandom(&mut bytes, 0)) {
+            Ok(8) => return Ok(u64::from_le_bytes(bytes)),
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// How many files may be open. The library can't change it.
+#[unconfined]
+#[partial]
+pub fn most_files() -> io::Result<u64> {
+    let mut limits = [0; 16];
+    checked(linux::prlimit64(0, RLIMIT_NOFILE, 0, &mut limits))?;
+    let [a, b, c, d, e, f, g, h, _, _, _, _, _, _, _, _] = limits;
+    Ok(u64::from_le_bytes([a, b, c, d, e, f, g, h]))
+}
+
+/// Starts to connect over TCP, and doesn't wait for it.
+#[unconfined]
+#[partial]
+pub fn connect(address: SocketAddr) -> io::Result<TcpStream> {
+    let family = match address {
+        SocketAddr::V4(_) => AF_INET,
+        SocketAddr::V6(_) => AF_INET6,
+    };
+    let number = checked(linux::socket(family as u32, STREAM, 0))?;
+    let Ok(descriptor) = i32::try_from(number) else {
+        return Err(io::Error::from_raw_os_error(EBADF));
+    };
+    // Nothing else knows the new descriptor.
+    let stream = unsafe { TcpStream::from_raw_fd(descriptor) };
+    let place = place(family, address);
+    match checked(linux::connect(stream.as_raw_fd().cast_unsigned(), Some(&place), place.len() as u32)) {
+        Ok(_) => Ok(stream),
+        Err(error) if error.raw_os_error() == Some(EINPROGRESS) => Ok(stream),
+        Err(error) => Err(error),
+    }
+}
+
+/// `sockaddr_in` or `sockaddr_in6`: family, port, and for IPv6 a flow label of 0 before the address and a scope of 0
+/// after it.
+fn place(family: u16, address: SocketAddr) -> Vec<u8>
+    ensures { (0 < length result) × (length result ≤ 28) }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(&family.to_le_bytes());
+    out.extend_from_slice(&address.port().to_be_bytes());
+    match address {
+        SocketAddr::V4(it) => {
+            out.extend_from_slice(&it.ip().octets());
+            out.extend_from_slice(&[0; 8]);
+        }
+        SocketAddr::V6(it) => {
+            out.extend_from_slice(&[0; 4]);
+            out.extend_from_slice(&it.ip().octets());
+            out.extend_from_slice(&[0; 4]);
+        }
+    }
+    out
+}

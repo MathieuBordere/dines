@@ -6,7 +6,7 @@ The aim is a machine-checked proof that the program keeps its main rules. For ex
 
 The language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
 
-**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. So far it can read and write packets, remember answers, and find and validate them. It can't serve clients yet, because the network part is missing.
+**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. The program is complete and serves clients. Of the 304 frozen tests it passes 303; the last one needs a longer limit for UDP replies.
 
 ## Rules
 

@@ -1,0 +1,95 @@
+//! A validating DNS resolver. `docs/CONTRACT.md` says how to run it, and `serve/DESIGN.md` how it works.
+
+#![targets("x86_64-linux")]
+
+mod inbox;
+mod log;
+mod shell;
+mod system;
+mod upstream;
+
+use config::{read, Config};
+use lookup::{Settings, Table};
+use serve::Server;
+use shell::Shell;
+use std::io;
+use std::marker::Brand;
+use std::net::{TcpListener, UdpSocket};
+use std::signal::{Signal, Signals};
+use system::most_files;
+use trust::{Rules, World};
+
+const MOST_UPSTREAMS: u64 = 2_000;
+/// For clients, listeners and the rest.
+const OTHER_FILES: u64 = 200;
+/// Too many open files.
+const EMFILE: i32 = 24;
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    let mut arguments = std::env::args().skip(1);
+    let (Some(path), None) = (arguments.next(), arguments.next()) else {
+        log::usage();
+        return 2;
+    };
+    let text = match std::fs::read(path.as_str()) {
+        Ok(text) => text,
+        Err(error) => {
+            log::failure("no-config", &error);
+            return 1;
+        }
+    };
+    let config = match read(&text) {
+        Ok(config) => config,
+        Err(mistake) => {
+            log::mistake(mistake);
+            return 1;
+        }
+    };
+    match start(config) {
+        Ok(()) => {
+            log::stop();
+            0
+        }
+        Err(error) => {
+            log::failure("failure", &error);
+            1
+        }
+    }
+}
+
+/// The proofs choose the world here, from these settings.
+#[unconfined]
+#[partial]
+fn start(config: Config) -> io::Result<()> {
+    serve::<Brand>(config)
+}
+
+/// All labels refer to the settings about validation. Returns after SIGTERM.
+#[unconfined]
+#[partial]
+fn serve<W: World>(config: Config) -> io::Result<()>
+    requires settings { config.validation ≡ W-World.settings }
+    requires moments { (now : ℕ) → W-World.happens now }
+{
+    let Config { listen, allow, validation, reach, minimise, cache_bytes } = config;
+    // From here on SIGTERM waits until the loop sees it.
+    let signals = Signals::new(&[Signal::Terminate])?;
+    let datagrams = UdpSocket::bind(listen)?;
+    let listener = TcpListener::bind(listen)?;
+    let files = most_files()?;
+    if files <= OTHER_FILES {
+        return Err(io::Error::from_raw_os_error(EMFILE));
+    }
+    log::start(listen);
+    if files < MOST_UPSTREAMS + OTHER_FILES {
+        log::few_files(files, MOST_UPSTREAMS + OTHER_FILES);
+    }
+    if validation.anchors.is_empty() {
+        log::no_validation();
+    }
+    let upstreams = (files - OTHER_FILES).min(MOST_UPSTREAMS) as usize;
+    let table = Table::new(Settings { rules: Rules::<W>::new(validation), reach, minimise }, cache_bytes);
+    Shell::new(signals, datagrams, listener, Server::new(allow, table), upstreams)?.run()
+}

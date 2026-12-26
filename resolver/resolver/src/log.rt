@@ -1,0 +1,58 @@
+//! The log on standard output: A14. If nobody reads it, the resolver goes on.
+
+use config::Mistake;
+use serve::Report;
+use std::io::{self, Write};
+use std::net::SocketAddr;
+
+#[unconfined]
+#[partial]
+pub fn report(report: Report) {
+    let _ = match report {
+        Report::UnknownKey(tag) => writeln!(io::stdout(), "level=WARN event=unknown-root-key key_tag={tag}"),
+        Report::InvalidKeys => writeln!(io::stdout(), "level=ERROR event=invalid-root-keys"),
+    };
+}
+
+#[unconfined]
+#[partial]
+pub fn start(listen: SocketAddr) {
+    let _ = writeln!(io::stdout(), "level=INFO event=start listen={listen}");
+}
+
+#[unconfined]
+#[partial]
+pub fn stop() {
+    let _ = writeln!(io::stdout(), "level=INFO event=stop");
+}
+
+#[unconfined]
+#[partial]
+pub fn no_validation() {
+    let _ = writeln!(io::stdout(), "level=WARN event=no-validation");
+}
+
+#[unconfined]
+#[partial]
+pub fn few_files(most: u64, wanted: u64) {
+    let _ = writeln!(io::stdout(), "level=WARN event=few-open-files limit={most} wanted={wanted}");
+}
+
+/// Line 0 stands for the whole file.
+#[unconfined]
+#[partial]
+pub fn mistake(mistake: Mistake) {
+    let _ = writeln!(io::stdout(), "level=ERROR event=invalid-config line={} why=\"{}\"", mistake.line, mistake.why);
+}
+
+#[unconfined]
+#[partial]
+pub fn failure(what: &str, error: &io::Error) {
+    let _ = writeln!(io::stdout(), "level=ERROR event={what} why=\"{error}\"");
+}
+
+#[unconfined]
+#[partial]
+pub fn usage() {
+    let _ = writeln!(io::stdout(), "level=ERROR event=usage why=\"run it as: resolver CONFIG\"");
+}

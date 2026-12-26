@@ -1,0 +1,61 @@
+//! The questions that came over UDP.
+
+use std::collections::VecDeque;
+use std::net::{SocketAddr, UdpSocket};
+
+const MOST_PACKETS: usize = 1_024;
+const MOST_BYTES: usize = 1_048_576;
+
+/// The kernel only keeps some hundred packets, and the library can't change that. Checking signatures takes
+/// milliseconds, so a burst of questions could get lost meanwhile. That is why packets wait here too.
+pub struct Inbox {
+    socket: UdpSocket,
+    waiting: VecDeque<(SocketAddr, Vec<u8>)>,
+    /// How many bytes wait.
+    bytes: usize,
+}
+
+impl Drop for Inbox {
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    fn drop(&mut self);
+}
+
+impl Inbox {
+    pub fn new(socket: UdpSocket) -> Inbox {
+        Inbox { socket, waiting: VecDeque::new(), bytes: 0 }
+    }
+
+    /// Takes what the kernel has. When enough waits, the rest stays there.
+    #[unconfined]
+    #[partial]
+    pub fn fill(&mut self, buffer: &mut [u8]) {
+        while self.waiting.len() < MOST_PACKETS && self.bytes < MOST_BYTES {
+            let Ok((count, from)) = self.socket.recv_from(buffer) else {
+                return;
+            };
+            if let Some(packet) = buffer.get(..count) {
+                self.bytes = self.bytes.saturating_add(packet.len());
+                self.waiting.push_back((from, packet.to_vec()));
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    pub fn next(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
+        let (from, packet) = self.waiting.pop_front()?;
+        self.bytes = self.bytes.saturating_sub(packet.len());
+        Some((from, packet))
+    }
+
+    #[unconfined]
+    #[partial]
+    pub fn send(&self, to: SocketAddr, packet: &[u8]) {
+        // Nobody can help a client that can't be reached.
+        let _ = self.socket.send_to(packet, to);
+    }
+}
