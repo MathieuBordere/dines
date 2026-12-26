@@ -1,0 +1,18 @@
+//! Everything between the sockets and `lookup`, as `DESIGN.md` says. Nothing here sends or waits: an event goes in, and
+//! what has to be done comes out.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod desk;
+mod frames;
+mod question;
+mod reply;
+mod server;
+mod stream;
+mod watch;
+
+pub use frames::{framed, Frames, Next};
+pub use server::{Actions, Datagram, Server};
+pub use stream::Stream;
+pub use watch::Report;

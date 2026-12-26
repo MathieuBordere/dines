@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Desks {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.packet.specs.Lemmas.Taken use taken
+from Rattle.serve.specs.Desks use Settles, ends, settled
+from Rattle.serve.specs.Watching use Checks, IsResult, begins, begun, ends, ended, is_due, rests
+from Rattle.serve.types use
+    desk-Reply as Reply, desk-Waiting as Waiting, watch-Report as WatchReport, watch-Watch as Watch
+from std.Bool use Bool, false, true
+from std.List use List, Permᴰ, [], append-nil, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ◌≡◌, refl, subst, sym, ◌∙◌
+
+settles_from : {W : Type 0} {before other after : List Waiting} {replies : List Reply} → Permᴰ before other
+    → Settles W other after replies → Settles W before after replies
+settles_from same (settled moves) = settled (Permᴰ.trans same moves)
+settles_from same (ends it reply others moves right) =
+    ends it reply (settles_from same others) moves right
+
+-- A check doesn't begin while one is going on.
+not_twice : (it : Watch) (now : ℕ) → is_due (begun it) now ≡ true → ⊥
+not_twice it now is = grind_qf
+
+-- Right after its end, a check isn't due.
+not_due : (it : Watch) (now : ℕ) (has_result : Bool) → is_due (ended it now has_result) now ≡ true → ⊥
+unfolding if◌then◌else◌
+not_due it now has_result is = grind_qf
+
+joined : {W : Type 0} {settings : Settings} {now : ℕ} {one two three : Watch} {before after : List WatchReport}
+    → Checks W settings now one two before → Checks W settings now two three after
+    → Checks W settings now one three (before ++ after)
+joined {W} {settings} {now} {one} {two} {before} first rests =
+    subst (Checks W settings now one two) (sym (append-nil before)) first
+joined rests second = second
+joined {now} {one} (begins due) (begins again) = absurd (not_twice one now again)
+joined (begins due) (ends has_result _ right) = ends has_result (inr due) right
+joined {now} {one} (ends had _ _) (begins again) = absurd (not_due one now had again)
+joined (ends _ _ _) (ends _ (inl never) _) = absurd (cc only never)
+joined {now} {one} (ends had _ _) (ends _ (inr again) _) = absurd (not_due one now had again)
+
+mod _
+    ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ where
+  pub desk-impl-Desk-W-pass_on-loop-i-init : needs.desk-impl-Desk-W-pass_on-loop-i-init-goal
+  desk-impl-Desk-W-pass_on-loop-i-init W known =
+      let old = known.args.self.old in
+      (subst (Settles W.W.Value old.waiting old.waiting) (sym known.new-replies.ensures.value)
+        (settled (Permᴰ.refl old.waiting)),
+        subst (Checks W.W.Value W.W-World.settings known.args.moment.calendar old.watch old.watch)
+          (sym known.new-reports.ensures.value) rests)
+
+  pub desk-impl-Desk-W-pass_on-loop-j-preserved : needs.desk-impl-Desk-W-pass_on-loop-j-preserved-goal
+  desk-impl-Desk-W-pass_on-loop-j-preserved W known =
+      let (before, watched) = known.loop-j.invariant in
+      elim known.if-deref-eq0.branch [
+        | inl way ↦
+            rw (way.self-is, way.replies-is, way.reports-is, way.append.ensures.elements)
+              (rw way.checked.ensures.same before, joined watched way.checked.ensures.checks)
+        | inr way ↦
+            let still : Checks W.W.Value W.W-World.settings known.args.moment.calendar known.args.self.old.watch
+                known.if-deref-eq0.self.watch known.if-deref-eq0.reports =
+              rw (way.self-is, way.reports-is, way.finish.ensures.same) watched in
+            elim way.after-match-finish.branch [
+              | inl one ↦
+                  let (it, left, right) = rw one.in-Some.is at way.finish.ensures.ends in
+                  (rw (way.self-is, way.replies-is, one.replies-is, one.push.ensures.value)
+                    (ends it one.in-Some.field-0 before left right), still)
+              | inr none ↦
+                  let same = rw none.in-None.is at way.finish.ensures.ends in
+                  (rw (way.self-is, way.replies-is, none.replies-is, same) before, still)
+            ]
+      ]
+
+  pub desk-impl-Desk-W-finish-returns-clause-ends : needs.desk-impl-Desk-W-finish-returns-clause-ends-goal
+  desk-impl-Desk-W-finish-returns-clause-ends W known =
+      let old = known.args.self.old.waiting in
+      let it = known.swap_remove-to.result in
+      let left = subst (λ l. Permᴰ old (it ∷ l)) (sym known.swap_remove-to.ensures.rest)
+        (taken old known.in_ok-at.field-0 it known.swap_remove-to.ensures.value) in
+      rw known.end-self (it, left, (refl, λ packet is. (known.args.found.now,
+        rw (sym known.is_stream.ensures.value) (known.answer.ensures.reply packet is))))
+
+  pub desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-hears :
+      needs.desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-hears-goal
+  desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-hears W known =
+      let it : Waiting = record { number = 0; to = known.args.to; asked = known.args.asked; } in
+      let old = known.args.self.old.waiting in
+      let reply : Reply = record { to = known.args.to; packet = known.answer.result; } in
+      rw (known.end-self, known.replied.ensures.value.0)
+        (it, refl, refl, ends it reply (settled (Permᴰ.refl (it ∷ old))) (Permᴰ.refl (it ∷ old))
+          (refl, λ packet is. (known.failure-found.result,
+            rw (sym known.is_stream.ensures.value) (known.answer.ensures.reply packet is))))
+
+  pub desk-impl-Desk-W-ask-returns-clause-hears : needs.desk-impl-Desk-W-ask-returns-clause-hears-goal
+  desk-impl-Desk-W-ask-returns-clause-hears W known =
+      let old = known.args.self.old.waiting in
+      let it : Waiting =
+        record { number = known.args.self.old.number; to = known.args.to; asked = known.args.asked; } in
+      let first : Permᴰ (it ∷ old) known.borrow-push.new = rw known.push.ensures.value (Permᴰ.append_comm [ it ] old) in
+      (it, refl, refl, rw known.end-self (settles_from first known.pass_on.ensures.settles))
+
+  pub desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-checks :
+      needs.desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-checks-goal
+  desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-checks W known =
+      rw (known.end-self, known.replied.ensures.value.1) rests
+
+  pub desk-impl-Desk-W-hear-returns-clause-checks : needs.desk-impl-Desk-W-hear-returns-clause-checks-goal
+  desk-impl-Desk-W-hear-returns-clause-checks W known =
+      elim known.match-verdict.branch [
+        | inl way ↦ rw (way.end-self, way.value-is, way.nothing.ensures.value.1) rests
+        | inr (inl way) ↦ rw (way.end-self, way.value-is, way.replied.ensures.value.1) rests
+        | inr (inr way) ↦ rw way.value-is way.ask.ensures.checks
+      ]
+
+  pub desk-impl-Desk-W-checked-returns-then-not-is_checking-clause-checks :
+      needs.desk-impl-Desk-W-checked-returns-then-not-is_checking-clause-checks-goal
+  desk-impl-Desk-W-checked-returns-then-not-is_checking-clause-checks W known =
+      rw (known.end-self, known.new.ensures.value) rests
+
+  pub desk-impl-Desk-W-checked-returns-clause-checks : needs.desk-impl-Desk-W-checked-returns-clause-checks-goal
+  desk-impl-Desk-W-checked-returns-clause-checks W known =
+      let checking = inl (sym known.is_checking.ensures.value ∙ known.if-not-is_checking.is) in
+      elim known.match-all.branch [
+        | inl way ↦
+            let found = known.args.found.now in
+            let refused = known.refused_root_keys-refused.result in
+            let right = subst (λ s. IsResult s found refused (some way.in-Some.field-0)) known.settings.ensures.value
+              (subst (λ l. IsResult known.settings.result.now found l (some way.in-Some.field-0))
+                known.deref.ensures.value
+                (rw way.in-Some.is at known.reports-all.ensures.value)) in
+            rw (known.end-self, way.self-watch-is, way.end.ensures.value, way.value-is)
+              (ends true checking (found, refused, right))
+        | inr way ↦
+            rw (known.end-self, way.self-watch-is, way.end-in-None.ensures.value, way.value-is)
+              (ends false checking way.new-in-None.ensures.value)
+      ]
+
+  pub desk-impl-Desk-W-wake-returns-then-is_due : needs.desk-impl-Desk-W-wake-returns-then-is_due-goal
+  desk-impl-Desk-W-wake-returns-then-is_due W known =
+      let due = sym known.is_due.ensures.value ∙ known.if-is_due.is in
+      let later = rw known.begin.ensures.value at known.pass_on.ensures.checks in
+      rw known.end-self (known.pass_on.ensures.settles, joined (begins due) later)

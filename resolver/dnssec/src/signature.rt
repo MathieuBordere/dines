@@ -186,7 +186,7 @@ pub fn has_tag(tag: u16, algorithm: u8, key: &Record) -> bool
 }
 
 /// RFC 4034, appendix B.
-fn key_tag(key: &[u8]) -> u16
+pub fn key_tag(key: &[u8]) -> u16
     requires { length key.now < 65536 }
     ensures { result ≡ specs.key_tag key.now }
 {

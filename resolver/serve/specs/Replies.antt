@@ -1,0 +1,116 @@
+-- What a client gets back: D13, A3, A4 and A5.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from Rattle.cache.types use Secure, item-Label as Label
+from Rattle.packet.specs.Messages use Message, Question, Record, contents
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same
+from Rattle.serve.specs.Questions use checking_disabled, has, wants_label, with_proofs
+from Rattle.serve.types use question-Asked as Asked, question-Head as Head, question-Refusal as Refusal
+from Rattle.trust.types use Failure, MissingName, MissingType, Records, TooLong, path-End as End, path-Found as Found
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- The parts
+
+abbrev pub repeats : Head → (flag : ℕ) → ℕ
+repeats head flag = if has head.flags flag then flag else 0
+
+-- A reply (0x8000) of a server that asks others (0x80), with the opcode, RD (0x100) and CD (0x10) of the question.
+abbrev pub flags : Head → (code flag : ℕ) → ℕ
+flags head code flag =
+    0x8080 + head.flags / 2048 % 16 * 2048 + repeats head 0x100 + repeats head 0x10 + flag + code % 16
+
+unfoldable pub options : Head → (code : ℕ) → List Record
+options head code = elim head.edns [
+  | none ↦ []
+  | some it ↦ [ record {
+      owner = [ 0 ]; kind = 41; class = 1232;
+      ttl = code / 16 * 0x1000000 + (if it.with_proofs then 0x8000 else 0); rdata = [];
+    } ]
+]
+
+unfoldable pub questions : Option Question → List Question
+questions none = []
+questions (some it) = [ it ]
+
+unfoldable pub reply : Head → (code flag : ℕ) → Option Question → (answers authority : List Record) → Message
+reply head code flag question answers authority = record {
+    id = head.id; flags = flags head code flag; questions = questions question;
+    answers = answers; authority = authority; additional = options head code;
+  }
+
+unfoldable pub refusing : Refusal → Message
+refusing it = reply it.head it.code 0 it.question [] []
+
+-- With the upper and lower case of the client.
+abbrev pub repeated : Asked → Question
+repeated asked = record { owner = asked.name; kind = asked.kind; class = 1; }
+
+unfoldable pub empty : Asked → (code flag : ℕ) → Message
+empty asked code flag = reply asked.head code flag (some (repeated asked)) [] []
+
+-- ---- Records
+
+-- Signatures (46), NSEC (47) and NSEC3 records (50).
+abbrev pub is_proof : (kind : ℕ) → Bool
+is_proof kind = kind == 46 || kind == 47 || kind == 50
+
+unfoldable pub shown : (all : Bool) (kind : ℕ) → List Record → List Record
+shown _ _ [] = []
+shown all kind (first ∷ others) =
+    if all || first.kind == kind || not (is_proof first.kind) then first ∷ shown all kind others
+    else shown all kind others
+
+unfoldable pub is_shown_secure : Head → Label → Bool
+is_shown_secure head Secure = wants_label head && not (checking_disabled head)
+is_shown_secure _ _ = false
+
+-- No error, a missing name (3), a name that an alias makes too long (6), and a failure (2).
+unfoldable pub code : End → ℕ
+code Records = 0
+code MissingType = 0
+code MissingName = 3
+code TooLong = 6
+code Failure = 2
+
+-- ---- Sizes
+
+unfoldable pub limit : Head → (tcp : Bool) → ℕ
+limit _ true = 65535
+limit head false = elim head.edns [
+  | none ↦ 512
+  | some it ↦ if it.size <? 512 then 512 else if 1232 <? it.size then 1232 else it.size
+]
+
+-- The packet reads back as exactly this message, and is no longer than the limit.
+abbrev pub IsPacket : Message → (limit : ℕ) (packet : List ℕ) → Type 0
+IsPacket message limit packet = (length packet ≤ limit) × (contents packet 0 ≡ some (message, length packet))
+
+-- ---- Answers
+
+mod _ {W : Type 0} where
+  unfoldable pub is_for : Asked → Found W → Bool
+  is_for asked found =
+      found.kind == asked.kind
+      && (if checking_disabled asked.head then found.checking_disabled else not found.checking_disabled)
+      && is_same found.name asked.name
+
+  -- The AD flag is 0x20.
+  unfoldable pub whole : Asked → Found W → (code : ℕ) → Message
+  whole asked found code =
+      reply asked.head code (if is_shown_secure asked.head found.label then 0x20 else 0) (some (repeated asked))
+        (shown (with_proofs asked.head) asked.kind found.answers) (shown (with_proofs asked.head) 0 found.authority)
+
+  -- What was found, if it is for this question. Without it, the client learns that it failed (2), or that it has to ask
+  -- over TCP because the answer is too long (0x200).
+  abbrev pub IsReply : Asked → Found W → (tcp : Bool) (packet : List ℕ) → Type 0
+  IsReply asked found tcp packet =
+      let most = limit asked.head tcp in
+      ((is_for asked found ≡ true) × (code found.end ≢ 2) × IsPacket (whole asked found (code found.end)) most packet)
+      ⊎ (((is_for asked found ≡ false) ⊎ (code found.end ≡ 2) ⊎ (tcp ≡ true)) × IsPacket (empty asked 2 0) most packet)
+      ⊎ ((tcp ≡ false) × IsPacket (empty asked (code found.end) 0x200) most packet)

@@ -3,8 +3,10 @@
 use crate::query::{Origin, Query};
 use crate::question::{Finished, Memory, Moment, Question, Settings, Step, Turn};
 use crate::servers::Bad;
-use packet::Name;
+use packet::{Name, Record};
 use trust::{Found, Vault, World};
+
+const DNSKEY: u16 = 48;
 
 const MOST_QUESTIONS: usize = 500;
 const MOST_CLIENTS: usize = 4000;
@@ -50,6 +52,17 @@ impl<W: World> Table<W> {
     {
         let memory = Memory { vault: Vault::new(cache_size), bad: Bad::new() };
         Table { settings, memory, questions: Vec::new(), token: 0 }
+    }
+
+    pub fn settings(&self) -> &dnssec::Settings
+        ensures { result.now ≡ W-World.settings }
+    {
+        self.settings.rules.settings()
+    }
+
+    /// The keys of the root that failed validation in the last minutes. Anyone may have made them.
+    pub fn refused_root_keys(&self, calendar: u64) -> Vec<Record> {
+        self.memory.vault.refused(calendar, DNSKEY, &Name::root())
     }
 
     /// When to call `wake`, on the monotonic clock. `None` means that nothing is open.

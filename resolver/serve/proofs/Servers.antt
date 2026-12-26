@@ -1,0 +1,659 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Servers {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.alloc.specs.Vec use swap_remove
+from Rattle.config.specs.Networks use address_of, holds
+from Rattle.config.types use network-Network as Network
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Lemmas.Taken use same_length, still_before, taken, taken_after
+from Rattle.serve.crate.proofs.Lists use Each, each_pushed
+from Rattle.serve.specs.Desks use Hears, Settles, ends, settled
+from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.Servers use
+    Delivers, HasNumber, IsAllowed, IsReady, NoneHas, NoneReady, RestsLongest, Touches, datagram, may_ask,
+    nothing, opened, stream, too_long
+from Rattle.serve.specs.Streams use Stream, answered, has_question, is_over, is_paused
+from Rattle.serve.specs.Watching use rests
+from Rattle.serve.types use
+    Ask, Refuse, Silence, Stream as OverStream, desk-Place as Place, desk-Reply as Reply, desk-Waiting as Waiting,
+    question-Verdict as Verdict
+from Rattle.std.specs.System.NetRanges use ip_of
+from native.List use length, length-set, set, set-set
+from std.Bool use false, true, ◌||◌
+from std.List use List, Permᴰ, [], append_assoc, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What holds for the places of all who wait holds for the places of all who get a reply.
+
+each_cons : {A : Type 0} (P : A → Type 0) {first : A} {others : List A} → P first → Each P others
+    → Each P (first ∷ others)
+each_cons P one _ zero x is = let same : _ ≡ x = cc only is in subst P same one
+each_cons _ _ all (suc n) x at = all n x at
+
+each_later : {A : Type 0} (P : A → Type 0) {first : A} {others : List A} → Each P (first ∷ others) → Each P others
+each_later _ all n x at = all (suc n) x at
+
+each_swapped : {A : Type 0} (P : A → Type 0) (others : List A) {a b c d : A} → a ≡ c → b ≡ d → Each P (a ∷ b ∷ others)
+    → Each P (d ∷ c ∷ others)
+each_swapped P others {a} {b} {c} first second all =
+    each_cons P {others = c ∷ others} (subst P second (all 1 _ refl))
+      (each_cons P {others = others} (subst P first (all 0 _ refl)) (λ n x at. all (suc (suc n)) x at))
+
+each_moved : {A : Type 0} (P : A → Type 0) {one other : List A} → Permᴰ one other → Each P one → Each P other
+each_moved _ Permᴰ.nil all = all
+each_moved P (Permᴰ.cons is moves) all =
+    each_cons P (subst P is (all 0 _ refl)) (each_moved P moves (each_later P all))
+each_moved P (Permᴰ.swap {l} first second) all = each_swapped P l first second all
+each_moved P (Permᴰ.trans one two) all = each_moved P two (each_moved P one all)
+
+mod _ {W : Type 0} (P : Place → Type 0) where
+  abbrev AllWait : List Waiting → Type 0
+  AllWait = Each (λ it. P it.to)
+
+  abbrev AllReplies : List Reply → Type 0
+  AllReplies = Each (λ it. P it.to)
+
+  settles_for : {before after : List Waiting} {replies : List Reply} → Settles W before after replies → AllWait before
+      → AllWait after × AllReplies replies
+  settles_for (settled moves) all = (each_moved (λ it. P it.to) moves all, λ _ _ never. absurd (cc only never))
+  settles_for (ends it reply others moves (same, _)) all =
+      let (middle, replies) = settles_for others all in
+      let rest = each_moved (λ it. P it.to) moves middle in
+      (each_later (λ it. P it.to) rest, each_pushed (λ it. P it.to) refl replies (subst P (sym same) (rest 0 it refl)))
+
+  hears_for : (to : Place) (verdict : Verdict) {before after : List Waiting} {replies : List Reply} → P to
+      → Hears W to verdict before after replies → AllWait before → AllWait after × AllReplies replies
+  hears_for to Silence _ (same, no_reply) all =
+      (subst AllWait (sym same) all, subst AllReplies (sym no_reply) (λ _ _ never. absurd (cc only never)))
+  hears_for to (Refuse _) one (same, reply, is, goes, _) all =
+      (subst AllWait (sym same) all,
+        subst AllReplies (sym is) (each_cons (λ it. P it.to) {others = []} (subst P (sym goes) one)
+          (λ _ _ never. absurd (cc only never))))
+  hears_for to (Ask _) one (it, goes, _, settles) all =
+      settles_for settles (each_cons (λ it. P it.to) (subst P (sym goes) one) all)
+
+asked_here : {allow : List Network} {first : Network} {others : List Network} {from : ℕ ⊎ ℕ} → allow ≡ first ∷ others
+    → holds first (address_of from) ≡ true → may_ask allow from ≡ true
+unfolding may_ask
+asked_here {first} {others} {from} is here =
+    ap (λ l. may_ask l from) is ∙ ap (λ found. found || may_ask others from) here
+
+asked_later : {allow : List Network} {first : Network} {others : List Network} {from : ℕ ⊎ ℕ} → allow ≡ first ∷ others
+    → holds first (address_of from) ≡ false → may_ask allow from ≡ may_ask others from
+unfolding may_ask
+asked_later {first} {others} {from} is here =
+    ap (λ l. may_ask l from) is ∙ ap (λ found. found || may_ask others from) here
+
+-- ---- Places in lists that are the same
+
+in_same : {A : Type 0} {list other old : List A} {at : ℕ} {x : A} → HasAt list at x → list ≡ old → other ≡ old
+    → HasAt other at x
+in_same {at} {x} has one two = subst (λ l. HasAt l at x) (one ∙ sym two) has
+
+at_same : {A : Type 0} (list : List A) (at : ℕ) {x y : A} → HasAt list at x → HasAt list at y → x ≡ y
+at_same _ _ one two = cc only (sym one ∙ two)
+
+inside_after : {A : Type 0} {list whole new : List A} {at : ℕ} {x y : A} → HasAt list at x → new ≡ set list at y
+    → new ≡ whole → at < length whole
+inside_after {list} {at} {y} has is same =
+    omega (at_bound list at has, ap length same, ap length is, length-set list at y)
+
+closes_at : {old list new whole after : List Stream} {at : ℕ} {it next : Stream} → list ≡ old → HasAt list at it
+    → new ≡ set list at next → new ≡ whole → (z : Stream) → after ≡ swap_remove whole at z → Permᴰ old (it ∷ after)
+closes_at {old} {at} {it} {next} two here changed same z gone =
+    subst (λ l. Permᴰ old (it ∷ l))
+      (sym (gone ∙ ap (λ l. swap_remove l at z) (sym same ∙ changed ∙ ap (λ l. set l at next) two)))
+      (taken_after old at it next z (subst (λ l. HasAt l at it) two here))
+
+touches : (Changes : Stream → Stream → Type 0) (Closes : Stream → Type 0) (number : ℕ)
+    {old streams list new whole after : List Stream} {at : ℕ} {it next : Stream}
+    → HasNumber number streams at → streams ≡ old → list ≡ old → HasAt list at it → new ≡ set list at next → new ≡ whole
+    → ((Changes it next × (after ≡ whole)) ⊎ (Closes it × (z : Stream) × (after ≡ swap_remove whole at z)))
+    → Touches Changes Closes number old after
+touches Changes Closes number {old} {list} {after} {at} {it} {next} (other, has, is) one two here changed same what =
+    let itself : other ≡ it = at_same list at (in_same has one two) here in
+    let there : HasAt old at it = subst (λ l. HasAt l at it) two here in
+    let whole_is = sym same ∙ changed ∙ ap (λ l. set l at next) two in
+    inr (at, it, there, ap (λ s. s.number) (sym itself) ∙ is, elim what [
+      | inl (right, stays) ↦ inl (next, right, stays ∙ whole_is)
+      | inr (right, z, gone) ↦
+          inr (right, closes_at two here changed same z gone)
+    ])
+
+last_or_before : (n : ℕ) {at : ℕ} → n < suc at → (n < at) ⊎ (n ≡ at)
+last_or_before n early = omega
+
+at_set : {A : Type 0} (list : List A) (at : ℕ) {x y z : A} → HasAt list at x → HasAt (set list at y) at z → z ≡ y
+at_set [] _ never _ = absurd (cc only never)
+at_set (_ ∷ _) zero _ is = cc only is
+at_set (_ ∷ others) (suc at) was is = at_set others at was is
+
+not_paused : (it : Stream) → is_paused it ≡ false → it.unanswered < 64
+not_paused it is = grind_qf
+
+pub server-ready-returns : needs.server-ready-returns-goal
+server-ready-returns known = elim known.loop-i.first as (λ first. elim first [
+          | none ↦ (at : ℕ) (it : Stream) → at < known.loop-i.i → HasAt known.args.streams.now at it
+              → has_question it ≡ false
+          | some at ↦ IsReady known.args.streams.now at
+        ] → elim first [ none ↦ NoneReady known.args.streams.now | some at ↦ IsReady known.args.streams.now at ]) [
+      | none ↦ λ all at it has.
+          all at it (omega (at_bound known.args.streams.now at has, known.loop-i-test.is, known.len.ensures.value)) has
+      | some _ ↦ λ is_ready. is_ready
+    ] known.loop-i.invariant
+
+pub server-longest_resting-returns : needs.server-longest_resting-returns-goal
+server-longest_resting-returns known =
+    let streams = known.args.streams.now in
+    let (it, has, rests_it, least) = rw known.in_ok-best.is at known.loop-i.invariant in
+    (known.in_ok-best.field-0.1, (it, has, rests_it, λ n other later _ there.
+      least n other later (omega (at_bound streams n there, known.loop-i-test.is, known.len.ensures.value)) there))
+
+mod _
+    ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ where
+  pub server-impl-Server-W-arrived-invariant_of-self : needs.server-impl-Server-W-arrived-invariant_of-self-goal
+  server-impl-Server-W-arrived-invariant_of-self W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      record {
+        few = known.ranges.self-invariant.few;
+        allowed = (settles_for (IsAllowed allow) known.arrived-work.ensures.settles all).0;
+      }
+
+  pub server-impl-Server-W-arrived-send-requires : needs.server-impl-Server-W-arrived-send-requires-goal
+  server-impl-Server-W-arrived-send-requires W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      (settles_for (IsAllowed allow) known.arrived-work.ensures.settles all).1
+
+  pub server-impl-Server-W-broken-invariant_of-self : needs.server-impl-Server-W-broken-invariant_of-self-goal
+  server-impl-Server-W-broken-invariant_of-self W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      record {
+        few = known.ranges.self-invariant.few;
+        allowed = (settles_for (IsAllowed allow) known.broken-work.ensures.settles all).0;
+      }
+
+  pub server-impl-Server-W-broken-send-requires : needs.server-impl-Server-W-broken-send-requires-goal
+  server-impl-Server-W-broken-send-requires W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      (settles_for (IsAllowed allow) known.broken-work.ensures.settles all).1
+
+  pub server-impl-Server-W-next-invariant_of-self : needs.server-impl-Server-W-next-invariant_of-self-goal
+  server-impl-Server-W-next-invariant_of-self W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      record {
+        few = known.ranges.self-invariant.few;
+        allowed = (settles_for (IsAllowed allow) (rw known.in-Some.is at known.wake.ensures.value).0 all).0;
+      }
+
+  pub server-impl-Server-W-next-send-requires : needs.server-impl-Server-W-next-send-requires-goal
+  server-impl-Server-W-next-send-requires W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      (settles_for (IsAllowed allow) (rw known.in-Some.is at known.wake.ensures.value).0 all).1
+
+  pub server-impl-Server-W-packet-invariant_of-self : needs.server-impl-Server-W-packet-invariant_of-self-goal
+  server-impl-Server-W-packet-invariant_of-self W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      let one = ap (may_ask allow) (sym known.ip.ensures.value) ∙ sym known.may_ask.ensures.value 
+        ∙ known.if-not-may_ask.is in
+      record {
+        few = known.ranges.self-invariant.few;
+        allowed =
+          (hears_for (IsAllowed allow) _ known.verdict-verdict.result one
+            known.hear-work.ensures.hears all).0;
+      }
+
+  pub server-impl-Server-W-packet-send-requires : needs.server-impl-Server-W-packet-send-requires-goal
+  server-impl-Server-W-packet-send-requires W known =
+      let allow = known.args.self.old.allow in
+      let all = known.ranges.self-invariant.allowed in
+      let one = ap (may_ask allow) (sym known.ip.ensures.value) ∙ sym known.may_ask.ensures.value 
+        ∙ known.if-not-may_ask.is in
+      (hears_for (IsAllowed allow) _ known.verdict-verdict.result one known.hear-work.ensures.hears all).1
+
+  pub server-impl-Server-W-may_ask-returns-then-holds : needs.server-impl-Server-W-may_ask-returns-then-holds-goal
+  server-impl-Server-W-may_ask-returns-then-holds W known =
+      let left = rw known.in-Some.is at known.next.ensures.value.lower in
+      let first = known.in-Some.field-0.now in
+      let here = known.if-holds.is in
+      let read = known.holds.ensures.value in
+      let of = known.address-from.ensures.value in
+      sym (known.loop-network.invariant ∙ asked_here left (ap (holds first) (sym of) ∙ sym read ∙ here))
+
+  pub server-impl-Server-W-may_ask-loop-network-preserved :
+      needs.server-impl-Server-W-may_ask-loop-network-preserved-goal
+  server-impl-Server-W-may_ask-loop-network-preserved W known =
+      let left = rw known.in-Some.is at known.next.ensures.value.lower in
+      let first = known.in-Some.field-0.now in
+      let here = known.if-holds.is in
+      let read = known.holds.ensures.value in
+      let of = known.address-from.ensures.value in
+      known.loop-network.invariant ∙ asked_later left (ap (holds first) (sym of) ∙ sym read ∙ here)
+
+  pub server-impl-Server-W-may_ask-returns : needs.server-impl-Server-W-may_ask-returns-goal
+  unfolding may_ask
+  server-impl-Server-W-may_ask-returns W known =
+      let left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+      sym (known.loop-network.invariant ∙ ap (λ allow. may_ask allow known.args.from) left)
+
+  pub server-impl-Server-W-send-loop-reply-preserved : needs.server-impl-Server-W-send-loop-reply-preserved-goal
+  server-impl-Server-W-send-loop-reply-preserved W known =
+      let (same, desk, sent, others, done, all_replies, delivered) = known.loop-reply.invariant in
+      let allow = known.args.self.old.allow in
+      let left = rw known.in-Some.is at known.next.ensures.value.lower in
+      let all = subst (Each (λ it. IsAllowed allow it.to)) left others in
+      let reply = known.in-Some.field-0 in
+      let one : IsAllowed allow reply.to = all 0 reply refl in
+      let later = each_later (λ it. IsAllowed allow it.to) all in
+      let next_done : known.args.work.replies ≡ (done ++ [ reply ]) ++ known.borrow-next.new =
+        all_replies ∙ ap (λ l. done ++ l) left ∙ sym (append_assoc done [ reply ] known.borrow-next.new) in
+      elim known.match-to.branch [
+        | inl way ↦ elim way.after-match-packet.branch [
+            | inl full ↦
+                let may = subst (IsAllowed allow) way.in-Datagram.is one in
+                let more = each_pushed (λ it. may_ask allow (ip_of it.to) ≡ true) full.push.ensures.value sent may in
+                rw (way.self-is, way.datagrams-is, full.datagrams-is)
+                  (same, desk, more, later, done ++ [ reply ], next_done,
+                    rw full.push.ensures.value
+                      (datagram reply way.in-Datagram.field-0 full.in-Some-packet.field-0 delivered way.in-Datagram.is
+                        full.in-Some-packet.is))
+            | inr empty ↦ rw (way.self-is, way.datagrams-is, empty.datagrams-is)
+                  (same, desk, sent, later, done ++ [ reply ], next_done,
+                  too_long reply way.in-Datagram.field-0 delivered way.in-Datagram.is empty.in-None.is)
+          ]
+        | inr way ↦
+            let (kept, kept_desk) = way.answer.ensures.same in
+            rw (way.self-is, way.datagrams-is)
+              (kept ∙ same, kept_desk ∙ desk, sent, later, done ++ [ reply ], next_done,
+              stream reply way.in-Stream.field-0 delivered way.in-Stream.is way.answer.ensures.answers)
+      ]
+
+  pub server-impl-Server-W-next-in_bounds-value : needs.server-impl-Server-W-next-in_bounds-value-goal
+  server-impl-Server-W-next-in_bounds-value W known =
+      let (_, has, _) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let inside = at_bound known.deref.result.now known.in_ok-at.field-0 has in
+      let same = ap length known.deref.ensures.value in
+      omega (inside, same, ap length known.deref-2.ensures.value)
+
+  pub server-impl-Server-W-next-in_bounds-value-2 : needs.server-impl-Server-W-next-in_bounds-value-2-goal
+  server-impl-Server-W-next-in_bounds-value-2 W known =
+      let (_, has, _) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let inside = at_bound known.deref.result.now known.in_ok-at.field-0 has in
+      let same = ap length known.deref.ensures.value in
+      omega (inside, same, ap length known.deref_mut.ensures.before)
+
+  pub server-impl-Server-W-next-in_bounds-value-3 : needs.server-impl-Server-W-next-in_bounds-value-3-goal
+  server-impl-Server-W-next-in_bounds-value-3 W known =
+      let (_, has, _) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let inside = at_bound known.deref.result.now known.in_ok-at.field-0 has in
+      let same = ap length known.deref.ensures.value in
+      let after = sym (ap length known.deref_mut.ensures.after) ∙ ap length known.end-value
+        ∙ length-set known.deref_mut.result.old _ _ in
+      omega (inside, same, ap length known.deref_mut.ensures.before, after, ap length known.deref_mut-2.ensures.before)
+
+  pub server-impl-Server-W-next-swap_remove-allowed : needs.server-impl-Server-W-next-swap_remove-allowed-goal
+  server-impl-Server-W-next-swap_remove-allowed W known =
+      let (_, has, _) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let inside = at_bound known.deref.result.now known.in_ok-at.field-0 has in
+      let same = ap length known.deref.ensures.value in
+      let after = sym (ap length known.deref_mut.ensures.after) ∙ ap length known.end-value
+        ∙ length-set known.deref_mut.result.old _ _ in
+      λ outside. absurd (omega (inside, same, ap length known.deref_mut.ensures.before, after, outside))
+
+  pub server-impl-Server-W-next-overflow_add-turn : needs.server-impl-Server-W-next-overflow_add-turn-goal
+  server-impl-Server-W-next-overflow_add-turn W known =
+      let (_, has, _) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let inside = at_bound known.deref.result.now known.in_ok-at.field-0 has in
+      let same = ap length known.deref.ensures.value in
+      omega (inside, same, known.ranges.self-invariant.few, known.wide_words.address_space)
+
+  pub server-impl-Server-W-next-open-requires : needs.server-impl-Server-W-next-open-requires-goal
+  server-impl-Server-W-next-open-requires W known =
+      let list = known.deref_mut.result.old in
+      let place = known.in_ok-at.field-0 in
+      let is : known.deref_mut-2.result.old ≡ set list place known.borrow-question.new =
+        known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after ∙ known.end-value in
+      let same : known.element-value-3.value ≡ known.borrow-question.new =
+        at_set list place known.element-value-2.is
+          (subst (λ l. HasAt l place known.element-value-3.value) is known.element-value-3.is) in
+      elim known.question-packet.ensures.value [
+        | inl (_, _, no_packet) ↦ absurd (cc only (no_packet, known.in-Whole.is))
+        | inr (goes_on, kept, _) ↦
+            let count = ap (λ it. it.unanswered) same ∙ ap (λ it. it.unanswered) kept in
+            subst (λ n. n < 64) (sym count) (not_paused known.element-value-2.value goes_on)
+      ]
+
+  pub server-impl-Server-W-next-invariant_of-self-2 : needs.server-impl-Server-W-next-invariant_of-self-2-goal
+  server-impl-Server-W-next-invariant_of-self-2 W known =
+      let all = known.ranges.self-invariant.allowed in
+      let same = (rw known.in-None.is at known.wake.ensures.value).0 in
+      let allow = known.args.self.old.allow in
+      let still = subst (Each (λ it. IsAllowed allow it.to)) (sym same) all in
+      let count = sym (ap length known.deref_mut.ensures.after) ∙ ap length known.end-value
+        ∙ length-set known.deref_mut.result.old _ _ ∙ ap length known.deref_mut.ensures.before in
+      let count_2 = sym (ap length known.deref_mut-2.ensures.after) ∙ ap length known.end-value-2
+        ∙ length-set known.deref_mut-2.result.old _ _ ∙ ap length known.deref_mut-2.ensures.before in
+      record {
+        few = omega (known.ranges.self-invariant.few, count, count_2);
+        allowed =
+          (hears_for (IsAllowed allow) _ known.verdict-verdict.result record {}
+            known.hear-work.ensures.hears still).0;
+      }
+
+  pub server-impl-Server-W-next-send-2-requires : needs.server-impl-Server-W-next-send-2-requires-goal
+  server-impl-Server-W-next-send-2-requires W known =
+      let all = known.ranges.self-invariant.allowed in
+      let same = (rw known.in-None.is at known.wake.ensures.value).0 in
+      let allow = known.args.self.old.allow in
+      let still = subst (Each (λ it. IsAllowed allow it.to)) (sym same) all in
+      (hears_for (IsAllowed allow) _ known.verdict-verdict.result record {} known.hear-work.ensures.hears still).1
+
+  pub server-impl-Server-W-packet-returns-then-not-may_ask-clause-checks :
+      needs.server-impl-Server-W-packet-returns-then-not-may_ask-clause-checks-goal
+  server-impl-Server-W-packet-returns-then-not-may_ask-clause-checks W known =
+      rw (known.end-self, known.no_actions.ensures.value) rests
+
+  pub server-impl-Server-W-packet-returns-in-Silence-clause-checks :
+      needs.server-impl-Server-W-packet-returns-in-Silence-clause-checks-goal
+  server-impl-Server-W-packet-returns-in-Silence-clause-checks W known =
+      rw (known.end-self, known.no_actions-in-Silence.ensures.value) rests
+
+  pub server-impl-Server-W-next-returns-else-question-clause-checks :
+      needs.server-impl-Server-W-next-returns-else-question-clause-checks-goal
+  server-impl-Server-W-next-returns-else-question-clause-checks W known =
+      let same = (rw known.in-None.is at known.wake.ensures.value).1 in
+      rw (known.end-self, known.no_actions.ensures.value, same) rests
+
+  pub server-impl-Server-W-next-returns-in-Silence-clause-checks :
+      needs.server-impl-Server-W-next-returns-in-Silence-clause-checks-goal
+  server-impl-Server-W-next-returns-in-Silence-clause-checks W known =
+      let same = (rw known.in-None.is at known.wake.ensures.value).1 in
+      rw (known.end-self, known.no_actions-in-Silence.ensures.value, same) rests
+
+  pub server-impl-Server-W-heard-in_bounds-value : needs.server-impl-Server-W-heard-in_bounds-value-goal
+  server-impl-Server-W-heard-in_bounds-value W known =
+      let found = rw known.in-Some.is at known.place-at.ensures.value in
+      let here = in_same found.1 known.deref.ensures.value known.deref_mut.ensures.before in
+      at_bound known.deref_mut.result.old known.in-Some.field-0 here
+
+  pub server-impl-Server-W-ended-in_bounds-value : needs.server-impl-Server-W-ended-in_bounds-value-goal
+  server-impl-Server-W-ended-in_bounds-value W known =
+      let found = rw known.in-Some.is at known.place.ensures.value in
+      let here = in_same found.1 known.deref.ensures.value known.deref_mut.ensures.before in
+      at_bound known.deref_mut.result.old known.in-Some.field-0 here
+
+  pub server-impl-Server-W-took-in_bounds-value : needs.server-impl-Server-W-took-in_bounds-value-goal
+  server-impl-Server-W-took-in_bounds-value W known =
+      let found = rw known.in-Some.is at known.place.ensures.value in
+      let here = in_same found.1 known.deref.ensures.value known.deref_mut.ensures.before in
+      at_bound known.deref_mut.result.old known.in-Some.field-0 here
+
+  pub server-impl-Server-W-answer-in_bounds-value : needs.server-impl-Server-W-answer-in_bounds-value-goal
+  server-impl-Server-W-answer-in_bounds-value W known =
+      let found = rw known.in-Some.is at known.place-at.ensures.value in
+      let here = in_same found.1 known.deref.ensures.value known.deref_mut.ensures.before in
+      at_bound known.deref_mut.result.old known.in-Some.field-0 here
+
+  pub server-impl-Server-W-heard-swap_remove-allowed : needs.server-impl-Server-W-heard-swap_remove-allowed-goal
+  server-impl-Server-W-heard-swap_remove-allowed W known =
+      let found = rw known.in-Some.is at known.place-at.ensures.value in
+      let here = in_same found.1 known.deref.ensures.value known.deref_mut.ensures.before in
+      λ outside. absurd (omega (inside_after here known.end-value known.deref_mut.ensures.after, outside))
+
+  pub server-impl-Server-W-heard-returns-clause-touches : needs.server-impl-Server-W-heard-returns-clause-touches-goal
+  server-impl-Server-W-heard-returns-clause-touches W known =
+      let found = rw known.in-Some.is at known.place-at.ensures.value in
+      let right = known.hear.ensures.value in
+      let Changes : Stream → Stream → Type 0 =
+        λ it next. next ≡ record it { heard = it.heard ++ known.args.bytes.now; } in
+      let Closes : Stream → Type 0 = λ it. 65536 < length it.heard + length known.args.bytes.now in
+      elim known.if-not-hear.branch [
+        | inl way ↦
+            rw (known.end-self, way.self-streams-is)
+              (touches Changes Closes known.args.stream found known.deref.ensures.value known.deref_mut.ensures.before
+                known.element-value.is known.end-value known.deref_mut.ensures.after
+                (inr (rw way.if-not-hear.is at right, way.swap_remove.result, way.swap_remove.ensures.rest)))
+        | inr way ↦
+            rw (known.end-self, way.self-streams-is)
+              (touches Changes Closes known.args.stream found known.deref.ensures.value known.deref_mut.ensures.before
+                known.element-value.is known.end-value known.deref_mut.ensures.after
+                (inl (rw way.if-not-hear.is at right, refl)))
+      ]
+
+  pub server-impl-Server-W-answer-swap_remove-allowed : needs.server-impl-Server-W-answer-swap_remove-allowed-goal
+  server-impl-Server-W-answer-swap_remove-allowed W known =
+      let found = rw known.in-Some.is at known.place-at.ensures.value in
+      let here = in_same found.1 known.deref.ensures.value known.deref_mut.ensures.before in
+      λ outside. absurd (omega (inside_after here known.end-value known.deref_mut.ensures.after, outside))
+
+  pub server-impl-Server-W-answer-returns-clause-answers : needs.server-impl-Server-W-answer-returns-clause-answers-goal
+  server-impl-Server-W-answer-returns-clause-answers W known =
+      let found = rw known.in-Some.is at known.place-at.ensures.value in
+      let right = known.answer.ensures.value in
+      let Changes : Stream → Stream → Type 0 = λ it next. next ≡ answered it known.args.now known.args.packet in
+      let Closes : Stream → Type 0 = λ it. 262144 < length (answered it known.args.now known.args.packet).waiting in
+      elim known.if-not-answer.branch [
+        | inl way ↦
+            rw (known.end-self, way.self-streams-is)
+              (touches Changes Closes known.args.stream found known.deref.ensures.value known.deref_mut.ensures.before
+                known.element-value.is known.end-value known.deref_mut.ensures.after
+                (inr (rw way.if-not-answer.is at right, way.swap_remove.result, way.swap_remove.ensures.rest)))
+        | inr way ↦
+            rw (known.end-self, way.self-streams-is)
+              (touches Changes Closes known.args.stream found known.deref.ensures.value known.deref_mut.ensures.before
+                known.element-value.is known.end-value known.deref_mut.ensures.after
+                (inl (rw way.if-not-answer.is at right, refl)))
+      ]
+
+  pub server-impl-Server-W-disconnected-swap_remove-allowed :
+      needs.server-impl-Server-W-disconnected-swap_remove-allowed-goal
+  server-impl-Server-W-disconnected-swap_remove-allowed W known =
+      let found = rw known.in-Some.is at known.place.ensures.value in
+      let inside = at_bound known.deref.result.now known.in-Some.field-0 found.1 in
+      λ outside. absurd (omega (inside, ap length known.deref.ensures.value, outside))
+
+  pub server-impl-Server-W-disconnected-returns-clause-touches :
+      needs.server-impl-Server-W-disconnected-returns-clause-touches-goal
+  server-impl-Server-W-disconnected-returns-clause-touches W known =
+      let old = known.args.self.old.streams in
+      elim known.after-match-place.branch [
+        | inl way ↦
+            let (it, has, is) = rw way.in-Some.is at known.place.ensures.value in
+            let there = subst (λ l. HasAt l way.in-Some.field-0 it) known.deref.ensures.value has in
+            let same : way.swap_remove.result ≡ it =
+              at_same old way.in-Some.field-0 way.swap_remove.ensures.value there in
+            rw (known.end-self, way.self-streams-is, way.swap_remove.ensures.rest, same)
+              (inr (way.in-Some.field-0, it, there, is, inr (record {}, taken old way.in-Some.field-0 it there)))
+        | inr way ↦
+            let none_has = rw way.in-None.is at known.place.ensures.value in
+            rw (known.end-self, way.self-streams-is)
+              (inl (subst (λ l. NoneHas (length l) known.args.stream l) known.deref.ensures.value none_has, refl))
+      ]
+
+  pub server-impl-Server-W-connected-swap_remove-allowed : needs.server-impl-Server-W-connected-swap_remove-allowed-goal
+  server-impl-Server-W-connected-swap_remove-allowed W known =
+      let found = rw known.in_ok-at.is at known.longest_resting-at.ensures.value in
+      let inside = at_bound known.deref.result.now known.in_ok-at.field-0 found.1.1 in
+      λ outside. absurd (omega (inside, ap length known.deref.ensures.value, outside))
+
+  pub server-impl-Server-W-connected-returns-clause-opens :
+      needs.server-impl-Server-W-connected-returns-clause-opens-goal
+  server-impl-Server-W-connected-returns-clause-opens W known =
+      let old = known.args.self.old.streams in
+      let pushed = known.push.ensures.value
+        ∙ ap (λ s. known.if-len-ge150.self-streams ++ [ s ]) known.new.ensures.value in
+      elim known.if-len-ge150.branch [
+        | inl way ↦
+            let (since, longest) = subst (λ l. (since : ℕ) × RestsLongest (length l) l way.in_ok-at.field-0 since)
+              way.deref.ensures.value (rw way.in_ok-at.is at way.longest_resting-at.ensures.value) in
+            let it = way.swap_remove.result in
+            let left = subst (λ l. Permᴰ old (it ∷ l)) (sym (way.self-streams-is ∙ way.swap_remove.ensures.rest))
+              (taken old way.in_ok-at.field-0 it way.swap_remove.ensures.value) in
+            rw known.end-self (known.if-len-ge150.self-streams, pushed,
+              inr (omega (way.if-len-ge150.is, known.len.ensures.value), way.in_ok-at.field-0, since, longest,
+                it, way.swap_remove.ensures.value, left))
+        | inr way ↦
+            rw known.end-self (known.if-len-ge150.self-streams, pushed,
+              inl (omega (way.if-len-ge150.is, known.len.ensures.value), way.self-streams-is))
+      ]
+
+  pub server-impl-Server-W-sweep-loop-at-init : needs.server-impl-Server-W-sweep-loop-at-init-goal
+  server-impl-Server-W-sweep-loop-at-init W known =
+      (refl, refl, known.ranges.self-invariant.few, [], Permᴰ.refl known.args.self.old.streams,
+        λ _ _ never. absurd (cc only never), λ _ _ early _. absurd (omega only early))
+
+  pub server-impl-Server-W-sweep-loop-at-preserved : needs.server-impl-Server-W-sweep-loop-at-preserved-goal
+  server-impl-Server-W-sweep-loop-at-preserved W known =
+      let (allow, desk, few, gone, moves, over, kept) = known.loop-at.invariant in
+      let streams = known.loop-at.self-streams in
+      let at = known.loop-at.at in
+      let it = known.element-value.value in
+      let here : HasAt streams at it = subst (λ l. HasAt l at it) known.deref.ensures.value known.element-value.is in
+      elim known.if-is_over.branch [
+        | inl way ↦
+            let z = way.swap_remove.result in
+            let itself : z ≡ it = at_same streams at way.swap_remove.ensures.value here in
+            let is = way.self-streams-is ∙ way.swap_remove.ensures.rest ∙ ap (swap_remove streams at) itself in
+            let left : Permᴰ known.args.self.old.streams ((it ∷ gone) ++ swap_remove streams at it) =
+              Permᴰ.trans moves (Permᴰ.trans (Permᴰ.append_left gone (taken streams at it here))
+                (Permᴰ.middle it gone (swap_remove streams at it))) in
+            let ends_it = sym known.is_over.ensures.value ∙ way.if-is_over.is in
+            rw (is, way.at-is) (allow, desk, omega (few, same_length (taken streams at it here)), it ∷ gone, left,
+              each_cons (λ s. is_over s known.args.now ≡ true) ends_it over,
+              λ n x early there. kept n x early (still_before streams at n here early there))
+        | inr way ↦
+            let next : known.if-is_over.at ≡ suc at = way.at-is ∙ way.at.is ∙ omega in
+            let not_yet = sym known.is_over.ensures.value ∙ way.if-is_over.is in
+            rw (way.self-streams-is, next) (allow, desk, few, gone, moves, over,
+              λ n x early there. elim (last_or_before n early) [
+                | inl before ↦ kept n x before there
+                | inr same ↦
+                    let is : it ≡ x = at_same streams at here (subst (λ m. HasAt streams m x) same there) in
+                    subst (λ s. is_over s known.args.now ≡ false) is not_yet
+              ])
+      ]
+
+  pub server-impl-Server-W-sweep-returns-clause-sweeps : needs.server-impl-Server-W-sweep-returns-clause-sweeps-goal
+  server-impl-Server-W-sweep-returns-clause-sweeps W known =
+      let (_, _, _, gone, moves, over, kept) = known.loop-at.invariant in
+      let streams = known.loop-at.self-streams in
+      rw known.end-self (gone, moves, over, λ n it has.
+        kept n it (omega (at_bound streams n has, known.loop-at-test.is, known.len.ensures.value)) has)
+
+  pub server-impl-Server-W-send-loop-reply-init : needs.server-impl-Server-W-send-loop-reply-init-goal
+  server-impl-Server-W-send-loop-reply-init W known =
+      let all = known.into_iter.ensures.value in
+      let allow = known.args.self.old.allow in
+      (refl, refl, rw known.new-datagrams.ensures.value (λ _ _ never. absurd (cc only never)),
+        rw all known.requires, [], sym all, rw known.new-datagrams.ensures.value nothing)
+
+  pub server-impl-Server-W-packet-returns-in-Silence-clause-serves :
+      needs.server-impl-Server-W-packet-returns-in-Silence-clause-serves-goal
+  server-impl-Server-W-packet-returns-in-Silence-clause-serves W known =
+      let is = sym known.verdict-verdict.ensures.value ∙ known.in-Silence.is in
+      λ _. rw (known.end-self, known.no_actions-in-Silence.ensures.value, is) ([], (refl, refl), nothing)
+
+  pub server-impl-Server-W-next-returns-else-question-clause-serves :
+      needs.server-impl-Server-W-next-returns-else-question-clause-serves-goal
+  server-impl-Server-W-next-returns-else-question-clause-serves W known =
+      let old = known.args.self.old.streams in
+      let at = known.in_ok-at.field-0 in
+      let list = known.deref_mut.result.old in
+      let it = known.element-value-2.value in
+      let rest = known.borrow-question.new in
+      let idle = (rw known.in-None.is at known.wake.ensures.value).0 in
+      let (first, has, asks) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let there = subst (λ l. HasAt l at it) known.deref_mut.ensures.before known.element-value-2.is in
+      let itself : first ≡ it =
+        at_same old at (subst (λ l. HasAt l at first) known.deref.ensures.value has) there in
+      let asks_it = subst (λ s. has_question s ≡ true) itself asks in
+      let changed : known.borrow-deref_mut.new ≡ set old at rest =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l at rest) known.deref_mut.ensures.before in
+      let closed = closes_at known.deref_mut.ensures.before known.element-value-2.is known.end-value
+        known.deref_mut.ensures.after known.swap_remove.result known.swap_remove.ensures.rest in
+      inr (at, it, rest, known.question-packet.result, there, asks_it, known.question-packet.ensures.value,
+        elim known.in_default.is [
+          | inl one ↦ rw (one.is, known.end-self, known.no_actions.ensures.value) (closed, idle, refl)
+          | inr one ↦ rw (one.is, known.end-self, known.no_actions.ensures.value) (closed, idle, refl)
+        ])
+
+  pub server-impl-Server-W-next-returns-in-Silence-clause-serves :
+      needs.server-impl-Server-W-next-returns-in-Silence-clause-serves-goal
+  server-impl-Server-W-next-returns-in-Silence-clause-serves W known =
+      let old = known.args.self.old.streams in
+      let at = known.in_ok-at.field-0 in
+      let list = known.deref_mut.result.old in
+      let it = known.element-value-2.value in
+      let rest = known.borrow-question.new in
+      let idle = (rw known.in-None.is at known.wake.ensures.value).0 in
+      let (first, has, asks) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let there = subst (λ l. HasAt l at it) known.deref_mut.ensures.before known.element-value-2.is in
+      let itself : first ≡ it =
+        at_same old at (subst (λ l. HasAt l at first) known.deref.ensures.value has) there in
+      let asks_it = subst (λ s. has_question s ≡ true) itself asks in
+      let changed : known.borrow-deref_mut.new ≡ set old at rest =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l at rest) known.deref_mut.ensures.before in
+      let is : verdict known.in-Whole.field-0 ≡ Silence =
+        ap verdict (sym known.deref-3.ensures.value) ∙ sym known.verdict-verdict.ensures.value ∙ known.in-Silence.is in
+      inr (at, it, rest, known.question-packet.result, there, asks_it, known.question-packet.ensures.value,
+        rw (known.in-Whole.is, known.end-self, known.no_actions-in-Silence.ensures.value, is, changed)
+          ([], (idle, refl), nothing))
+
+  pub server-impl-Server-W-next-returns-clause-serves : needs.server-impl-Server-W-next-returns-clause-serves-goal
+  server-impl-Server-W-next-returns-clause-serves W known =
+      let old = known.args.self.old.streams in
+      let at = known.in_ok-at.field-0 in
+      let list = known.deref_mut.result.old in
+      let it = known.element-value-2.value in
+      let rest = known.borrow-question.new in
+      let idle = (rw known.in-None.is at known.wake.ensures.value).0 in
+      let (first, has, asks) = rw known.in_ok-at.is at known.ready-at.ensures.value in
+      let there = subst (λ l. HasAt l at it) known.deref_mut.ensures.before known.element-value-2.is in
+      let itself : first ≡ it =
+        at_same old at (subst (λ l. HasAt l at first) known.deref.ensures.value has) there in
+      let asks_it = subst (λ s. has_question s ≡ true) itself asks in
+      let changed : known.borrow-deref_mut.new ≡ set old at rest =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l at rest) known.deref_mut.ensures.before in
+      let is : verdict known.in-Whole.field-0 ≡ known.verdict-verdict.result =
+        ap verdict (sym known.deref-3.ensures.value) ∙ sym known.verdict-verdict.ensures.value in
+      let list_2 = known.deref_mut-2.result.old in
+      let again = known.deref_mut-2.ensures.before ∙ changed in
+      let third : known.element-value-3.value ≡ rest =
+        at_set old at there (subst (λ l. HasAt l at known.element-value-3.value) again known.element-value-3.is) in
+      let number : known.number-number.result ≡ it.number = known.number-number.ensures.value
+        ∙ ap (λ s. s.number) (at_same old at
+          (subst (λ l. HasAt l at known.element-value.value) known.deref-2.ensures.value
+            known.element-value.is) there) in
+      let now = known.args.moment.now in
+      let is_open : known.borrow-open.new ≡ opened W.W.Value now known.verdict-verdict.result rest =
+        known.open.ensures.value ∙ ap (λ s. record s { unanswered = s.unanswered + 1; asked = now; }) third
+        ∙ elim known.in_default-verdict.is [ inl one ↦ rw one.is refl | inr one ↦ rw one.is refl ] in
+      let middle : known.borrow-deref_mut-2.new ≡ set old at (opened W.W.Value now known.verdict-verdict.result rest) =
+        sym known.deref_mut-2.ensures.after ∙ known.end-value-2 ∙ ap (λ l. set l at known.borrow-open.new) again
+        ∙ set-set old at rest known.borrow-open.new ∙ ap (set old at) is_open in
+      let heard : Hears W.W.Value (OverStream it.number) known.verdict-verdict.result known.args.self.old.desk.waiting
+          known.borrow-send-2.new.desk.waiting known.hear-work.result.replies =
+        rw (sym number, sym idle, known.send-2.ensures.same.1) known.hear-work.ensures.hears in
+      let delivered : Delivers now known.hear-work.result.replies
+          (set old at (opened W.W.Value now known.verdict-verdict.result rest)) known.borrow-send-2.new.streams
+          known.send-2.result.datagrams =
+        rw (sym middle) known.send-2.ensures.delivers in
+      inr (at, it, rest, known.question-packet.result, there, asks_it, known.question-packet.ensures.value,
+        rw (known.in-Whole.is, known.end-self, is)
+          (known.hear-work.result.replies, heard, delivered))

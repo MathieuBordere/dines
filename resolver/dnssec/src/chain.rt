@@ -88,6 +88,23 @@ fn counts(settings: &Settings, zone: &[u8], vouchers: &[Record], voucher: &Recor
     !has_kind(voucher, 1) || !any_strong(settings, zone, vouchers)
 }
 
+/// Whether a trust anchor for this zone fits the key. This says what the owner knows. So it is no matter whether the
+/// anchor counts for signatures, and no question pays for it.
+pub fn is_covered<C: Crypto>(settings: &Settings, zone: &[u8], key: &Record) -> bool
+    requires { length key.now.rdata < 65536 }
+    ensures right { result ≡ true → specs.IsCovered C-Crypto.does settings.now zone.now key.now }
+    ensures complete { result ≡ false → ¬ (specs.IsCovered C-Crypto.does settings.now zone.now key.now) }
+{
+    for i in 0..settings.anchors.len() {
+        let mut checker = Checker::new();
+        let anchor = &settings.anchors[i];
+        if is_for(settings, zone, anchor) && fits::<C>(&mut checker, zone, anchor, key) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether there is a trust anchor for this zone.
 pub fn has_anchor(settings: &Settings, zone: &[u8]) -> bool
     ensures { result ≡ specs.has_anchor settings.now zone.now }
@@ -128,6 +145,7 @@ fn any_strong(settings: &Settings, zone: &[u8], vouchers: &[Record]) -> bool
 fn fits<C: Crypto>(checker: &mut Checker, zone: &[u8], voucher: &Record, key: &Record) -> bool
     requires { length key.now.rdata < 65536 }
     ensures right { result ≡ true → specs.Fits C-Crypto.does zone.now voucher.now key.now }
+    ensures complete { result ≡ false → 1 ≤ checker.old.checks → ¬ (specs.Fits C-Crypto.does zone.now voucher.now key.now) }
     ensures costs { checker.new.checks ≤ checker.old.checks }
 {
     if voucher.kind == DNSKEY {

@@ -1,0 +1,98 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Questions {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.serve.crate.proofs.Lists use edns_here, edns_later, version_here, version_later
+from Rattle.serve.specs.Questions use edns, of_message, only, question_code, refused, verdict, version
+from std.Path use ap, sym, ◌∙◌
+
+pub question-verdict-returns-then-len-lt12 : needs.question-verdict-returns-then-len-lt12-goal
+unfolding verdict if◌then◌else◌
+question-verdict-returns-then-len-lt12 known = grind_qf
+
+pub question-verdict-returns-then-flags-ge32768 : needs.question-verdict-returns-then-flags-ge32768-goal
+unfolding verdict if◌then◌else◌
+question-verdict-returns-then-flags-ge32768 known = grind_qf
+
+pub question-verdict-returns : needs.question-verdict-returns-goal
+unfolding verdict if◌then◌else◌
+question-verdict-returns known = grind_qf
+
+pub question-of_message-returns-then-code-ne0 : needs.question-of_message-returns-then-code-ne0-goal
+unfolding of_message if◌then◌else◌
+question-of_message-returns-then-code-ne0 known = grind_qf
+
+pub question-of_message-returns : needs.question-of_message-returns-goal
+unfolding of_message refused if◌then◌else◌
+question-of_message-returns known = grind_qf
+
+pub question-refused-returns-then-version-ne0-clause-same :
+    needs.question-refused-returns-then-version-ne0-clause-same-goal
+unfolding refused question_code only if◌then◌else◌
+question-refused-returns-then-version-ne0-clause-same known = grind_qf
+
+pub question-refused-returns-then-flags-ne0-clause-same : needs.question-refused-returns-then-flags-ne0-clause-same-goal
+unfolding refused question_code only if◌then◌else◌
+question-refused-returns-then-flags-ne0-clause-same known = grind_qf
+
+pub question-refused-returns-then-len-ne1-clause-same : needs.question-refused-returns-then-len-ne1-clause-same-goal
+unfolding refused question_code only if◌then◌else◌
+question-refused-returns-then-len-ne1-clause-same known = grind_qf
+
+pub question-refused-returns-then-kind-eq41-clause-same : needs.question-refused-returns-then-kind-eq41-clause-same-goal
+unfolding refused question_code only if◌then◌else◌
+question-refused-returns-then-kind-eq41-clause-same known = grind_qf
+
+pub question-refused-returns-then-kind-lt256-clause-same :
+    needs.question-refused-returns-then-kind-lt256-clause-same-goal
+unfolding refused question_code only if◌then◌else◌
+question-refused-returns-then-kind-lt256-clause-same known = grind_qf
+
+pub question-refused-returns-then-not-has-clause-same : needs.question-refused-returns-then-not-has-clause-same-goal
+unfolding refused question_code only if◌then◌else◌
+question-refused-returns-then-not-has-clause-same known = grind_qf
+
+pub question-refused-returns-clause-same : needs.question-refused-returns-clause-same-goal
+unfolding refused question_code only if◌then◌else◌
+question-refused-returns-clause-same known = grind_qf
+
+pub question-only-returns-then-not-is_empty : needs.question-only-returns-then-not-is_empty-goal
+unfolding only
+question-only-returns-then-not-is_empty known = grind_qf
+
+pub question-only-returns : needs.question-only-returns-goal
+unfolding only
+question-only-returns known = grind_qf
+
+pub question-edns-returns-then-kind-eq41 : needs.question-edns-returns-then-kind-eq41-goal
+question-edns-returns-then-kind-eq41 known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    sym (known.loop-record.invariant ∙ edns_here left known.if-kind-eq41.is)
+
+pub question-edns-loop-record-preserved : needs.question-edns-loop-record-preserved-goal
+question-edns-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.loop-record.invariant ∙ edns_later left known.if-kind-eq41.is
+
+pub question-edns-returns : needs.question-edns-returns-goal
+unfolding edns
+question-edns-returns known =
+    let left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-record.invariant ∙ ap edns left)
+
+pub question-version-returns-then-kind-eq41 : needs.question-version-returns-then-kind-eq41-goal
+question-version-returns-then-kind-eq41 known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    sym (known.loop-record.invariant ∙ version_here left known.if-kind-eq41.is)
+
+pub question-version-loop-record-preserved : needs.question-version-loop-record-preserved-goal
+question-version-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.loop-record.invariant ∙ version_later left known.if-kind-eq41.is
+
+pub question-version-returns : needs.question-version-returns-goal
+unfolding version
+question-version-returns known =
+    let left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-record.invariant ∙ ap version left)

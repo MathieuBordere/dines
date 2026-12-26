@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.dnssec.crate.given use
     arc-any_at-given, arc-any_lacking-given, arc-any_unsigned-given, arc-any_whole-given, arc-gap-given,
-    arc-is_hash-given, chain-any_strong-given, chain-any_vouches-given, chain-vouched-given,
+    arc-is_hash-given, chain-any_strong-given, chain-any_vouches-given, chain-is_covered-given, chain-vouched-given,
     fields-lists-given, hashes-base32-given, gather-arcs_in-given, gather-are_alike-given, gather-plain_in-given, chain-has_anchor-given,
     gather-set_of-given, gather-spans_in-given,
     hashes-hashed-given, judge-any_known-given, judge-judge_set-given,
@@ -13,7 +13,7 @@ from Rattle.dnssec.crate.given use
     signature-signed_by-given, signature-signed_whole-given, span-any_missing-given, span-any_without-given, span-deny_keys-given,
     span-deny_name-given, span-deny_type-given, span-shared-given
 from Rattle.dnssec.specs.Arcs use all_digits, any_at, any_lacking, any_unsigned, any_whole, covers
-from Rattle.dnssec.specs.Chain use AreArcs, ArePlain, AreSpans, AreVouched, any_strong, is_for
+from Rattle.dnssec.specs.Chain use AreArcs, ArePlain, AreSpans, AreVouched, Covers, any_strong, is_for
 from Rattle.dnssec.specs.Fields use lists, lists_in
 from Rattle.dnssec.specs.Hashes use base32, hashed
 from Rattle.dnssec.specs.Judge use SetHolds, any_known, has_anchor
@@ -197,6 +197,12 @@ chain-any_strong = record {
   loop-voucher = λ now.
       any_strong now.args.settings.now now.args.zone.now now.args.vouchers.now
       ≡ any_strong now.args.settings.now now.args.zone.now now.voucher-iterator;
+}
+
+abbrev pub chain-is_covered {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → chain-is_covered-given {𝓁, _} C
+chain-is_covered C = record {
+  loop-i = λ now.
+      (at : ℕ) → at < now.i → ¬ (Covers C.C-Crypto.does now.args.settings.now now.args.zone.now now.args.key.now at);
 }
 
 abbrev pub chain-any_vouches {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → chain-any_vouches-given {𝓁, _} C

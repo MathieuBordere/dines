@@ -1,0 +1,89 @@
+-- Which packets of clients are questions for `lookup`, and which get an error or nothing at all: D17, N2 and A2.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Rattle.packet.specs.Messages use Message, Question, Record, message
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from Rattle.serve.types use
+    Ask, Refuse, Silence, question-Edns as Edns, question-Head as Head, question-Verdict as Verdict
+from native.List use get_elem?, length
+from std.Bool use Bool, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Flags
+
+-- `flag` is a power of 2.
+abbrev pub has : (flags flag : ℕ) → Bool
+has flags flag = flags / flag % 2 == 1
+
+abbrev pub with_proofs : Head → Bool
+with_proofs head = elim head.edns [ none ↦ false | some it ↦ it.with_proofs ]
+
+-- The AD flag (0x20) or the DO flag.
+abbrev pub wants_label : Head → Bool
+wants_label head = has head.flags 0x20 || with_proofs head
+
+abbrev pub checking_disabled : Head → Bool
+checking_disabled head = has head.flags 0x10
+
+-- ---- EDNS, from the first OPT record (41)
+
+unfoldable pub edns : List Record → Option Edns
+edns [] = none
+edns (first ∷ others) =
+    if first.kind == 41 then some (record { size = first.class; with_proofs = first.ttl / 0x8000 % 2 == 1; })
+    else edns others
+
+unfoldable pub version : List Record → ℕ
+version [] = 0
+version (first ∷ others) = if first.kind == 41 then first.ttl / 0x10000 % 256 else version others
+
+-- ---- What a packet gets
+
+unfoldable pub only : List Question → Option Question
+only [ one ] = some one
+only _ = none
+
+-- The error for a question: 1 for a wrong form, 4 for what isn't supported, 5 for what isn't allowed. 0 if it is fine.
+unfoldable pub question_code : (flags : ℕ) → Question → ℕ
+question_code flags one =
+    if one.kind == 41 then 1
+    else if 128 ≤? one.kind && one.kind <? 256 then 4
+    else if not (one.class == 1) || not (has flags 0x100) then 5
+    else 0
+
+-- 16 is for an unknown version of EDNS.
+unfoldable pub refused : Message → ℕ
+refused it =
+    if not (version it.additional == 0) then 16
+    else if not (it.flags / 2048 % 16 == 0) then 4
+    else elim (only it.questions) [ none ↦ 1 | some one ↦ question_code it.flags one ]
+
+unfoldable pub of_message : Message → Verdict
+of_message it =
+    let head : Head = record { id = it.id; flags = it.flags; edns = edns it.additional; } in
+    let code = refused it in
+    elim (only it.questions) [
+      | none ↦ Refuse (record { head = head; code = code; question = none; })
+      | some one ↦
+          if code == 0 then Ask (record { head = head; name = one.owner; kind = one.kind; })
+          else Refuse (record { head = head; code = code; question = some one; })
+    ]
+
+abbrev pub byte : (packet : List ℕ) → ℕ → ℕ
+byte packet at = elim (get_elem? packet at) [ none ↦ 0 | some it ↦ it ]
+
+abbrev pub two : (packet : List ℕ) → ℕ → ℕ
+two packet at = byte packet at * 256 + byte packet (at + 1)
+
+-- The highest bit of the flags marks a reply (N2).
+unfoldable pub verdict : (packet : List ℕ) → Verdict
+verdict packet =
+    if length packet <? 12 then Silence
+    else if 0x8000 ≤? two packet 2 then Silence
+    else elim (message packet) [
+      | none ↦ Refuse (record {
+          head = record { id = two packet 0; flags = two packet 2; edns = none; }; code = 1; question = none;
+        })
+      | some it ↦ of_message it
+    ]

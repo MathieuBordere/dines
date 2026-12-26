@@ -109,7 +109,8 @@ mod _ (entries : List Entry) (it : Entry) (new : HasNoSort (length entries) entr
   old_or_last : (n : ℕ) (x : Entry) → HasAt (entries ++ [ it ]) n x
       → ((n < length entries) × HasAt entries n x) ⊎ ((n ≡ length entries) × (x ≡ it))
   old_or_last n x at =
-      let bound : n < length entries + 1 = omega only (at_bound (entries ++ [ it ]) n at, length-append entries [ it ]) in
+      let bound : n < length entries + 1 =
+        omega only (at_bound (entries ++ [ it ]) n at, length-append entries [ it ]) in
       elim (split n (length entries) bound) [
         | inl before ↦ inl (before, sym (at_front entries [ it ] n before) ∙ at)
         | inr last ↦ inr (last, cc only (at_back entries [ it ] n 0 omega, at))

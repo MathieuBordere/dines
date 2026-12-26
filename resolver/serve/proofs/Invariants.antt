@@ -1,0 +1,118 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.serve.crate.given use
+    desk-impl-Desk-W-pass_on-given, question-edns-given, question-version-given, reply-shown-given,
+    server-impl-Server-W-may_ask-given, server-impl-Server-W-send-given, server-impl-Server-W-sweep-given,
+    server-longest_resting-given, server-place-given, server-ready-given,
+    watch-has_strangers_only-given, watch-unknown_keys-given
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Signatures use may_sign
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Messages use Record
+from Rattle.serve.specs.Desks use Settles
+from Rattle.serve.specs.Questions use edns, version
+from Rattle.serve.specs.Replies use shown
+from Rattle.serve.specs.Servers use
+    Delivers, GoToAllowed, IsReady, NoneHas, NoneRests, RepliesAllowed, RestsLongest, may_ask
+from Rattle.serve.specs.Streams use Stream, has_question, is_over
+from Rattle.serve.specs.Watching use AreStrangersUntil, AreUnknownUntil, Checks
+from Rattle.serve.types use desk-Reply as Reply
+from native.List use length
+from std.Bool use false, true
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev pub question-edns {𝓁} : question-edns-given {𝓁, _}
+question-edns = record { loop-record = λ now. edns now.args.additional.now ≡ edns now.record-iterator; }
+
+abbrev pub question-version {𝓁} : question-version-given {𝓁, _}
+question-version = record { loop-record = λ now. version now.args.additional.now ≡ version now.record-iterator; }
+
+abbrev pub reply-shown {𝓁} : reply-shown-given {𝓁, _}
+reply-shown = record {
+  loop-record = λ now.
+      shown now.args.all now.args.kind now.args.records.now
+      ≡ now.out ++ shown now.args.all now.args.kind now.record-iterator;
+}
+
+abbrev pub watch-unknown_keys {𝓁} : watch-unknown_keys-given {𝓁, _}
+watch-unknown_keys = record {
+  loop-i = λ now. AreUnknownUntil now.i now.args.settings.now now.args.records.now now.out;
+}
+
+abbrev pub watch-has_strangers_only {𝓁} : watch-has_strangers_only-given {𝓁, _}
+watch-has_strangers_only = record {
+  loop-i = λ now.
+      AreStrangersUntil now.i now.args.settings.now now.args.keys.now now.out
+      × (now.out ≡ false → (at : ℕ) (key : Record) → at < now.i → HasAt now.args.keys.now at key
+        → ¬ (may_sign now.args.settings.now [ 0 ] key ≡ true));
+}
+
+abbrev pub desk-impl-Desk-W-pass_on {𝓁} :
+    ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ → (generics : _) → desk-impl-Desk-W-pass_on-given {𝓁, _} generics
+desk-impl-Desk-W-pass_on generics = record {
+  loop-i = λ now.
+      Settles generics.W.Value now.args.self.old.waiting now.self.old.waiting now.replies
+      × Checks generics.W.Value generics.W-World.settings now.args.moment.calendar now.args.self.old.watch
+          now.self.old.watch now.reports;
+  loop-j = λ now.
+      Settles generics.W.Value now.args.self.old.waiting now.self.old.waiting now.replies
+      × Checks generics.W.Value generics.W-World.settings now.args.moment.calendar now.args.self.old.watch
+          now.self.old.watch now.reports;
+}
+
+abbrev pub server-impl-Server-W-may_ask {𝓁} :
+    ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ → (generics : _) → server-impl-Server-W-may_ask-given {𝓁, _} generics
+server-impl-Server-W-may_ask generics = record {
+  loop-network = λ now. may_ask now.args.self.now.allow now.args.from ≡ may_ask now.network-iterator now.args.from;
+}
+
+abbrev pub server-impl-Server-W-send {𝓁} :
+    ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ → (generics : _) → server-impl-Server-W-send-given {𝓁, _} generics
+server-impl-Server-W-send generics = record {
+  loop-reply = λ now.
+      (now.self.old.allow ≡ now.args.self.old.allow) × (now.self.old.desk ≡ now.args.self.old.desk)
+      × GoToAllowed now.args.self.old.allow now.datagrams × RepliesAllowed now.args.self.old.allow now.reply-iterator
+      × (done : List Reply) × (now.args.work.replies ≡ done ++ now.reply-iterator)
+        × Delivers now.args.now done now.args.self.old.streams now.self.old.streams now.datagrams;
+}
+
+abbrev pub server-impl-Server-W-sweep {𝓁} :
+    ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ → (generics : _) → server-impl-Server-W-sweep-given {𝓁, _} generics
+server-impl-Server-W-sweep generics = record {
+  loop-at = λ now.
+      (now.self.old.allow ≡ now.args.self.old.allow) × (now.self.old.desk ≡ now.args.self.old.desk)
+      × (length now.self.old.streams ≤ 150)
+      × (gone : List Stream) × Permᴰ now.args.self.old.streams (gone ++ now.self.old.streams)
+        × ((n : ℕ) (it : Stream) → HasAt gone n it → is_over it now.args.now ≡ true)
+        × ((n : ℕ) (it : Stream) → n < now.at → HasAt now.self.old.streams n it → is_over it now.args.now ≡ false);
+  loop-at-measure = λ now. length now.self.streams - now.at;
+}
+
+abbrev pub server-ready {𝓁} : server-ready-given {𝓁, _}
+server-ready = record {
+  loop-i = λ now. elim now.first [
+    | none ↦ (at : ℕ) (it : Stream) → at < now.i → HasAt now.args.streams.now at it → has_question it ≡ false
+    | some at ↦ IsReady now.args.streams.now at
+  ];
+}
+
+abbrev pub server-longest_resting {𝓁} : server-longest_resting-given {𝓁, _}
+server-longest_resting = record {
+  loop-i = λ now. elim now.best [
+    | none ↦ NoneRests now.i now.args.streams.now
+    | some it ↦ RestsLongest now.i now.args.streams.now it.0 it.1
+  ];
+}
+
+abbrev pub server-place {𝓁} : server-place-given {𝓁, _}
+server-place = record { loop-i = λ now. NoneHas now.i now.args.number now.args.streams.now; }

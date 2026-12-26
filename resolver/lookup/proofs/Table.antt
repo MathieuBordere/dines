@@ -6,8 +6,8 @@ from Rattle.cache.contracts use cache-Cache-read-Hidden
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.lookup.crate.proofs.Lists use
-    changed, fits, inside, is_due, length_views, put_back, put_back_early, room, same_overdue, same_some, same_view,
-    set_overdue, set_views, still_fits, taken, view_at
+    fits, is_due, length_views, put_back, put_back_early, room, same_overdue, same_view, set_overdue, set_views,
+    still_fits, view_at
 from Rattle.lookup.specs.Queries use HasAt, Sent
 from Rattle.lookup.specs.Questions use Answers, Goes, HasEnded, IsOf, Logged, Question
 from Rattle.lookup.specs.Tables use
@@ -15,6 +15,7 @@ from Rattle.lookup.specs.Tables use
 from Rattle.lookup.types use
     Again, Ask, Begin, End, Wait, query-Query as Query, question-Finished as Finished,
     question-Step as Step, question-Turn as Turn, table-Actions as Actions
+from Rattle.packet.specs.Lemmas.Taken use changed, inside, same_some, taken
 from Rattle.trust.types use path-Found as Found
 from Rattle.resolve.types use address-Reach as Reach
 from native.List use length, length-append, length-set, set

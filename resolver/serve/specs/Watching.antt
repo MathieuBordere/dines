@@ -1,0 +1,95 @@
+-- The daily check of the root keys: O2 and O3.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.cache.types use Secure
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.crypto.specs.Checks use standard
+from Rattle.dnssec.specs.Chain use IsCovered
+from Rattle.dnssec.specs.Fields use byte_at
+from Rattle.dnssec.specs.Signatures use key_tag, may_sign
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from Rattle.packet.specs.Tree use is_same
+from Rattle.serve.types use InvalidKeys, UnknownKey, watch-Report as Report, watch-Watch as Watch
+from Rattle.trust.types use Failure, Records, path-Found as Found
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The pause is over, or the calendar went back by more than a day.
+abbrev pub is_due : Watch → (now : ℕ) → Bool
+is_due it now = it.is_on && not it.is_checking && (it.ended + it.pause ≤? now || 86400 <? it.ended - now)
+
+-- A day after a check with a result, and else an hour.
+abbrev pub ended : Watch → (now : ℕ) (has_result : Bool) → Watch
+ended it now has_result =
+    record it { ended = now; pause = if has_result then 86400 else 3600; is_checking = false; }
+
+abbrev pub begun : Watch → Watch
+begun it = record it { is_checking = true; }
+
+-- The lowest bit of the flags.
+abbrev pub signs_keys : Record → Bool
+signs_keys key = byte_at key.rdata 1 % 2 == 1
+
+-- A key of the root that signs keys, meets D1, and that no trust anchor covers.
+abbrev pub IsUnknown : Settings → Record → Type 0
+IsUnknown settings key =
+    (may_sign settings [ 0 ] key ≡ true) × (signs_keys key ≡ true) × ¬ (IsCovered standard settings [ 0 ] key)
+
+-- The reports are about unknown keys, and none of the first `count` keys is missing.
+abbrev pub AreUnknownUntil : (count : ℕ) → Settings → List Record → List Report → Type 0
+AreUnknownUntil count settings records reports =
+    ((n : ℕ) (it : Report) → HasAt reports n it
+      → (at : ℕ) × (key : Record) × HasAt records at key × IsUnknown settings key
+        × (it ≡ UnknownKey (key_tag key.rdata)))
+    × ((at : ℕ) (key : Record) → at < count → HasAt records at key → IsUnknown settings key
+      → (n : ℕ) × HasAt reports n (UnknownKey (key_tag key.rdata)))
+
+abbrev pub AreUnknown : Settings → List Record → List Report → Type 0
+AreUnknown settings records = AreUnknownUntil (length records) settings records
+
+-- Among the first keys, there is one that may sign, if `any`. No trust anchor covers any of them.
+abbrev pub AreStrangersUntil : (count : ℕ) → Settings → List Record → (any : Bool) → Type 0
+AreStrangersUntil count settings keys any =
+    (any ≡ true → (at : ℕ) × (key : Record) × HasAt keys at key × (may_sign settings [ 0 ] key ≡ true))
+    × ((at : ℕ) (key : Record) → at < count → HasAt keys at key → may_sign settings [ 0 ] key ≡ true
+      → ¬ (IsCovered standard settings [ 0 ] key))
+
+abbrev pub AreStrangers : Settings → List Record → Type 0
+AreStrangers settings keys = AreStrangersUntil (length keys) settings keys true
+
+mod _ {W : Type 0} where
+  abbrev pub is_root_keys : Found W → Bool
+  is_root_keys found = found.kind == 48 && not found.checking_disabled && is_same found.name [ 0 ]
+
+  -- Unknown keys only come from a secure answer. That none fits is only said of keys that failed validation.
+  abbrev pub AreRight : Settings → Found W → (refused : List Record) → List Report → Type 0
+  AreRight settings found refused reports =
+      (is_root_keys found ≡ true)
+      × (((found.end ≡ Records) × (found.label ≡ Secure) × AreUnknown settings found.answers reports)
+        ⊎ ((found.end ≡ Failure) × AreStrangers settings refused × (reports ≡ [ InvalidKeys ])))
+
+  -- Without a result, there was nothing to report.
+  abbrev pub IsResult : Settings → Found W → (refused : List Record) → Option (List Report) → Type 0
+  IsResult settings found refused (some reports) = AreRight settings found refused reports
+  IsResult settings found refused none =
+      is_root_keys found ≡ true
+      → ¬ ((found.end ≡ Records) × (found.label ≡ Secure)) × ¬ ((found.end ≡ Failure) × AreStrangers settings refused)
+
+-- What one event may do to the check, and what is reported with it. Only the end of a check reports something, and a
+-- check only begins when it is due.
+mod _ (W : Type 0) (settings : Settings) (now : ℕ) where
+  abbrev pub Ending : (has_result : Bool) → List Report → Type 0
+  Ending true reports = (found : Found W) × (refused : List Record) × AreRight settings found refused reports
+  Ending false reports = reports ≡ []
+
+  pub data Checks : (before after : Watch) → List Report → Type 0 where
+    rests : {it : Watch} → Checks it it []
+    begins : {it : Watch} → is_due it now ≡ true → Checks it (begun it) []
+    ends : {it : Watch} {reports : List Report} (has_result : Bool) → (it.is_checking ≡ true) ⊎ (is_due it now ≡ true)
+        → Ending has_result reports → Checks it (ended it now has_result) reports

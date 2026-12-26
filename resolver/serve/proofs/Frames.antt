@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Frames {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌^◌, ◌+◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌
+from Rattle.alloc.specs.Vec use All
+from Rattle.serve.specs.Frames use framed, size
+from native.List use drop, length, length-take_of_le, take, take-append-drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+is_whole : (bytes : List ℕ) (n : ℕ) → All bytes (λ b. b < 2 ^ 8) → size bytes ≡ some n → n + 2 ≤ length bytes
+    → (bytes ≡ framed (drop 2 (take (n + 2) bytes)) ++ drop (n + 2) bytes)
+      × (length (drop 2 (take (n + 2) bytes)) ≡ n)
+is_whole [] _ _ is _ = absurd (cc only is)
+is_whole (_ ∷ []) _ _ is _ = absurd (cc only is)
+is_whole (high ∷ low ∷ others) n bytes is enough =
+    let small_high : high < 256 = bytes 0 high refl in
+    let small_low : low < 256 = bytes 1 low refl in
+    let value : n ≡ high * 256 + low = cc only is in
+    let more : n + 2 ≡ suc (suc n) = omega in
+    let count : length (take n others) ≡ n = length-take_of_le n others omega in
+    let one : high ≡ n / 256 % 256 = omega in
+    let two : low ≡ n / 1 % 256 = omega in
+    rw more (rw count (λ i. one i ∷ two i ∷ sym (take-append-drop n others) i, refl))
+
+abbrev size_of : List ℕ → Option ℕ
+size_of = size
+
+pub frames-impl-Frames-next-returns : needs.frames-impl-Frames-next-returns-goal
+frames-impl-Frames-next-returns known =
+    let inside = known.size-size.ensures.there known.in-Some.field-0 known.in-Some.is in
+    let bytes = known.ranges-fields_of-self.self-bytes-facts.1 in
+    let old = known.fields_of-self.bytes in
+    let size = known.in-Some.field-0 in
+    let enough : size + 2 ≤ length old = omega (known.if-len-size.is, inside, known.len.ensures.value) in
+    let packet : known.split_off-packet.result ≡ drop 2 (take (size + 2) old) =
+      known.split_off-packet.ensures.rest ∙ ap (drop 2) known.split_off-rest.ensures.front in
+    let said : size_of old ≡ some size =
+      ap size_of (sym known.fields_of-self.is) ∙ sym known.size-size.ensures.same ∙ known.in-Some.is in
+    let whole = is_whole old size bytes said enough in
+    rw (known.fields_of-self.is, known.end-self, known.split_off-rest.ensures.rest, packet)
+      (whole.0, omega (whole.1, known.if-size-most.is))

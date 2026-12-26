@@ -1,0 +1,61 @@
+-- One TCP connection of a client: A7 and A8.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from Rattle.serve.specs.Frames use IsNext, framed, is_ready
+from Rattle.serve.types use More, frames-Next as Next, stream-Stream
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Its bytes that arrived are seen as a list.
+abbrev pub Stream : Type 0
+Stream = stream-Stream (List ℕ)
+
+abbrev pub new_stream : (number now : ℕ) → Stream
+new_stream number now = record {
+    number = number; heard = []; waiting = []; unanswered = 0; asked = now; taken = now; has_ended = false;
+  }
+
+-- 64 questions are open, or over 64 KB of replies wait.
+abbrev pub is_paused : Stream → Bool
+is_paused it = 64 ≤? it.unanswered || 65536 <? length it.waiting
+
+abbrev pub is_heard : Stream → Bool
+is_heard it = not it.has_ended && not (is_paused it)
+
+abbrev pub has_question : Stream → Bool
+has_question it = not (is_paused it) && is_ready it.heard 4096
+
+abbrev pub TakesQuestion : (before after : Stream) → Next → Type 0
+TakesQuestion before after next =
+    ((is_paused before ≡ true) × (after ≡ before) × (next ≡ More))
+    ⊎ ((is_paused before ≡ false) × (after ≡ record before { heard = after.heard })
+      × IsNext before.heard after.heard 4096 next)
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty _ = false
+
+abbrev pub answered : Stream → (now : ℕ) (packet : Option (List ℕ)) → Stream
+answered before now none = record before { unanswered = before.unanswered - 1 }
+answered before now (some packet) = record before {
+    unanswered = before.unanswered - 1; waiting = before.waiting ++ framed packet;
+    taken = if is_empty before.waiting then now else before.taken;
+  }
+
+-- Nothing is open, and the last question is 30 seconds ago.
+abbrev pub is_idle : Stream → (now : ℕ) → Bool
+is_idle it now = it.unanswered == 0 && 30000 ≤? now - it.asked
+
+-- The client took nothing for 10 seconds. Or it is done, and so are we.
+abbrev pub is_over : Stream → (now : ℕ) → Bool
+is_over it now =
+    if is_empty it.waiting then is_idle it now || it.has_ended && it.unanswered == 0 && not (has_question it)
+    else 10000 ≤? now - it.taken || is_idle it now
+
+abbrev pub rests_since : Stream → Option ℕ
+rests_since it = if it.unanswered == 0 && is_empty it.waiting then some it.asked else none

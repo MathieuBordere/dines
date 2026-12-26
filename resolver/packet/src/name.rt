@@ -23,6 +23,14 @@ impl Model for Name {
 }
 
 impl Name {
+    pub fn root() -> Name
+        ensures { result ≡ [ 0 ] }
+    {
+        let mut wire = Vec::new();
+        wire.push(0);
+        Name { wire }
+    }
+
     pub fn bytes(&self) -> &[u8]
         ensures same { result.now ≡ self.now }
         ensures valid { specs.IsName self.now }

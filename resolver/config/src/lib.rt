@@ -12,4 +12,4 @@ mod owner;
 mod text;
 
 pub use collected::{read, Config, Mistake};
-pub use network::Network;
+pub use network::{address, Network};

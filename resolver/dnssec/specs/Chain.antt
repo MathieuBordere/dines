@@ -44,6 +44,14 @@ Fits does zone voucher key =
     ⊎ ((voucher.kind ≡ 43) × (has_tag (pair_at voucher.rdata 0) (byte_at voucher.rdata 2) key ≡ true)
       × (does.digest (byte_at voucher.rdata 3) (lower zone ++ key.rdata) ≡ drop 4 voucher.rdata))
 
+abbrev pub Covers : Primitives → Settings → (zone : List ℕ) (key : Record) (at : ℕ) → Type 0
+Covers does settings zone key at =
+    (anchor : Record) × HasAt settings.anchors at anchor × (is_for settings zone anchor ≡ true) × Fits does zone anchor key
+
+-- A trust anchor for this zone fits the key.
+abbrev pub IsCovered : Primitives → Settings → (zone : List ℕ) (key : Record) → Type 0
+IsCovered does settings zone key = (at : ℕ) × Covers does settings zone key at
+
 abbrev pub AnyVouches : Primitives → Settings → (zone : List ℕ) (vouchers : List Record) (key : Record) → Type 0
 AnyVouches does settings zone vouchers key =
     (may_sign settings zone key ≡ true)

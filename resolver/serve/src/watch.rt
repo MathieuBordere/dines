@@ -1,0 +1,140 @@
+//! The daily check of the root keys: O2, O3 and A13.
+
+use cache::Label;
+use crypto::Standard;
+use dnssec::{is_covered, key_tag, may_sign, Settings};
+use packet::{is_same, Record};
+use trust::{End, Found, World};
+
+/// Seconds.
+const DAY: u64 = 86_400;
+const HOUR: u64 = 3_600;
+const DNSKEY: u16 = 48;
+const ROOT: [u8; 1] = [0];
+
+/// What the log has to say.
+#[derive(Clone, Copy)]
+pub enum Report {
+    /// The root has a key with this tag that no trust anchor covers.
+    UnknownKey(u16),
+    /// The root has keys, but none fits a trust anchor.
+    InvalidKeys,
+}
+
+/// When to check. All times are of the calendar, in seconds.
+#[derive(Clone, Copy)]
+pub struct Watch {
+    /// When the last check ended.
+    ended: u64,
+    /// How long to wait after it.
+    pause: u64,
+    /// Without a trust anchor there is nothing to compare with.
+    is_on: bool,
+    is_checking: bool,
+}
+
+impl Watch {
+    /// The first check is due at once.
+    pub fn new(has_anchor: bool) -> Watch
+        ensures { result ≡ record { ended = 0; pause = 0; is_on = has_anchor; is_checking = false } }
+    {
+        Watch { ended: 0, pause: 0, is_on: has_anchor, is_checking: false }
+    }
+
+    pub fn is_due(self, now: u64) -> bool
+        ensures { result ≡ specs.is_due self now }
+    {
+        // After a large step back of the calendar, the next day would be far away.
+        let is_over = self.ended <= now && now - self.ended >= self.pause;
+        self.is_on && !self.is_checking && (is_over || self.ended.saturating_sub(now) > DAY)
+    }
+
+    pub fn begin(&mut self)
+        ensures { self.new ≡ specs.begun self.old }
+    {
+        self.is_checking = true;
+    }
+
+    pub fn is_checking(&self) -> bool
+        ensures { result ≡ self.now.is_checking }
+    {
+        self.is_checking
+    }
+
+    /// A check without a result comes back sooner.
+    pub fn end(&mut self, now: u64, has_result: bool)
+        ensures { self.new ≡ specs.ended self.old now has_result }
+    {
+        self.ended = now;
+        self.pause = if has_result { DAY } else { HOUR };
+        self.is_checking = false;
+    }
+}
+
+/// What a check found, or `None` if it has no result. `refused` has the keys of the root that didn't pass validation.
+pub fn reports<W: World>(settings: &Settings, found: &Found<W>, refused: &[Record]) -> Option<Vec<Report>>
+    ensures { specs.IsResult settings.now found.now refused.now result }
+{
+    if found.kind != DNSKEY || found.checking_disabled || !is_same(found.name.bytes(), &ROOT) {
+        return None;
+    }
+    match (found.end, found.label) {
+        (End::Records, Label::Secure) => Some(unknown_keys(settings, &found.answers)),
+        (End::Failure, _) => {
+            if !has_strangers_only(settings, refused) {
+                return None;
+            }
+            let mut out = Vec::new();
+            out.push(Report::InvalidKeys);
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+fn unknown_keys(settings: &Settings, records: &[Record]) -> Vec<Report>
+    ensures { specs.AreUnknown settings.now records.now result }
+{
+    let mut out = Vec::new();
+    for i in 0..records.len() {
+        if is_unknown(settings, &records[i]) {
+            out.push(Report::UnknownKey(key_tag(&records[i].rdata)));
+        }
+    }
+    out
+}
+
+/// Whether this is a key that signs keys, and that the owner doesn't know.
+fn is_unknown(settings: &Settings, key: &Record) -> bool
+    ensures right { result ≡ true → specs.IsUnknown settings.now key.now }
+    ensures complete { result ≡ false → ¬ (specs.IsUnknown settings.now key.now) }
+{
+    may_sign(settings, &ROOT, key) && signs_keys(key) && !is_covered::<Standard>(settings, &ROOT, key)
+}
+
+/// The lowest bit of the flags (RFC 4034, section 2.1.1).
+fn signs_keys(key: &Record) -> bool
+    ensures { result ≡ specs.signs_keys key.now }
+{
+    match key.rdata.get(1) {
+        Some(flags) => *flags % 2 == 1,
+        None => false,
+    }
+}
+
+/// Whether there are keys, and no trust anchor fits any of them.
+fn has_strangers_only(settings: &Settings, keys: &[Record]) -> bool
+    ensures right { result ≡ true → specs.AreStrangers settings.now keys.now }
+    ensures complete { result ≡ false → ¬ (specs.AreStrangers settings.now keys.now) }
+{
+    let mut out = false;
+    for i in 0..keys.len() {
+        if may_sign(settings, &ROOT, &keys[i]) {
+            if is_covered::<Standard>(settings, &ROOT, &keys[i]) {
+                return false;
+            }
+            out = true;
+        }
+    }
+    out
+}

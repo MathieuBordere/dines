@@ -1,0 +1,96 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Replies {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Rattle.packet.contracts {𝓁} use name-Name-read-Hidden
+from Rattle.packet.specs.Rdata use Fits, field, fields, layout, layout_in, rdata
+use Rattle.packet.specs.Rdata as Rdata
+from Rattle.packet.specs.Reader use and_then, if◌then◌else◌
+from Rattle.serve.crate.proofs.Lists use finished, pushed, shown_here, shown_later, skipped
+from Rattle.serve.specs.Replies use
+    code, empty, is_for, is_proof, is_shown_secure, limit, options, questions, refusing, reply, shown, whole
+from std.Bool use false, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub reply-refusal-returns-clause-packet : needs.reply-refusal-returns-clause-packet-goal
+unfolding refusing
+reply-refusal-returns-clause-packet known = grind_qf
+
+pub reply-is_for-returns : ⦃the-name-Name-read : name-Name-read-Hidden⦄ → needs.reply-is_for-returns-goal
+unfolding is_for if◌then◌else◌
+reply-is_for-returns known = grind_qf
+
+pub reply-code-returns-clause-same : needs.reply-code-returns-clause-same-goal
+unfolding code
+reply-code-returns-clause-same known = grind_qf
+
+pub reply-limit-returns-then-tcp-clause-same : needs.reply-limit-returns-then-tcp-clause-same-goal
+unfolding limit
+reply-limit-returns-then-tcp-clause-same known = grind_qf
+
+pub reply-limit-returns-clause-same : needs.reply-limit-returns-clause-same-goal
+unfolding limit if◌then◌else◌
+reply-limit-returns-clause-same known = grind_qf
+
+pub reply-whole-returns : ⦃the-name-Name-read : name-Name-read-Hidden⦄ → needs.reply-whole-returns-goal
+unfolding whole if◌then◌else◌
+reply-whole-returns known = grind_qf
+
+pub reply-is_shown_secure-returns-else-label : needs.reply-is_shown_secure-returns-else-label-goal
+unfolding is_shown_secure
+reply-is_shown_secure-returns-else-label known = grind_qf
+
+pub reply-is_shown_secure-returns : needs.reply-is_shown_secure-returns-goal
+unfolding is_shown_secure
+reply-is_shown_secure-returns known = grind_qf
+
+pub reply-empty-returns : needs.reply-empty-returns-goal
+unfolding empty
+reply-empty-returns known = grind_qf
+
+pub reply-reply-returns : needs.reply-reply-returns-goal
+unfolding reply questions
+reply-reply-returns known = grind_qf
+
+pub reply-repeats-returns-clause-same : needs.reply-repeats-returns-clause-same-goal
+unfolding if◌then◌else◌
+reply-repeats-returns-clause-same known = grind_qf
+
+pub reply-options-invariant_of : needs.reply-options-invariant_of-goal
+unfolding rdata if◌then◌else◌ and_then fields layout_in layout field Rdata.options
+reply-options-invariant_of known = record { fits = subst (Fits 41 1232) (sym known.new.ensures.value) refl }
+
+pub reply-options-returns : needs.reply-options-returns-goal
+unfolding options if◌then◌else◌
+reply-options-returns known = grind_qf
+
+pub reply-shown-loop-record-preserved : needs.reply-shown-loop-record-preserved-goal
+reply-shown-loop-record-preserved known =
+    let all = known.args.all in
+    let kind = known.args.kind in
+    let next = known.in-Some.field-0.now in
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    elim known.after-if-all.branch [
+      | inl way ↦
+          let why : (all ≡ true) ⊎ (next.kind ≡ kind) ⊎ (is_proof next.kind ≡ false) = elim way.after-if-all-2.branch [
+            | inl kept ↦ elim kept.after-if-all-3.branch [
+              | inl one ↦ inl one.if-all.is
+              | inr same ↦ inr (inl same.if-kind-kind.is)
+            ]
+            | inr plain ↦ inr (inr (sym plain.is_proof.ensures.value ∙ plain.if-not-is_proof.is))
+          ] in
+          pushed (shown all kind) known.loop-record.invariant left (shown_here all kind next _ why)
+            (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. known.loop-record.out ++ [ x ]) way.copy.ensures.value)
+      | inr way ↦
+          skipped (shown all kind) known.loop-record.invariant left
+            (shown_later all kind next _ way.if-all.is way.if-kind-kind.is
+              (sym way.is_proof.ensures.value ∙ way.if-not-is_proof.is)) way.out-is
+    ]
+
+pub reply-shown-returns : needs.reply-shown-returns-goal
+unfolding shown
+reply-shown-returns known =
+    finished (shown known.args.all known.args.kind) known.loop-record.invariant
+      (rw known.in-None.is at known.next.ensures.value.lower).0 refl

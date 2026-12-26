@@ -1,0 +1,17 @@
+-- What clients may expect. `docs/RULES.md` and `DESIGN.md` have the same in plain language.
+pub mod Questions
+pub mod Replies
+pub mod Frames
+pub mod Streams
+pub mod Watching
+pub mod Desks
+pub mod Servers
+pub from Rattle.dnssec.specs.Fields use byte_at
+pub from Rattle.std.specs.System.NetRanges use ip_of
+pub from Questions use *
+pub from Replies use *
+pub from Frames use *
+pub from Streams use *
+pub from Watching use *
+pub from Desks use *
+pub from Servers use *

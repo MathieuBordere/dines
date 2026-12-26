@@ -1,0 +1,91 @@
+//! Messages on a TCP connection, each with its length in front (RFC 1035, section 4.2.2).
+
+use std::marker::Model;
+
+/// Bytes that arrived, and aren't used yet.
+#[derive(Drop)]
+pub struct Frames {
+    bytes: Vec<u8>,
+}
+
+impl Model for Frames {
+    ghost Value = { List ℕ };
+    ghost Frames = { λ bytes. bytes };
+}
+
+#[derive(Drop)]
+pub enum Next {
+    /// The rest has yet to come.
+    More,
+    Whole(Vec<u8>),
+    TooLong,
+}
+
+impl Frames {
+    pub fn new() -> Frames
+        ensures { result ≡ [] }
+    {
+        Frames { bytes: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    pub fn add(&mut self, bytes: &[u8])
+        ensures { self.new ≡ self.old ++ bytes.now }
+    {
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    /// Whether `next` has something else to say than `More`.
+    pub fn is_ready(&self, most: usize) -> bool
+        ensures { result ≡ specs.is_ready self.now most }
+    {
+        match self.size() {
+            Some(size) => size > most || self.bytes.len() - 2 >= size,
+            None => false,
+        }
+    }
+
+    /// Takes the first message, if it is there and has at most `most` bytes.
+    pub fn next(&mut self, most: usize) -> Next
+        ensures { specs.IsNext self.old self.new most result }
+    {
+        let Some(size) = self.size() else {
+            return Next::More;
+        };
+        if size > most {
+            return Next::TooLong;
+        }
+        if self.bytes.len() - 2 < size {
+            return Next::More;
+        }
+        let rest = self.bytes.split_off(size + 2);
+        let packet = self.bytes.split_off(2);
+        self.bytes = rest;
+        Next::Whole(packet)
+    }
+
+    /// What the first two bytes say, if they are there.
+    fn size(&self) -> Option<usize>
+        ensures same { result ≡ specs.size self.now }
+        ensures there { (size : ℕ) → result ≡ Some size → (2 ≤ length self.now) × (size < 65536) }
+    {
+        if self.bytes.len() < 2 {
+            return None;
+        }
+        Some(u16::from_be_bytes([self.bytes[0], self.bytes[1]]) as usize)
+    }
+}
+
+pub fn framed(packet: &[u8]) -> Vec<u8>
+    requires { length packet.now < 65536 }
+    ensures { result ≡ specs.framed packet.now }
+{
+    let mut out = (packet.len() as u16).to_be_bytes().to_vec();
+    out.extend_from_slice(packet);
+    out
+}

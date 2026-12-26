@@ -2,12 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod Chain {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.dnssec.crate.proofs.Lists use each_pushed, same_text
+from Rattle.dnssec.crate.proofs.Lists use each_pushed, other_text, same_text
 from Rattle.dnssec.specs.Chain use AnyVouches, AreVouched
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Messages use Record
+from native.List use length
 from std.Logic use inl, inr
 from std.Path use subst, sym, ◌∙◌
 
@@ -15,6 +17,18 @@ pub chain-fits-returns-then-kind-eq48-clause-right : ⦃the-name-Name-read : nam
 chain-fits-returns-then-kind-eq48-clause-right _ known is =
     inl (known.if-kind-eq48.is,
       same_text known.as_slice.ensures.value known.as_slice-then-kind-eq48.ensures.value known.eq.ensures.value is)
+
+pub chain-fits-returns-then-kind-eq48-clause-complete : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.chain-fits-returns-then-kind-eq48-clause-complete-goal
+chain-fits-returns-then-kind-eq48-clause-complete _ known isnt _ fits = elim fits [
+      | inl (_, same) ↦
+          other_text known.as_slice.ensures.value known.as_slice-then-kind-eq48.ensures.value known.eq.ensures.value isnt same
+      | inr (kind, _, _) ↦ absurd (cc only (known.if-kind-eq48.is, kind))
+    ]
+
+pub chain-is_covered-returns-clause-complete : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.chain-is_covered-returns-clause-complete-goal
+chain-is_covered-returns-clause-complete _ known _ (at, (anchor, here, is, fits)) =
+    let below : at < length known.args.settings.now.anchors = at_bound known.args.settings.now.anchors at here in
+    known.loop-i.invariant at (omega only (below, known.loop-i-test, known.len.ensures.value)) (anchor, here, is, fits)
 
 pub chain-vouched-loop-i-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.chain-vouched-loop-i-preserved-goal
 chain-vouched-loop-i-preserved C known =

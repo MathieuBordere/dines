@@ -1,0 +1,197 @@
+-- The rules N2, O2, O3, D13 and D17, and A2 to A5, from what the contracts say. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.cache.types use Bogus, Insecure, Secure, Unchecked, item-Label as Label
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.specs.Messages use Message, Question, Record, contents, message
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from Rattle.serve.specs.Questions use
+    checking_disabled, has, of_message, only, question_code, refused, two, verdict, wants_label, with_proofs
+from Rattle.serve.specs.Replies use
+    IsReply, code, empty, flags, is_for, is_proof, is_shown_secure, limit, questions, repeated, reply, shown, whole
+from Rattle.serve.specs.Watching use Checks, begins, ended, ends, is_due, rests
+from Rattle.serve.types use
+    Ask, Refuse, Silence, question-Asked as Asked, question-Head as Head, watch-Report as Report, watch-Watch as Watch
+from Rattle.trust.types use path-Found as Found
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, ◌≡◌
+
+-- ---- N2
+
+-- A packet that is marked as a reply gets nothing, also if it is damaged.
+pub replies_get_nothing : (packet : List ℕ) → 0x8000 ≤ two packet 2 → verdict packet ≡ Silence
+unfolding verdict if◌then◌else◌
+replies_get_nothing packet marked = grind_qf
+
+-- ---- D17 and A2
+
+-- What `lookup` may be asked: one question of class IN, with the RD flag (0x100), opcode 0 and EDNS version 0. Its type
+-- is neither OPT (41) nor from 128 to 255, which covers ANY (255).
+abbrev pub IsFine : Message → Question → Type 0
+IsFine it one =
+    (it.questions ≡ [ one ]) × (one.class ≡ 1) × (has it.flags 0x100 ≡ true) × (it.flags / 2048 % 16 ≡ 0)
+    × (one.kind ≢ 41) × ((one.kind < 128) ⊎ (256 ≤ one.kind))
+
+fine_message : (it : Message) (asked : Asked) (questions : List Question) → it.questions ≡ questions
+    → of_message it ≡ Ask asked
+    → (one : Question) × IsFine it one × (asked.name ≡ one.owner) × (asked.kind ≡ one.kind) × (asked.head.id ≡ it.id)
+      × (asked.head.flags ≡ it.flags)
+unfolding of_message refused question_code only if◌then◌else◌
+fine_message it asked [] all is = absurd (grind_qf)
+fine_message it asked (one ∷ []) all is = (one, grind_qf, grind_qf, grind_qf, grind_qf, grind_qf)
+fine_message it asked (one ∷ two ∷ others) all is = absurd (grind_qf)
+
+pub only_fine_questions : (packet : List ℕ) (asked : Asked) → verdict packet ≡ Ask asked
+    → (it : Message) × (one : Question) × (message packet ≡ some it) × IsFine it one × (asked.name ≡ one.owner)
+      × (asked.kind ≡ one.kind) × (asked.head.id ≡ it.id) × (asked.head.flags ≡ it.flags)
+unfolding verdict if◌then◌else◌
+only_fine_questions packet asked is = whole_one (length packet <? 12) (0x8000 ≤? two packet 2) (message packet) refl is
+  where
+    whole_one : (short marked : Bool) (found : Option Message) → message packet ≡ found
+        → (if short then Silence else if marked then Silence else elim found [
+            | none ↦ Refuse (record {
+                head = record { id = two packet 0; flags = two packet 2; edns = none; }; code = 1; question = none;
+              })
+            | some it ↦ of_message it
+          ]) ≡ Ask asked
+        → (it : Message) × (one : Question) × (message packet ≡ some it) × IsFine it one × (asked.name ≡ one.owner)
+          × (asked.kind ≡ one.kind) × (asked.head.id ≡ it.id) × (asked.head.flags ≡ it.flags)
+    whole_one true _ _ _ never = absurd (cc only never)
+    whole_one false true _ _ never = absurd (cc only never)
+    whole_one false false none _ never = absurd (cc only never)
+    whole_one false false (some it) read is =
+        let (one, fine, name, kind, id, same) = fine_message it asked it.questions refl is in
+        (it, one, read, fine, name, kind, id, same)
+
+-- ---- D13, A3 to A5
+
+-- The AD flag (0x20) is seen exactly if it was set.
+pub ad_flag : (head : Head) (code : ℕ)
+    → (has (flags head code 0x20) 0x20 ≡ true) × (has (flags head code 0) 0x20 ≡ false)
+      × (has (flags head code 0x200) 0x20 ≡ false)
+unfolding if◌then◌else◌
+ad_flag head code =
+    let small : code % 16 < 16 = omega in
+    (grind_qf, grind_qf, grind_qf)
+
+shown_secure : (head : Head) (label : Label) → is_shown_secure head label ≡ true
+    → (label ≡ Secure) × (wants_label head ≡ true) × (checking_disabled head ≡ false)
+unfolding is_shown_secure
+shown_secure head Secure is = (refl, grind only is, grind only is)
+shown_secure _ Insecure never = absurd (cc only never)
+shown_secure _ Unchecked never = absurd (cc only never)
+shown_secure _ Bogus never = absurd (cc only never)
+
+ad_means : (head : Head) (label : Label) (code : ℕ)
+    → has (flags head code (if is_shown_secure head label then 0x20 else 0)) 0x20 ≡ true
+    → (label ≡ Secure) × (wants_label head ≡ true) × (checking_disabled head ≡ false)
+unfolding if◌then◌else◌
+ad_means head label code = go (is_shown_secure head label) refl
+  where
+    go : (is_set : Bool) → is_shown_secure head label ≡ is_set
+        → has (flags head code (if is_set then 0x20 else 0)) 0x20 ≡ true
+        → (label ≡ Secure) × (wants_label head ≡ true) × (checking_disabled head ≡ false)
+    go true is _ = shown_secure head label is
+    go false _ never = absurd (cc only (never, (ad_flag head code).1))
+
+-- The client gets the ID and question that it sent. The AD flag means that the answer is secure, and that the client
+-- wants to know it and didn't switch validation off.
+pub own_reply : {W : Type 0} (asked : Asked) (found : Found W) (tcp : Bool) (packet : List ℕ)
+    → IsReply asked found tcp packet
+    → (it : Message) × (contents packet 0 ≡ some (it, length packet)) × (length packet ≤ limit asked.head tcp)
+      × (it.id ≡ asked.head.id) × (it.questions ≡ [ repeated asked ])
+      × (has it.flags 0x20 ≡ true
+        → (found.label ≡ Secure) × (wants_label asked.head ≡ true) × (checking_disabled asked.head ≡ false))
+      × (((it.answers ≡ []) × (it.authority ≡ []))
+        ⊎ ((is_for asked found ≡ true) × (it.answers ≡ shown (with_proofs asked.head) asked.kind found.answers)
+          × (it.authority ≡ shown (with_proofs asked.head) 0 found.authority)))
+unfolding whole empty reply questions
+own_reply asked found tcp packet is = elim is [
+      | inl (own, _, (fits, read)) ↦
+          (whole asked found (code found.end), read, fits, refl, refl, ad_means asked.head found.label (code found.end),
+            inr (own, refl, refl))
+      | inr (inl (_, (fits, read))) ↦
+          (empty asked 2 0, read, fits, refl, refl,
+            λ set. absurd (cc only (set, (ad_flag asked.head 2).1)), inl (refl, refl))
+      | inr (inr (_, (fits, read))) ↦
+          (empty asked (code found.end) 0x200, read, fits, refl, refl,
+            λ set. absurd (cc only (set, (ad_flag asked.head (code found.end)).2)), inl (refl, refl))
+    ]
+
+-- Without the DO flag, nobody gets signatures or proofs without asking for them.
+pub no_proofs : (kind : ℕ) (records : List Record) (n : ℕ) (it : Record) → HasAt (shown false kind records) n it
+    → (it.kind ≡ kind) ⊎ (is_proof it.kind ≡ false)
+unfolding shown if◌then◌else◌
+no_proofs _ [] _ _ never = absurd (cc only never)
+no_proofs kind (first ∷ others) n it at = go (first.kind == kind || not (is_proof first.kind)) refl
+      (no_proofs kind others) n at
+  where
+    go : (stays : Bool) → (first.kind == kind || not (is_proof first.kind)) ≡ stays
+        → ((n : ℕ) (it : Record) → HasAt (shown false kind others) n it → (it.kind ≡ kind) ⊎ (is_proof it.kind ≡ false))
+        → (n : ℕ)
+        → HasAt (if stays then first ∷ shown false kind others else shown false kind others) n it
+        → (it.kind ≡ kind) ⊎ (is_proof it.kind ≡ false)
+    go false _ later n at = later n it at
+    go true _ later (suc n) at = later n it at
+    go true is _ zero at =
+        let same : first ≡ it = cc only at in
+        subst (λ r. (r.kind ≡ kind) ⊎ (is_proof r.kind ≡ false)) same grind_qf
+
+-- ---- O2 and O3
+
+-- Any events that report nothing.
+pub data Quiet (W : Type 0) (settings : Settings) : (before after : Watch) → Type 0 where
+  nothing : {it : Watch} → Quiet W settings it it
+  more : {one two three : Watch} (now : ℕ) → Quiet W settings one two → Checks W settings now two three []
+      → Quiet W settings one three
+
+-- Between two reports a check began, at least 24 hours after the first one, or after the calendar went back by more
+-- than a day.
+abbrev pub IsLater : (first start : ℕ) → Type 0
+IsLater first start = (first + 86400 ≤ start) ⊎ (start + 86400 < first)
+
+-- The first report was the last thing that happened, or a check began in time.
+abbrev Since : (first : ℕ) → Watch → Type 0
+Since first it =
+    ((it.ended ≡ first) × (it.pause ≡ 86400) × (it.is_checking ≡ false)) ⊎ ((start : ℕ) × IsLater first start)
+
+due_means : (first now : ℕ) (it : Watch) → it.ended ≡ first → it.pause ≡ 86400 → is_due it now ≡ true
+    → IsLater first now
+unfolding if◌then◌else◌
+due_means first now it ended pause is = grind_qf
+
+just_ended : {W : Type 0} {settings : Settings} (first : ℕ) {one two : Watch} {reports : List Report}
+    → Checks W settings first one two reports → reports ≢ [] → Since first two
+unfolding if◌then◌else◌
+just_ended first rests some_report = absurd (some_report refl)
+just_ended first (begins _) some_report = absurd (some_report refl)
+just_ended first (ends true _ _) _ = inl (refl, refl, refl)
+just_ended first (ends false _ nothing_new) some_report = absurd (some_report nothing_new)
+
+moved : {W : Type 0} {settings : Settings} {first : ℕ} (now : ℕ) {one two : Watch} {reports : List Report}
+    → Checks W settings now one two reports → Since first one
+    → (reports ≢ [] → (start : ℕ) × IsLater first start) × Since first two
+moved _ _ (inr later) = (λ _. later, inr later)
+moved _ rests since = (λ some_report. absurd (some_report refl), since)
+moved {first} now {one} (begins due) (inl (ended, pause, _)) =
+    (λ some_report. absurd (some_report refl), inr (now, due_means first now one ended pause due))
+moved _ (ends _ (inl never) _) (inl (_, _, idle)) = absurd (cc only (never, idle))
+moved {first} now {one} (ends _ (inr due) _) (inl (ended, pause, _)) =
+    let later : (start : ℕ) × IsLater first start = (now, due_means first now one ended pause due) in
+    (λ _. later, inr later)
+
+quiet_moves : {W : Type 0} {settings : Settings} {first : ℕ} {one two : Watch} → Quiet W settings one two
+    → Since first one → Since first two
+quiet_moves nothing since = since
+quiet_moves (more now before last) since = (moved now last (quiet_moves before since)).1
+
+pub once_a_day : {W : Type 0} {settings : Settings} {one two three four : Watch} (first second : ℕ)
+    {reports others : List Report} → Checks W settings first one two reports → reports ≢ [] → Quiet W settings two three
+    → Checks W settings second three four others → others ≢ [] → (start : ℕ) × IsLater first start
+once_a_day first second before reported quiet after reported_more =
+    (moved second after (quiet_moves quiet (just_ended first before reported))).0 reported_more

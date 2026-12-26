@@ -5,7 +5,7 @@ from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
-from std.Bool use Bool, true
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
@@ -33,3 +33,9 @@ mod _ {A : Type 0} where
 pub same_text : {one other seen seen_other : List ℕ} {result : Bool} → seen ≡ one → seen_other ≡ other
     → result ≡ list_eq (λ x y. is_eq (nat_cmp x y)) seen seen_other → result ≡ true → one ≡ other
 same_text is is_other test holds = sym is ∙ (same_bytes _ _).0 (sym test ∙ holds) ∙ is_other
+
+pub other_text : {one other seen seen_other : List ℕ} {result : Bool} → seen ≡ one → seen_other ≡ other
+    → result ≡ list_eq (λ x y. is_eq (nat_cmp x y)) seen seen_other → result ≡ false → ¬ (one ≡ other)
+other_text is is_other test fails same =
+    let yes = (same_bytes _ _).1 (is ∙ same ∙ sym is_other) in
+    absurd (cc only (test, fails, yes))

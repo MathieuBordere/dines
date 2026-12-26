@@ -1,94 +1,16 @@
--- Taking questions out of a list and putting them back.
+-- What questions that leave a list or come back change.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.alloc.specs.Vec use swap_remove
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.lookup.specs.Queries use HasAt
 from Rattle.lookup.specs.Questions use Question, Same
 from Rattle.lookup.specs.Tables use View, overdue, people, view, views
+from Rattle.packet.specs.Lemmas.Taken use parts_swap, same_length, same_some
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌
-from native.List use get_or, length, length-append, set, take
+from native.List use length, length-append, set
 from std.Bool use Bool, false, true
-from std.List use List, Permᴰ, [], append-nil, ◌++◌, ◌∷◌
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
 use std.List.Permᴰ
-from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-mod _ {A : Type 0} where
-  pub inside : (list : List A) {i : ℕ} {x : A} → HasAt list i x → i < length list
-  inside [] never = absurd (cc only never)
-  inside (_ ∷ _) {i = zero} _ = omega
-  inside (_ ∷ others) {i = suc i} has = omega (inside others has)
-
-  pub same_some : {x y : A} → some x ≡ some y → x ≡ y
-  same_some is = cc only is
-
-  swapped : (a b : A) {left right : List A} → Permᴰ left (b ∷ right) → Permᴰ (a ∷ left) (b ∷ a ∷ right)
-  swapped a b moves = Permᴰ.trans (Permᴰ.cons refl moves) (Permᴰ.swap refl refl)
-
-  -- The last element takes the place of the one that leaves.
-  last_moves : (front : List A) (last : A) (i : ℕ) (x : A) → HasAt (front ++ [ last ]) i x
-      → Permᴰ (front ++ [ last ]) (x ∷ set front i last)
-  last_moves [] last zero x has = Permᴰ.cons (same_some has) Permᴰ.nil
-  last_moves [] last (suc _) x never = absurd (cc only never)
-  last_moves (first ∷ others) last zero x has =
-      Permᴰ.cons (same_some has) (subst (Permᴰ (others ++ [ last ])) (ap (λ l. last ∷ l) (append-nil others))
-        (Permᴰ.middle last others []))
-  last_moves (first ∷ others) last (suc i) x has = swapped first x (last_moves others last i x has)
-
-  set_last : (front : List A) (last : A) (i : ℕ) (x : A) → swap_remove (front ++ [ last ]) i x ≡ set front i last
-  set_last front last i x =
-      ap (λ n. take n (set (front ++ [ last ]) i (get_or (front ++ [ last ]) n x))) (one_less front)
-      ∙ ap (λ y. take (length front) (set (front ++ [ last ]) i y)) (at_end front) ∙ without_last front i
-    where
-      one_less : (front : List A) → length (front ++ [ last ]) - 1 ≡ length front
-      one_less front = omega (length-append front [ last ])
-
-      at_end : (front : List A) → get_or (front ++ [ last ]) (length front) x ≡ last
-      at_end [] = refl
-      at_end (_ ∷ others) = at_end others
-
-      all_before : (front : List A) → take (length front) (front ++ [ last ]) ≡ front
-      all_before [] = refl
-      all_before (first ∷ others) = ap (λ l. first ∷ l) (all_before others)
-
-      without_last : (front : List A) (i : ℕ) → take (length front) (set (front ++ [ last ]) i last) ≡ set front i last
-      without_last [] _ = refl
-      without_last (_ ∷ others) zero = ap (λ l. last ∷ l) (all_before others)
-      without_last (first ∷ others) (suc i) = ap (λ l. first ∷ l) (without_last others i)
-
-  ends : (first : A) (others : List A) → (front : List A) × (last : A) × (first ∷ others ≡ front ++ [ last ])
-  ends first [] = ([], first, refl)
-  ends first (second ∷ others) =
-      let (front, last, is) = ends second others in
-      (first ∷ front, last, ap (λ l. first ∷ l) is)
-
-  pub taken : (list : List A) (i : ℕ) (x : A) → HasAt list i x → Permᴰ list (x ∷ swap_remove list i x)
-  taken [] _ _ never = absurd (cc only never)
-  taken (first ∷ others) i x has =
-      let (front, last, is) = ends first others in
-      subst (λ l. Permᴰ l (x ∷ swap_remove l i x)) (sym is)
-        (subst (λ l. Permᴰ (front ++ [ last ]) (x ∷ l)) (sym (set_last front last i x))
-          (last_moves front last i x (subst (λ l. HasAt l i x) is has)))
-
-  -- What `set` does to a list is to change one element.
-  pub changed : (list : List A) (i : ℕ) {x : A} → HasAt list i x
-      → (others : List A) × Permᴰ list (x ∷ others) × ((y : A) → Permᴰ (set list i y) (y ∷ others))
-  changed [] _ never = absurd (cc only never)
-  changed (first ∷ others) zero has =
-      (others, Permᴰ.cons (same_some has) (Permᴰ.refl others), λ y. Permᴰ.refl (y ∷ others))
-  changed (first ∷ others) (suc i) {x} has =
-      let (rest, before, after) = changed others i has in
-      (first ∷ rest, swapped first x before, λ y. swapped first y (after y))
-
-  parts_swap : (a b rest : List A) → Permᴰ (a ++ (b ++ rest)) (b ++ (a ++ rest))
-  parts_swap a [] rest = Permᴰ.refl (a ++ rest)
-  parts_swap a (x ∷ b) rest = Permᴰ.trans (Permᴰ.middle x a (b ++ rest)) (Permᴰ.cons refl (parts_swap a b rest))
-
-  pub same_length : {one other : List A} → Permᴰ one other → length one ≡ length other
-  same_length Permᴰ.nil = refl
-  same_length (Permᴰ.cons _ moves) = ap suc (same_length moves)
-  same_length (Permᴰ.swap _ _) = refl
-  same_length (Permᴰ.trans first second) = same_length first ∙ same_length second
 
 -- ---- Clients
 

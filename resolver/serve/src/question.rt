@@ -1,0 +1,187 @@
+//! What a packet from a client asks, and which ones get an error or nothing at all.
+
+use packet::{message, Message, Name, Question, Record};
+
+const IN: u16 = 1;
+const OPT: u16 = 41;
+
+const RECURSION_DESIRED: u16 = 0x100;
+const AUTHENTIC: u16 = 0x20;
+const CHECKING_DISABLED: u16 = 0x10;
+
+const FORMAT_ERROR: u16 = 1;
+const NOT_IMPLEMENTED: u16 = 4;
+const REFUSED: u16 = 5;
+const BAD_VERSION: u16 = 16;
+
+/// What the OPT record of a question says (RFC 6891, section 6.1.2).
+#[derive(Clone, Copy)]
+pub struct Edns {
+    /// The largest reply that the client accepts over UDP.
+    pub size: u16,
+    /// The DO flag: the client wants signatures and proofs (RFC 3225).
+    pub with_proofs: bool,
+}
+
+/// What a reply repeats, or depends on.
+#[derive(Clone, Copy)]
+pub struct Head {
+    pub id: u16,
+    pub flags: u16,
+    pub edns: Option<Edns>,
+}
+
+impl Head {
+    pub fn with_proofs(&self) -> bool
+        ensures { result ≡ specs.with_proofs self.now }
+    {
+        match self.edns {
+            Some(edns) => edns.with_proofs,
+            None => false,
+        }
+    }
+
+    /// Whether the client wants to know if the answer is secure (RFC 6840, section 5.7).
+    pub fn wants_label(&self) -> bool
+        ensures { result ≡ specs.wants_label self.now }
+    {
+        has(self.flags, AUTHENTIC) || self.with_proofs()
+    }
+
+    pub fn checking_disabled(&self) -> bool
+        ensures { result ≡ specs.checking_disabled self.now }
+    {
+        has(self.flags, CHECKING_DISABLED)
+    }
+}
+
+/// A question that `lookup` may answer.
+#[derive(Drop)]
+pub struct Asked {
+    pub head: Head,
+    /// With the upper and lower case of the client, which may use it to notice forged replies.
+    pub name: Name,
+    pub kind: u16,
+}
+
+/// An error for the client, without any work.
+#[derive(Drop)]
+pub struct Refusal {
+    pub head: Head,
+    pub code: u16,
+    pub question: Option<Question>,
+    ghost small: { code ≤ 16 },
+}
+
+#[derive(Drop)]
+pub enum Verdict {
+    /// Not even an error goes back.
+    Silence,
+    Refuse(Refusal),
+    Ask(Asked),
+}
+
+/// What to do with a packet from a client that may ask.
+pub fn verdict(packet: &[u8]) -> Verdict
+    ensures { result ≡ specs.verdict packet.now }
+{
+    if packet.len() < 12 {
+        return Verdict::Silence;
+    }
+    let id = u16::from_be_bytes([packet[0], packet[1]]);
+    let flags = u16::from_be_bytes([packet[2], packet[3]]);
+    // Two servers that answer each other's replies would never stop.
+    if flags >= 0x8000 {
+        return Verdict::Silence;
+    }
+    match message(packet) {
+        Some(it) => of_message(it),
+        None => Verdict::Refuse(Refusal { head: Head { id, flags, edns: None }, code: FORMAT_ERROR, question: None }),
+    }
+}
+
+fn of_message(it: Message) -> Verdict
+    ensures { result ≡ specs.of_message it }
+{
+    let head = Head { id: it.id, flags: it.flags, edns: edns(&it.additional) };
+    let code = refused(&it);
+    let question = only(it.questions);
+    if code != 0 {
+        return Verdict::Refuse(Refusal { head, code, question });
+    }
+    match question {
+        Some(question) => Verdict::Ask(Asked { head, name: question.owner, kind: question.kind }),
+        None => Verdict::Refuse(Refusal { head, code: FORMAT_ERROR, question: None }),
+    }
+}
+
+/// The error that a message gets, or 0.
+fn refused(it: &Message) -> u16
+    ensures same { result ≡ specs.refused it.now }
+    ensures small { result ≤ 16 }
+{
+    if version(&it.additional) != 0 {
+        return BAD_VERSION;
+    }
+    if it.flags / 2048 % 16 != 0 {
+        return NOT_IMPLEMENTED;
+    }
+    if it.questions.len() != 1 {
+        return FORMAT_ERROR;
+    }
+    let question = &it.questions[0];
+    if question.kind == OPT {
+        return FORMAT_ERROR;
+    }
+    // Transfers, ANY and other types that no record has (RFC 6895, section 3.1).
+    if 128 <= question.kind && question.kind < 256 {
+        return NOT_IMPLEMENTED;
+    }
+    // Without the RD flag, a client asks what others asked before.
+    if question.class != IN || !has(it.flags, RECURSION_DESIRED) {
+        return REFUSED;
+    }
+    0
+}
+
+fn only(questions: Vec<Question>) -> Option<Question>
+    ensures { result ≡ specs.only questions }
+{
+    let mut questions = questions;
+    let last = questions.pop();
+    if !questions.is_empty() {
+        return None;
+    }
+    last
+}
+
+fn edns(additional: &[Record]) -> Option<Edns>
+    ensures { result ≡ specs.edns additional.now }
+{
+    for record in additional {
+        if record.kind == OPT {
+            return Some(Edns { size: record.class, with_proofs: record.ttl / 0x8000 % 2 == 1 });
+        }
+    }
+    None
+}
+
+/// The version of EDNS, which is 0 without an OPT record.
+fn version(additional: &[Record]) -> u32
+    ensures { result ≡ specs.version additional.now }
+{
+    for record in additional {
+        if record.kind == OPT {
+            return record.ttl / 0x1_0000 % 256;
+        }
+    }
+    0
+}
+
+/// `flag` is a power of 2.
+pub fn has(flags: u16, flag: u16) -> bool
+    requires { 0 < flag }
+    ensures { result ≡ specs.has flags flag }
+{
+    flags / flag % 2 == 1
+}

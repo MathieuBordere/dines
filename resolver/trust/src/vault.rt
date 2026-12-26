@@ -64,6 +64,11 @@ impl<W: World> Vault<W> {
         Some(Judged::new(name.copy(), kind, label, nature, answers, authority))
     }
 
+    /// The records of an answer that failed validation. Nothing is known about them.
+    pub fn refused(&self, now: u64, kind: u16, name: &Name) -> Vec<Record> {
+        self.cache.refused(now, kind, name)
+    }
+
     /// Remembers an unsigned delegation, for as long as the proofs live that showed it.
     pub fn add_cut(&mut self, now: u64, cut: &Cut<W>, proofs: &[Record]) {
         let Some(mark) = new_record(cut.name.copy(), NS, CUT_LIFE, &[0]) else {

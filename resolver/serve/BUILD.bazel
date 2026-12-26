@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "serve",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//cache",
+        "//config",
+        "//crypto",
+        "//dnssec",
+        "//lookup",
+        "//packet",
+        "//resolve",
+        "//trust",
+        "@rattle//library/std",
+    ],
+)

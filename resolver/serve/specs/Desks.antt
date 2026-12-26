@@ -1,0 +1,45 @@
+-- Who gets which answer. Each question gets one reply at most, and it is its own.
+
+from Prim.Native.Nat use ℕ
+from Rattle.serve.specs.Replies use IsPacket, IsReply, limit, refusing
+from Rattle.serve.types use
+    Ask, Datagram, Refuse, Silence, Stream, desk-Place as Place, desk-Reply as Reply, desk-Waiting as Waiting,
+    question-Verdict as Verdict
+from Rattle.trust.types use path-Found as Found
+from std.Bool use Bool, false, true
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev pub is_stream : Place → Bool
+is_stream (Datagram _) = false
+is_stream (Stream _) = true
+
+-- The same, in any order.
+abbrev pub SameWaiting : (one other : List Waiting) → Type 0
+SameWaiting = Permᴰ
+
+mod _ (W : Type 0) where
+  -- The answer to this question goes to whoever asked it. `none` if no packet fits.
+  abbrev pub Ends : Waiting → Reply → Type 0
+  Ends it reply =
+      (reply.to ≡ it.to)
+      × ((packet : List ℕ) → reply.packet ≡ some packet
+        → (found : Found W) × IsReply it.asked found (is_stream it.to) packet)
+
+  -- Whoever gets a reply doesn't wait anymore.
+  pub data Settles : (before after : List Waiting) → List Reply → Type 0 where
+    settled : {before after : List Waiting} → Permᴰ before after → Settles before after []
+    ends : {before middle after : List Waiting} {replies : List Reply} (it : Waiting) (reply : Reply)
+        → Settles before middle replies → Permᴰ middle (it ∷ after) → Ends it reply
+        → Settles before after (replies ++ [ reply ])
+
+  -- What a packet from this place causes.
+  abbrev pub Hears : Place → Verdict → (before after : List Waiting) → List Reply → Type 0
+  Hears to Silence before after replies = (after ≡ before) × (replies ≡ [])
+  Hears to (Refuse it) before after replies =
+      (after ≡ before) × (reply : Reply) × (replies ≡ [ reply ]) × (reply.to ≡ to)
+      × ((packet : List ℕ) → reply.packet ≡ some packet
+        → IsPacket (refusing it) (limit it.head (is_stream to)) packet)
+  Hears to (Ask asked) before after replies =
+      (it : Waiting) × (it.to ≡ to) × (it.asked ≡ asked) × Settles (it ∷ before) after replies

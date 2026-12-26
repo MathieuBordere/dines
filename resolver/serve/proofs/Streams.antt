@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Streams {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
+from native.List use drop, drop-length, drop_of_length-le, length
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+drop_most : (count : ℕ) (list : List ℕ)
+    → drop (if length list <? count then length list else count) list ≡ drop count list
+unfolding if◌then◌else◌
+drop_most count list = elim (split count (length list)) [
+    | inl more ↦
+        let beyond = drop_of_length-le list {i = count} omega in
+        let all = drop-length list in
+        grind_qf
+    | inr less ↦ grind_qf
+  ]
+  where
+    split : (n m : ℕ) → (m < n) ⊎ (n ≤ m)
+    split n m = omega
+
+pub stream-impl-Stream-answer-returns : needs.stream-impl-Stream-answer-returns-goal
+unfolding if◌then◌else◌
+stream-impl-Stream-answer-returns known =
+    let more = equal_appends known.extend_from_slice.ensures.value in
+    grind_qf
+
+pub stream-impl-Stream-took-returns : needs.stream-impl-Stream-took-returns-goal
+unfolding if◌then◌else◌
+stream-impl-Stream-took-returns known =
+    let same = drop_most known.args.count known.args.self.old.waiting in
+    grind_qf
+
+pub stream-impl-Stream-is_over-returns-then-not-is_empty :
+    needs.stream-impl-Stream-is_over-returns-then-not-is_empty-goal
+unfolding if◌then◌else◌
+stream-impl-Stream-is_over-returns-then-not-is_empty known = grind_qf
+
+pub stream-impl-Stream-is_over-returns : needs.stream-impl-Stream-is_over-returns-goal
+unfolding if◌then◌else◌
+stream-impl-Stream-is_over-returns known = grind_qf
+
+pub stream-impl-Stream-rests_since-returns-then-not-is_empty :
+    needs.stream-impl-Stream-rests_since-returns-then-not-is_empty-goal
+unfolding if◌then◌else◌
+stream-impl-Stream-rests_since-returns-then-not-is_empty known = grind_qf
+
+pub stream-impl-Stream-rests_since-returns : needs.stream-impl-Stream-rests_since-returns-goal
+unfolding if◌then◌else◌
+stream-impl-Stream-rests_since-returns known = grind_qf

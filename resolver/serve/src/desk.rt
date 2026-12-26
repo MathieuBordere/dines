@@ -1,0 +1,239 @@
+//! Who waits for which answer. A client is a place here, whatever way its question came.
+
+use crate::question::{Asked, Refusal, Verdict};
+use crate::reply::{answer, refusal};
+use crate::watch::{reports, Report, Watch};
+use lookup::{Actions, Moment, Origin, Query, Table};
+use packet::Name;
+use std::net::SocketAddr;
+use trust::{Found, World};
+
+const DNSKEY: u16 = 48;
+const ROOT: [u8; 1] = [0];
+/// `lookup` never has more than 4,000 clients that wait, and one more may be there while it decides.
+const MOST_WAITING: usize = 4_001;
+/// The number of the check of the root keys. Clients have others.
+const WATCH: u64 = 0;
+
+/// Where a reply goes.
+#[derive(Clone, Copy)]
+pub enum Place {
+    Datagram(SocketAddr),
+    /// The number of a TCP connection.
+    Stream(u64),
+}
+
+impl Place {
+    fn is_stream(self) -> bool
+        ensures { result ≡ specs.is_stream self }
+    {
+        match self {
+            Place::Datagram(_) => false,
+            Place::Stream(_) => true,
+        }
+    }
+}
+
+/// The end of a question. In theory no packet fits.
+#[derive(Drop)]
+pub struct Reply {
+    pub to: Place,
+    pub packet: Option<Vec<u8>>,
+    ghost small: { (it : List ℕ) → packet ≡ Some it → length it < 65536 },
+}
+
+/// What has to be done.
+#[derive(Drop)]
+pub struct Work {
+    /// Sockets of queries that aren't needed anymore.
+    pub closes: Vec<u64>,
+    pub queries: Vec<Query>,
+    pub replies: Vec<Reply>,
+    pub reports: Vec<Report>,
+}
+
+#[derive(Drop)]
+pub struct Waiting {
+    number: u64,
+    to: Place,
+    asked: Asked,
+}
+
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Desk<W: World> {
+    table: Table<W>,
+    watch: Watch,
+    waiting: Vec<Waiting>,
+    /// Of the next client. No two are equal within centuries.
+    number: u64,
+    ghost few: { length waiting ≤ 4001 },
+}
+
+impl<W: World> Desk<W> {
+    pub fn new(table: Table<W>) -> Desk<W>
+        ensures { result.waiting ≡ [] }
+    {
+        let watch = Watch::new(dnssec::has_anchor(table.settings(), &ROOT));
+        Desk { table, watch, waiting: Vec::new(), number: 1 }
+    }
+
+    /// A question of a client that may ask, or something that gets an error.
+    pub fn hear(&mut self, moment: Moment, to: Place, verdict: Verdict) -> Work
+        requires { W-World.happens moment.calendar }
+        ensures hears { specs.Hears W to verdict self.old.waiting self.new.waiting result.replies }
+        ensures checks { specs.Checks W W-World.settings moment.calendar self.old.watch self.new.watch result.reports }
+    {
+        match verdict {
+            Verdict::Silence => nothing(),
+            Verdict::Refuse(it) => replied(to, refusal(it, to.is_stream())),
+            Verdict::Ask(asked) => self.ask(moment, to, asked),
+        }
+    }
+
+    fn ask(&mut self, moment: Moment, to: Place, asked: Asked) -> Work
+        requires { W-World.happens moment.calendar }
+        ensures hears { specs.Hears W to (types.Ask asked) self.old.waiting self.new.waiting result.replies }
+        ensures checks { specs.Checks W W-World.settings moment.calendar self.old.watch self.new.watch result.reports }
+    {
+        let (name, kind) = (asked.name.copy(), asked.kind);
+        let checking_disabled = asked.head.checking_disabled();
+        if self.waiting.len() >= MOST_WAITING {
+            let found: Found<W> = Found::failure(name, kind, checking_disabled);
+            return replied(to, answer(&asked, &found, to.is_stream()));
+        }
+        let number = self.number;
+        self.number = number.wrapping_add(1);
+        self.waiting.push(Waiting { number, to, asked });
+        let actions = self.table.ask(moment, number, name, kind, checking_disabled);
+        self.pass_on(moment, actions)
+    }
+
+    /// A packet came in at the socket of a query. Over TCP, it is without its length in front.
+    pub fn arrived(&mut self, moment: Moment, origin: Origin, packet: &[u8]) -> Work
+        ensures settles { specs.Settles W self.old.waiting self.new.waiting result.replies }
+        ensures checks { specs.Checks W W-World.settings moment.calendar self.old.watch self.new.watch result.reports }
+    {
+        let actions = self.table.arrived(moment, origin, packet);
+        self.pass_on(moment, actions)
+    }
+
+    /// The connection of a query failed.
+    pub fn broken(&mut self, moment: Moment, token: u64) -> Work
+        ensures settles { specs.Settles W self.old.waiting self.new.waiting result.replies }
+        ensures checks { specs.Checks W W-World.settings moment.calendar self.old.watch self.new.watch result.reports }
+    {
+        let actions = self.table.broken(moment, token);
+        self.pass_on(moment, actions)
+    }
+
+    /// Does one thing whose time has come. Call it until it gives `None`.
+    pub fn wake(&mut self, moment: Moment) -> Option<Work>
+        requires { W-World.happens moment.calendar }
+        ensures {
+            elim result [
+              | None ↦ (self.new.waiting ≡ self.old.waiting) × (self.new.watch ≡ self.old.watch)
+              | Some work ↦
+                  specs.Settles W self.old.waiting self.new.waiting work.replies
+                  × specs.Checks W W-World.settings moment.calendar self.old.watch self.new.watch work.reports
+            ]
+        }
+    {
+        if self.watch.is_due(moment.calendar) {
+            self.watch.begin();
+            let actions = self.table.ask(moment, WATCH, Name::root(), DNSKEY, false);
+            return Some(self.pass_on(moment, actions));
+        }
+        let actions = self.table.wake(moment)?;
+        Some(self.pass_on(moment, actions))
+    }
+
+    /// When `wake` has something to do, on the monotonic clock. The check goes by the calendar, so it isn't in here.
+    pub fn next_timer(&self) -> Option<u64> {
+        self.table.next_timer()
+    }
+
+    fn pass_on(&mut self, moment: Moment, actions: Actions<W>) -> Work
+        ensures settles { specs.Settles W self.old.waiting self.new.waiting result.replies }
+        ensures checks { specs.Checks W W-World.settings moment.calendar self.old.watch self.new.watch result.reports }
+    {
+        let mut replies = Vec::new();
+        let mut reports = Vec::new();
+        for i in 0..actions.finished.len() {
+            let finished = &actions.finished[i];
+            for j in 0..finished.clients.len() {
+                if finished.clients[j] == WATCH {
+                    reports.append(&mut self.checked(moment.calendar, &finished.found));
+                } else if let Some(reply) = self.finish(finished.clients[j], &finished.found) {
+                    replies.push(reply);
+                }
+            }
+        }
+        Work { closes: actions.closes, queries: actions.queries, replies, reports }
+    }
+
+    /// Gives a client its answer. Nobody waits with this number anymore, so there is no second one.
+    fn finish(&mut self, number: u64, found: &Found<W>) -> Option<Reply>
+        ensures same { self.new.watch ≡ self.old.watch }
+        ensures ends {
+            elim result [
+              | None ↦ self.new.waiting ≡ self.old.waiting
+              | Some reply ↦
+                  (it : types.desk-Waiting) × specs.SameWaiting self.old.waiting (it ∷ self.new.waiting)
+                  × specs.Ends W it reply
+            ]
+        }
+    {
+        let at = place(&self.waiting, number)?;
+        let Waiting { number: _, to, asked } = self.waiting.swap_remove(at);
+        Some(Reply { to, packet: answer(&asked, found, to.is_stream()) })
+    }
+
+    /// The check of the root keys has ended.
+    fn checked(&mut self, calendar: u64, found: &Found<W>) -> Vec<Report>
+        ensures same { self.new.waiting ≡ self.old.waiting }
+        ensures checks { specs.Checks W W-World.settings calendar self.old.watch self.new.watch result }
+    {
+        if !self.watch.is_checking() {
+            return Vec::new();
+        }
+        let refused = self.table.refused_root_keys(calendar);
+        let all = reports(self.table.settings(), found, &refused);
+        match all {
+            Some(all) => {
+                self.watch.end(calendar, true);
+                all
+            }
+            None => {
+                self.watch.end(calendar, false);
+                Vec::new()
+            }
+        }
+    }
+}
+
+fn place(waiting: &[Waiting], number: u64) -> Option<usize>
+    ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length waiting.now ] }
+{
+    for i in 0..waiting.len() {
+        if waiting[i].number == number {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn nothing() -> Work
+    ensures { (result.replies ≡ []) × (result.reports ≡ []) }
+{
+    Work { closes: Vec::new(), queries: Vec::new(), replies: Vec::new(), reports: Vec::new() }
+}
+
+fn replied(to: Place, packet: Option<Vec<u8>>) -> Work
+    requires { (it : List ℕ) → packet ≡ Some it → length it < 65536 }
+    ensures { (result.replies ≡ [ record { to = to; packet = packet; } ]) × (result.reports ≡ []) }
+{
+    let mut work = nothing();
+    work.replies.push(Reply { to, packet });
+    work
+}

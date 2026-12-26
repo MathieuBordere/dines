@@ -1,0 +1,106 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Watching {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Rattle.alloc.specs.Vec use address_space
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Fields use byte_at
+from Rattle.dnssec.specs.Signatures use key_tag
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.serve.crate.proofs.Lists use each_pushed
+from Rattle.serve.specs.Watching use IsUnknown
+from Rattle.serve.types use UnknownKey
+from native.Nat use mod-eq_of_lt
+from native.List use get_or-eq_default, length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+is_last : (at : ℕ) {count : ℕ} → at < suc count → (at < count) ⊎ (at ≡ count)
+is_last at below = omega
+
+pub watch-unknown_keys-loop-i-preserved : needs.watch-unknown_keys-loop-i-preserved-goal
+watch-unknown_keys-loop-i-preserved known =
+    let settings = known.args.settings.now in
+    let records = known.args.records.now in
+    let (sound, whole) = known.loop-i.invariant in
+    let next : (known.loop-i.i + 1) % address_space known.target ≡ suc known.loop-i.i =
+      mod-eq_of_lt (omega (known.loop-i-test.is, known.len.range)) ∙ omega in
+    elim known.if-is_unknown.branch [
+      | inl way ↦
+          let tag = ap UnknownKey (way.key_tag.ensures.value ∙ ap key_tag way.deref.ensures.value) in
+          let all = way.out-is ∙ way.push.ensures.value in
+          (each_pushed (λ it. (at : ℕ) × (key : Record) × HasAt records at key × IsUnknown settings key
+              × (it ≡ UnknownKey (key_tag key.rdata))) all sound
+            (known.loop-i.i, known.element-records.value, known.element-records.is,
+              known.is_unknown.ensures.right way.if-is_unknown.is, tag),
+            λ at key early has is_unknown. elim (is_last at (subst (λ n. at < n) next early)) [
+              | inl before ↦
+                  let (n, there) = whole at key before has is_unknown in
+                  (n, rw all (at_front known.loop-i.out _ n (at_bound known.loop-i.out n there) ∙ there))
+              | inr same ↦
+                  let here : known.element-records.value ≡ key =
+                    cc only (known.element-records.is, has, same) in
+                  (length known.loop-i.out,
+                    rw all (at_end known.loop-i.out _ ∙ ap some tag
+                      ∙ ap (λ k. some (UnknownKey (key_tag k.rdata))) here))
+            ])
+      | inr way ↦ rw way.out-is
+          (sound,
+            λ at key early has is_unknown. elim (is_last at (subst (λ n. at < n) next early)) [
+              | inl before ↦ whole at key before has is_unknown
+              | inr same ↦
+                  let here : known.element-records.value ≡ key =
+                    cc only (known.element-records.is, has, same) in
+                  absurd (known.is_unknown.ensures.complete way.if-is_unknown.is
+                    (subst (IsUnknown settings) (sym here) is_unknown))
+            ])
+    ]
+
+pub watch-impl-Watch-is_due-returns : needs.watch-impl-Watch-is_due-returns-goal
+unfolding if◌then◌else◌
+watch-impl-Watch-is_due-returns known = grind_qf
+
+pub watch-impl-Watch-end-returns : needs.watch-impl-Watch-end-returns-goal
+unfolding if◌then◌else◌
+watch-impl-Watch-end-returns known = grind_qf
+
+pub watch-is_unknown-returns-clause-right : needs.watch-is_unknown-returns-clause-right-goal
+unfolding if◌then◌else◌
+watch-is_unknown-returns-clause-right known = grind_qf
+
+pub watch-is_unknown-returns-clause-complete : needs.watch-is_unknown-returns-clause-complete-goal
+unfolding if◌then◌else◌
+watch-is_unknown-returns-clause-complete known = grind_qf
+
+pub watch-has_strangers_only-returns-clause-complete : needs.watch-has_strangers_only-returns-clause-complete-goal
+watch-has_strangers_only-returns-clause-complete known = λ is strangers.
+    let (at, key, has, signs) = strangers.0 refl in
+    known.loop-i.invariant.1 is at key
+      (omega (at_bound known.args.keys.now at has, known.loop-i-test.is, known.len.ensures.value)) has signs
+
+got : (list : List ℕ) (at : ℕ) {x : ℕ} → HasAt list at x → byte_at list at ≡ x
+got [] _ never = absurd (cc only never)
+got (_ ∷ _) zero is = cc only is
+got (_ ∷ others) (suc at) is = got others at is
+
+pub watch-signs_keys-returns : needs.watch-signs_keys-returns-goal
+watch-signs_keys-returns known =
+    let bytes = known.args.key.now.rdata in
+    elim known.match-get.branch [
+      | inl way ↦
+          let picked = (rw way.in-Some.is at known.get.ensures.value).1 in
+          let read : HasAt bytes 1 way.in-Some.field-0.now =
+            subst (λ l. HasAt l 1 way.in-Some.field-0.now) known.deref.ensures.value picked in
+          let first = got bytes 1 read in
+          grind_qf
+      | inr way ↦
+          let short = rw way.in-None.is at known.get.ensures.value in
+          let nothing = get_or-eq_default bytes 0 {n = 1}
+            (omega (short, ap length known.deref.ensures.value)) in
+          grind_qf
+    ]

@@ -1,0 +1,160 @@
+-- N1, N2 and N4: who gets anything at all, and which connection each piece and reply belongs to.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.config.specs.Networks use address_of, holds
+from Rattle.config.types use network-Network as Network
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.serve.specs.Desks use Hears, Settles
+from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.Streams use
+    Stream, TakesQuestion, answered, has_question, is_over, new_stream, rests_since
+from Rattle.serve.types use
+    Datagram, Silence, Stream as OverStream, Whole, desk-Place as Place, desk-Reply as Reply, desk-Waiting as Waiting,
+    frames-Next as Next, question-Verdict as Verdict, server-Actions as Actions, server-Datagram
+from Rattle.std.specs.System.Net use SocketV4, SocketV6
+from Rattle.std.specs.System.NetRanges use ip_of
+from native.List use drop, length, set
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- IPv4 addresses are on the left.
+unfoldable pub may_ask : (allow : List Network) (from : ℕ ⊎ ℕ) → Bool
+may_ask [] _ = false
+may_ask (first ∷ others) from = holds first (address_of from) || may_ask others from
+
+-- For a connection, that was decided when it was opened.
+abbrev pub IsAllowed : (allow : List Network) → Place → Type 0
+IsAllowed allow (Datagram to) = may_ask allow (ip_of to) ≡ true
+IsAllowed _ _ = Unit
+
+abbrev pub AreAllowed : (allow : List Network) → List Waiting → Type 0
+AreAllowed allow waiting = (n : ℕ) (it : Waiting) → HasAt waiting n it → IsAllowed allow it.to
+
+abbrev pub RepliesAllowed : (allow : List Network) → List Reply → Type 0
+RepliesAllowed allow replies = (n : ℕ) (it : Reply) → HasAt replies n it → IsAllowed allow it.to
+
+-- All packets go to clients that may ask.
+abbrev pub GoToAllowed : (allow : List Network) → List server-Datagram → Type 0
+GoToAllowed allow datagrams =
+    (n : ℕ) (it : server-Datagram) → HasAt datagrams n it → may_ask allow (ip_of it.to) ≡ true
+
+abbrev pub no_actions : Actions
+no_actions = record { closes = []; queries = []; datagrams = []; reports = []; }
+
+-- ---- Connections
+
+abbrev pub IsReady : List Stream → (at : ℕ) → Type 0
+IsReady streams at = (it : Stream) × HasAt streams at it × (has_question it ≡ true)
+
+abbrev pub NoneReady : List Stream → Type 0
+NoneReady streams = (at : ℕ) (it : Stream) → HasAt streams at it → has_question it ≡ false
+
+-- None of the first `count` has this number.
+abbrev pub NoneHas : (count number : ℕ) → List Stream → Type 0
+NoneHas count number streams = (at : ℕ) (it : Stream) → at < count → HasAt streams at it → it.number ≢ number
+
+abbrev pub HasNumber : (number : ℕ) → List Stream → (at : ℕ) → Type 0
+HasNumber number streams at = (it : Stream) × HasAt streams at it × (it.number ≡ number)
+
+-- The connection with this number changes or gets closed, if it is still there. The others stay.
+abbrev pub Touches :
+    (Changes : (before after : Stream) → Type 0) (Closes : Stream → Type 0) (number : ℕ)
+    (before after : List Stream) → Type 0
+Touches Changes Closes number before after =
+    (NoneHas (length before) number before × (after ≡ before))
+    ⊎ ((at : ℕ) × (it : Stream) × HasAt before at it × (it.number ≡ number)
+      × (((next : Stream) × Changes it next × (after ≡ set before at next)) ⊎ (Closes it × Permᴰ before (it ∷ after))))
+
+-- Over 64 KB without a whole question are too much.
+abbrev pub HearsBytes : (bytes : List ℕ) (number : ℕ) (before after : List Stream) → Type 0
+HearsBytes bytes =
+    Touches (λ it next. next ≡ record it { heard = it.heard ++ bytes; }) (λ it. 65536 < length it.heard + length bytes)
+
+abbrev pub EndsHearing : (number : ℕ) (before after : List Stream) → Type 0
+EndsHearing = Touches (λ it next. next ≡ record it { has_ended = true; }) (λ _. ⊥)
+
+abbrev pub Disconnects : (number : ℕ) (before after : List Stream) → Type 0
+Disconnects = Touches (λ _ _. ⊥) (λ _. Unit)
+
+abbrev pub Takes : (now count number : ℕ) (before after : List Stream) → Type 0
+Takes now count = Touches (λ it next. next ≡ record it { waiting = drop count it.waiting; taken = now; }) (λ _. ⊥)
+
+-- Over 256 KB that wait are too much.
+abbrev pub Answers : (now : ℕ) (packet : Option (List ℕ)) (number : ℕ) (before after : List Stream) → Type 0
+Answers now packet =
+    Touches (λ it next. next ≡ answered it now packet) (λ it. 262144 < length (answered it now packet).waiting)
+
+-- Of the first `count` that rest, this one does so for the longest time.
+abbrev pub RestsLongest : (count : ℕ) → List Stream → (at since : ℕ) → Type 0
+RestsLongest count streams at since =
+    (it : Stream) × HasAt streams at it × (rests_since it ≡ some since)
+    × ((n : ℕ) (other : Stream) (later : ℕ) → n < count → HasAt streams n other → rests_since other ≡ some later
+      → since ≤ later)
+
+abbrev pub NoneRests : (count : ℕ) → List Stream → Type 0
+NoneRests count streams = (n : ℕ) (it : Stream) → n < count → HasAt streams n it → rests_since it ≡ none
+
+-- A new connection. If there are 150 already, one that rests makes room (A6).
+abbrev pub Opens : (now number : ℕ) (before after : List Stream) → Type 0
+Opens now number before after =
+    (others : List Stream) × (after ≡ others ++ [ new_stream number now ])
+    × (((length before < 150) × (others ≡ before))
+      ⊎ ((150 ≤ length before) × (at : ℕ) × (since : ℕ) × RestsLongest (length before) before at since
+        × (it : Stream) × HasAt before at it × Permᴰ before (it ∷ others)))
+
+-- Exactly those whose time is over are gone.
+abbrev pub Sweeps : (now : ℕ) (before after : List Stream) → Type 0
+Sweeps now before after =
+    (gone : List Stream) × Permᴰ before (gone ++ after)
+    × ((n : ℕ) (it : Stream) → HasAt gone n it → is_over it now ≡ true)
+    × ((n : ℕ) (it : Stream) → HasAt after n it → is_over it now ≡ false)
+
+-- ---- Replies
+
+-- Each reply goes where its question came from.
+pub data Delivers (now : ℕ) : List Reply → (before after : List Stream) → List server-Datagram → Type 0 where
+  nothing : {streams : List Stream} → Delivers now [] streams streams []
+  datagram : {replies : List Reply} {before after : List Stream} {sent : List server-Datagram} (reply : Reply)
+      (to : SocketV4 ⊎ SocketV6) (packet : List ℕ) → Delivers now replies before after sent
+      → reply.to ≡ Datagram to → reply.packet ≡ some packet
+      → Delivers now (replies ++ [ reply ]) before after (sent ++ [ record { to = to; packet = packet; } ])
+  too_long : {replies : List Reply} {before after : List Stream} {sent : List server-Datagram} (reply : Reply)
+      (to : SocketV4 ⊎ SocketV6) → Delivers now replies before after sent → reply.to ≡ Datagram to
+      → reply.packet ≡ none → Delivers now (replies ++ [ reply ]) before after sent
+  stream : {replies : List Reply} {before middle after : List Stream} {sent : List server-Datagram} (reply : Reply)
+      (number : ℕ) → Delivers now replies before middle sent → reply.to ≡ OverStream number
+      → Answers now reply.packet number middle after → Delivers now (replies ++ [ reply ]) before after sent
+
+mod _ (W : Type 0) (now : ℕ) where
+  -- Clients who wait get their answers.
+  abbrev pub Serves : (waiting left : List Waiting) (before after : List Stream) → List server-Datagram → Type 0
+  Serves waiting left before after sent =
+      (replies : List Reply) × Settles W waiting left replies × Delivers now replies before after sent
+
+  -- A packet from this place gets what it asks for.
+  abbrev pub ServesPacket :
+      Place → (packet : List ℕ) (waiting left : List Waiting) (before after : List Stream) → List server-Datagram
+      → Type 0
+  ServesPacket from packet waiting left before after sent =
+      (replies : List Reply) × Hears W from (verdict packet) waiting left replies
+      × Delivers now replies before after sent
+
+  -- A question that gets a reply is open until then.
+  abbrev pub opened : Verdict → Stream → Stream
+  opened Silence it = it
+  opened _ it = record it { unanswered = it.unanswered + 1; asked = now; }
+
+  -- One connection has its turn. It gets closed if its question is too long.
+  abbrev pub HasTurn : (waiting left : List Waiting) (before after : List Stream) → List server-Datagram → Type 0
+  HasTurn waiting left before after sent =
+      (at : ℕ) × (it : Stream) × (rest : Stream) × (next : Next) × HasAt before at it × (has_question it ≡ true)
+      × TakesQuestion it rest next
+      × elim next [
+        | Whole packet ↦
+            ServesPacket (OverStream it.number) packet waiting left
+              (set before at (opened (verdict packet) rest)) after sent
+        | _ ↦ Permᴰ before (it ∷ after) × (left ≡ waiting) × (sent ≡ [])
+      ]

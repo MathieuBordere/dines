@@ -1,0 +1,28 @@
+-- Messages on a TCP connection, each with its length in front (RFC 1035, section 4.2.2).
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.packet.specs.Messages use two_bytes
+from Rattle.packet.specs.Reader use ◌<?◌, ◌≤?◌
+from Rattle.serve.types use More, TooLong, Whole, frames-Next as Next
+from native.List use length
+from std.Bool use Bool, false, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub framed : (packet : List ℕ) → List ℕ
+framed packet = two_bytes (length packet) ++ packet
+
+-- What the length in front says, if it is there.
+abbrev pub size : (bytes : List ℕ) → Option ℕ
+size (high ∷ low ∷ _) = some (high * 256 + low)
+size _ = none
+
+abbrev pub is_ready : (bytes : List ℕ) (most : ℕ) → Bool
+is_ready bytes most = elim (size bytes) [ none ↦ false | some it ↦ most <? it || it + 2 ≤? length bytes ]
+
+-- The first message leaves, if it is whole and not too long. Else nothing changes.
+abbrev pub IsNext : (before after : List ℕ) (most : ℕ) → Next → Type 0
+IsNext before after most (Whole packet) = (before ≡ framed packet ++ after) × (length packet ≤ most)
+IsNext before after most More = (after ≡ before) × (is_ready before most ≡ false)
+IsNext before after most TooLong = (after ≡ before) × (it : ℕ) × (size before ≡ some it) × (most < it)

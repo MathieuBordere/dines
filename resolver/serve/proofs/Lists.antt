@@ -1,0 +1,78 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lists ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.serve.specs.Questions use edns, version
+from Rattle.serve.specs.Replies use is_proof, shown
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {first : Record} {others all : List Record} (is : all ≡ first ∷ others) where
+  pub edns_here : first.kind ≡ 41 → edns all
+      ≡ some (record { size = first.class; with_proofs = first.ttl / 0x8000 % 2 == 1; })
+  unfolding edns if◌then◌else◌
+  edns_here kind = ap edns is ∙ grind_qf
+
+  pub edns_later : ¬ (first.kind ≡ 41) → edns all ≡ edns others
+  unfolding edns if◌then◌else◌
+  edns_later kind = ap edns is ∙ grind_qf
+
+  pub version_here : first.kind ≡ 41 → version all ≡ first.ttl / 0x10000 % 256
+  unfolding version if◌then◌else◌
+  version_here kind = ap version is ∙ grind_qf
+
+  pub version_later : ¬ (first.kind ≡ 41) → version all ≡ version others
+  unfolding version if◌then◌else◌
+  version_later kind = ap version is ∙ grind_qf
+
+pub shown_here : (all : Bool) (kind : ℕ) (first : Record) (others : List Record)
+    → (all ≡ true) ⊎ (first.kind ≡ kind) ⊎ (is_proof first.kind ≡ false)
+    → shown all kind (first ∷ others) ≡ first ∷ shown all kind others
+unfolding shown if◌then◌else◌
+shown_here all kind first others why = grind_qf
+
+pub shown_later : (all : Bool) (kind : ℕ) (first : Record) (others : List Record)
+    → all ≡ false → ¬ (first.kind ≡ kind) → is_proof first.kind ≡ true
+    → shown all kind (first ∷ others) ≡ shown all kind others
+unfolding shown if◌then◌else◌
+shown_later all kind first others none other proof = grind_qf
+
+mod _ {A : Type 0} where
+  abbrev pub Each : (P : A → Type 0) → List A → Type 0
+  Each P list = (n : ℕ) (x : A) → HasAt list n x → P x
+
+  each_more : (P : A → Type 0) (list : List A) (last : A) → Each P list → P last → Each P (list ++ [ last ])
+  each_more P [] last _ one zero x at = let same : last ≡ x = cc only at in subst P same one
+  each_more _ [] _ _ _ (suc _) _ at = absurd (cc only at)
+  each_more _ (_ ∷ _) _ all _ zero x at = all zero x at
+  each_more P (_ ∷ others) last all one (suc n) x at =
+      each_more P others last (λ m y there. all (suc m) y there) one n x at
+
+  -- After a push.
+  pub each_pushed : (P : A → Type 0) {before after : List A} {last : A} → after ≡ before ++ [ last ] → Each P before
+      → P last → Each P after
+  each_pushed P {before} {last} is all one = subst (Each P) (sym is) (each_more P before last all one)
+
+mod _ {A B : Type 0} (f : List A → List B) {all out new : List B} {left rest : List A} where
+  -- A loop that adds what `f` makes of a list, one at a time.
+  pub pushed : {next : A} {made : B} → all ≡ out ++ f left → left ≡ next ∷ rest → f (next ∷ rest) ≡ made ∷ f rest
+      → new ≡ out ++ [ made ] → all ≡ new ++ f rest
+  pushed {made = made} so_far is step added =
+      so_far ∙ ap (λ l. out ++ f l) is ∙ ap (λ l. out ++ l) step ∙ sym (append_assoc out [ made ] (f rest))
+      ∙ ap (λ l. l ++ f rest) (sym added)
+
+  pub skipped : {next : A} → all ≡ out ++ f left → left ≡ next ∷ rest → f (next ∷ rest) ≡ f rest → new ≡ out
+      → all ≡ new ++ f rest
+  skipped so_far is step same =
+      so_far ∙ ap (λ l. out ++ f l) is ∙ ap (λ l. out ++ l) step ∙ ap (λ l. l ++ f rest) (sym same)
+
+mod _ {A B : Type 0} (f : List A → List B) {all out : List B} {left : List A} where
+  pub finished : all ≡ out ++ f left → left ≡ [] → f [] ≡ [] → out ≡ all
+  finished so_far none_left empty =
+      sym (append-nil out) ∙ ap (λ l. out ++ l) (sym empty) ∙ ap (λ l. out ++ f l) (sym none_left) ∙ sym so_far

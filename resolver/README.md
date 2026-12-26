@@ -28,6 +28,7 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `config` | Reads the configuration, by [the design of the program](serve/DESIGN.md) |
 | `configshow` | Prints what `config` makes of a text, for the next one |
 | `configtest` | Go program that tests `config` |
+| `serve` | Decides everything between the sockets and `lookup`: who may ask, replies, TCP connections and the daily check of the root keys, by [this design](serve/DESIGN.md) |
 
 ## Packets
 
@@ -223,6 +224,29 @@ For Ed25519, *k* isn't reduced modulo the order, as in RFC 8032 (section 5.1.7).
 **Not proven:** that trust anchors and domains say what their text says. For an anchor only its type and class are proven. Neither is that a right text is accepted, or that the reason and line of a mistake are right. Rattle's library doesn't promise that its reader for addresses ends, so nor does `read`.
 
 **Tested:** `configtest` compares with the reader of the frozen tests: on the configurations of all scenarios, on random ones, and on random ones with damage. It lists the few points where ours is stricter. It also has a case for each kind of mistake.
+
+## Serving clients
+
+A `Server` gets events, such as a packet or a piece of a connection, and gives the packets to send. What goes out over TCP waits in its `Stream`. It has no sockets or clocks of its own.
+
+**Proven:** no event makes it panic, and the functions do what [`specs`](serve/specs) define. [`Rules.antt`](serve/proofs/Rules.antt) derives some of the rules from those contracts. The proofs have no axioms.
+
+- **N1, N2:** a stranger gets no packet and no connection, and changes nothing. Neither does a packet that is marked as a reply, or has under 12 bytes.
+- **Each question gets at most one reply, and it is its own:** it goes to the address or connection that asked, with the ID and question of that client. Its records are what `lookup` found for exactly that question, or it has none.
+- **D13:** the AD flag is only set if the answer is secure, the client asked for it, and it didn't set the CD flag.
+- **D17 and A2:** `lookup` only gets questions with one name, class IN, the RD flag and a type that a record can have.
+- **A4, A5:** without the DO flag nobody gets signatures or proofs that they didn't ask for, and no reply is longer than the client accepts.
+- **N4:** there are at most 150 connections and 4,001 clients that wait. A connection has at most 64 open questions, 64 KB that nobody looked at yet, and 256 KB of replies that wait. If there is no place for a new connection, the one that has rested longest gives way. `sweep` closes exactly the connections whose time is over (A8).
+- **O2, O3:** a report is only about a key that O2 describes, or keys that O3 describes, and none is left out. Between two reports, a check began at least 24 hours after the first one, or after the calendar went back by more than a day.
+
+**Not proven:**
+
+- That a question gets a reply at all: this depends on `lookup`, on servers, and on calls of `next`.
+- That numbers of connections and clients never repeat. They have 64 bits.
+- That every connection gets its turn, and that the first check begins soon.
+- That the keys for O3 come from the last 5 minutes. This follows from the lifetime of failures in `cache`.
+
+**Not tested yet:** it has no test of its own. The frozen tests and those of the program will run it.
 
 ## Running it
 

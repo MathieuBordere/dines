@@ -171,6 +171,23 @@ impl Cache {
         Some(shown(checking_disabled, now, best?))
     }
 
+    /// The records of an answer that failed validation, and that `answer` hides.
+    pub fn refused(&self, now: u64, kind: u16, name: &Name) -> Vec<Record>
+        ensures {
+            (result ≡ []) ⊎ ((it : specs.Item)
+              × specs.Finds self.now now (specs.entry_key types.Bogus types.Records kind name.now) it
+              × (it.label ≡ types.Bogus) × (result ≡ it.answers))
+        }
+    {
+        let Some(item) = self.look(now, &entry_key(Label::Bogus, Nature::Records, kind, name.bytes())) else {
+            return Vec::new();
+        };
+        match item.label {
+            Label::Bogus => item.answers,
+            _ => Vec::new(),
+        }
+    }
+
     /// The servers of the closest zone at or above a name, and how many labels that zone is above it.
     pub fn referral(&self, now: u64, name: &Name) -> Option<(usize, Item)>
         ensures {

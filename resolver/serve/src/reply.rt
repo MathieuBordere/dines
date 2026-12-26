@@ -1,0 +1,217 @@
+//! Replies to clients.
+
+use crate::question::{has, Asked, Head, Refusal};
+use cache::Label;
+use packet::{is_same, write, Message, Name, Question, Record};
+use trust::{End, Found, World};
+
+const IN: u16 = 1;
+const OPT: u16 = 41;
+const RRSIG: u16 = 46;
+const NSEC: u16 = 47;
+const NSEC3: u16 = 50;
+
+/// QR and RA: a reply, by a server that asks others.
+const ALWAYS: u16 = 0x8080;
+const TRUNCATED: u16 = 0x200;
+const RECURSION_DESIRED: u16 = 0x100;
+const AUTHENTIC: u16 = 0x20;
+const CHECKING_DISABLED: u16 = 0x10;
+
+const SERVER_FAILURE: u16 = 2;
+const NAME_ERROR: u16 = 3;
+const NAME_TOO_LONG: u16 = 6;
+
+/// The largest UDP packet that networks deliver whole.
+const MOST_UDP: usize = 1232;
+/// Every client accepts this much (RFC 1035, section 4.2.1).
+const LEAST_UDP: usize = 512;
+const MOST_TCP: usize = 65535;
+
+/// An error, or `None` if it doesn't fit, which no question is long enough for.
+pub fn refusal(it: Refusal, tcp: bool) -> Option<Vec<u8>>
+    ensures packet {
+        (packet : List ℕ) → result ≡ Some packet → specs.IsPacket (specs.refusing it) (specs.limit it.head tcp) packet
+    }
+    ensures small { (packet : List ℕ) → result ≡ Some packet → length packet < 65536 }
+{
+    let limit = limit(&it.head, tcp);
+    fitting(&reply(&it.head, it.code, 0, it.question, Vec::new(), Vec::new()), limit)
+}
+
+/// The reply to a question for which `lookup` found this. An answer to another question becomes a failure, so a mistake
+/// in the list of who waits for what can't give a client the answer of another.
+pub fn answer<W: World>(asked: &Asked, found: &Found<W>, tcp: bool) -> Option<Vec<u8>>
+    ensures reply { (packet : List ℕ) → result ≡ Some packet → specs.IsReply asked.now found.now tcp packet }
+    ensures small { (packet : List ℕ) → result ≡ Some packet → length packet < 65536 }
+{
+    let limit = limit(&asked.head, tcp);
+    let code = code(found.end);
+    // A failure may come with the aliases that lead to it, and those promise nothing.
+    if !is_for(asked, found) || code == SERVER_FAILURE {
+        return fitting(&empty(asked, SERVER_FAILURE, 0), limit);
+    }
+    if let Some(packet) = fitting(&whole(asked, found, code), limit) {
+        return Some(packet);
+    }
+    if tcp {
+        return fitting(&empty(asked, SERVER_FAILURE, 0), limit);
+    }
+    fitting(&empty(asked, code, TRUNCATED), limit)
+}
+
+fn is_for<W: World>(asked: &Asked, found: &Found<W>) -> bool
+    ensures { result ≡ specs.is_for asked.now found.now }
+{
+    found.kind == asked.kind
+        && (if asked.head.checking_disabled() { found.checking_disabled } else { !found.checking_disabled })
+        && is_same(found.name.bytes(), asked.name.bytes())
+}
+
+fn code(end: End) -> u16
+    ensures same { result ≡ specs.code end }
+    ensures small { result ≤ 16 }
+{
+    match end {
+        End::Records | End::MissingType => 0,
+        End::MissingName => NAME_ERROR,
+        End::TooLong => NAME_TOO_LONG,
+        End::Failure => SERVER_FAILURE,
+    }
+}
+
+/// The largest reply that this client gets.
+fn limit(head: &Head, tcp: bool) -> usize
+    ensures same { result ≡ specs.limit head.now tcp }
+    ensures small { result < 65536 }
+{
+    if tcp {
+        return MOST_TCP;
+    }
+    match head.edns {
+        Some(edns) => (edns.size as usize).clamp(LEAST_UDP, MOST_UDP),
+        None => LEAST_UDP,
+    }
+}
+
+fn whole<W: World>(asked: &Asked, found: &Found<W>, code: u16) -> Message
+    requires { code ≤ 16 }
+    ensures { result ≡ specs.whole asked.now found.now code }
+{
+    let label = if is_shown_secure(&asked.head, found.label) { AUTHENTIC } else { 0 };
+    let all = asked.head.with_proofs();
+    let answers = shown(&found.answers, all, asked.kind);
+    // No record has type 0, so no proof stays.
+    let authority = shown(&found.authority, all, 0);
+    reply(&asked.head, code, label, Some(repeated(asked)), answers, authority)
+}
+
+/// The CD flag asks for data as it is, so nothing is promised about it.
+fn is_shown_secure(head: &Head, label: Label) -> bool
+    ensures { result ≡ specs.is_shown_secure head.now label }
+{
+    let Label::Secure = label else {
+        return false;
+    };
+    head.wants_label() && !head.checking_disabled()
+}
+
+/// Without `all`, signatures and proofs only stay if they have the type that the client asked for (RFC 4035, section
+/// 3.2.1).
+fn shown(records: &[Record], all: bool, kind: u16) -> Vec<Record>
+    ensures { result ≡ specs.shown all kind records.now }
+{
+    let mut out = Vec::new();
+    for record in records {
+        if all || record.kind == kind || !is_proof(record.kind) {
+            out.push(record.copy());
+        }
+    }
+    out
+}
+
+fn is_proof(kind: u16) -> bool
+    ensures { result ≡ specs.is_proof kind }
+{
+    kind == RRSIG || kind == NSEC || kind == NSEC3
+}
+
+/// A reply without records.
+fn empty(asked: &Asked, code: u16, flag: u16) -> Message
+    requires { (code ≤ 16) × (flag ≤ 512) }
+    ensures { result ≡ specs.empty asked.now code flag }
+{
+    reply(&asked.head, code, flag, Some(repeated(asked)), Vec::new(), Vec::new())
+}
+
+fn repeated(asked: &Asked) -> Question
+    ensures { result ≡ specs.repeated asked.now }
+{
+    Question { owner: asked.name.copy(), kind: asked.kind, class: IN }
+}
+
+/// `flag` is one that only some replies have.
+fn reply(
+    head: &Head,
+    code: u16,
+    flag: u16,
+    question: Option<Question>,
+    answers: Vec<Record>,
+    authority: Vec<Record>,
+) -> Message
+    requires { (code ≤ 16) × (flag ≤ 512) }
+    ensures { result ≡ specs.reply head.now code flag question answers authority }
+{
+    let mut questions = Vec::new();
+    if let Some(question) = question {
+        questions.push(question);
+    }
+    Message {
+        id: head.id,
+        flags: flags(head, code, flag),
+        questions,
+        answers,
+        authority,
+        additional: options(head, code),
+    }
+}
+
+fn flags(head: &Head, code: u16, flag: u16) -> u16
+    requires { flag ≤ 512 }
+    ensures { result ≡ specs.flags head.now code flag }
+{
+    let opcode = head.flags / 2048 % 16 * 2048;
+    ALWAYS + opcode + repeats(head, RECURSION_DESIRED) + repeats(head, CHECKING_DISABLED) + flag + code % 16
+}
+
+/// This flag, if the question had it.
+fn repeats(head: &Head, flag: u16) -> u16
+    requires { 0 < flag }
+    ensures same { result ≡ specs.repeats head.now flag }
+    ensures small { result ≤ flag }
+{
+    if has(head.flags, flag) { flag } else { 0 }
+}
+
+/// Only clients that know EDNS get an OPT record. It has the high bits of the code (RFC 6891, section 6.1.3).
+fn options(head: &Head, code: u16) -> Vec<Record>
+    requires { code ≤ 16 }
+    ensures { result ≡ specs.options head.now code }
+{
+    let mut out = Vec::new();
+    if let Some(edns) = head.edns {
+        let ttl = code as u32 / 16 * 0x100_0000 + if edns.with_proofs { 0x8000 } else { 0 };
+        out.push(Record { owner: Name::root(), kind: OPT, class: MOST_UDP as u16, ttl, rdata: Vec::new() });
+    }
+    out
+}
+
+fn fitting(message: &Message, limit: usize) -> Option<Vec<u8>>
+    ensures { (packet : List ℕ) → result ≡ Some packet → specs.IsPacket message.now limit packet }
+{
+    let packet = write(message)?;
+    if packet.len() > limit {
+        return None;
+    }
+    Some(packet)
+}

@@ -1,0 +1,137 @@
+-- Taking elements out of a list and putting them back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use swap_remove
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_front
+from Rattle.core.specs.Sequences.Slice use HasAt
+from native.List use get_or, length, length-append, set, set-set, take
+from std.List use List, Permᴰ, [], append-nil, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub inside : (list : List A) {i : ℕ} {x : A} → HasAt list i x → i < length list
+  inside [] never = absurd (cc only never)
+  inside (_ ∷ _) {i = zero} _ = omega
+  inside (_ ∷ others) {i = suc i} has = omega (inside others has)
+
+  pub same_some : {x y : A} → some x ≡ some y → x ≡ y
+  same_some is = cc only is
+
+  pub swapped : (a b : A) {left right : List A} → Permᴰ left (b ∷ right) → Permᴰ (a ∷ left) (b ∷ a ∷ right)
+  swapped a b moves = Permᴰ.trans (Permᴰ.cons refl moves) (Permᴰ.swap refl refl)
+
+  -- The last element takes the place of the one that leaves.
+  last_moves : (front : List A) (last : A) (i : ℕ) (x : A) → HasAt (front ++ [ last ]) i x
+      → Permᴰ (front ++ [ last ]) (x ∷ set front i last)
+  last_moves [] last zero x has = Permᴰ.cons (same_some has) Permᴰ.nil
+  last_moves [] last (suc _) x never = absurd (cc only never)
+  last_moves (first ∷ others) last zero x has =
+      Permᴰ.cons (same_some has) (subst (Permᴰ (others ++ [ last ])) (ap (λ l. last ∷ l) (append-nil others))
+        (Permᴰ.middle last others []))
+  last_moves (first ∷ others) last (suc i) x has = swapped first x (last_moves others last i x has)
+
+  set_last : (front : List A) (last : A) (i : ℕ) (x : A) → swap_remove (front ++ [ last ]) i x ≡ set front i last
+  set_last front last i x =
+      ap (λ n. take n (set (front ++ [ last ]) i (get_or (front ++ [ last ]) n x))) (one_less front)
+      ∙ ap (λ y. take (length front) (set (front ++ [ last ]) i y)) (at_end front) ∙ without_last front i
+    where
+      one_less : (front : List A) → length (front ++ [ last ]) - 1 ≡ length front
+      one_less front = omega (length-append front [ last ])
+
+      at_end : (front : List A) → get_or (front ++ [ last ]) (length front) x ≡ last
+      at_end [] = refl
+      at_end (_ ∷ others) = at_end others
+
+      all_before : (front : List A) → take (length front) (front ++ [ last ]) ≡ front
+      all_before [] = refl
+      all_before (first ∷ others) = ap (λ l. first ∷ l) (all_before others)
+
+      without_last : (front : List A) (i : ℕ) → take (length front) (set (front ++ [ last ]) i last) ≡ set front i last
+      without_last [] _ = refl
+      without_last (_ ∷ others) zero = ap (λ l. last ∷ l) (all_before others)
+      without_last (first ∷ others) (suc i) = ap (λ l. first ∷ l) (without_last others i)
+
+  ends : (first : A) (others : List A) → (front : List A) × (last : A) × (first ∷ others ≡ front ++ [ last ])
+  ends first [] = ([], first, refl)
+  ends first (second ∷ others) =
+      let (front, last, is) = ends second others in
+      (first ∷ front, last, ap (λ l. first ∷ l) is)
+
+  pub taken : (list : List A) (i : ℕ) (x : A) → HasAt list i x → Permᴰ list (x ∷ swap_remove list i x)
+  taken [] _ _ never = absurd (cc only never)
+  taken (first ∷ others) i x has =
+      let (front, last, is) = ends first others in
+      subst (λ l. Permᴰ l (x ∷ swap_remove l i x)) (sym is)
+        (subst (λ l. Permᴰ (front ++ [ last ]) (x ∷ l)) (sym (set_last front last i x))
+          (last_moves front last i x (subst (λ l. HasAt l i x) is has)))
+
+  -- What takes the place of an element before it leaves doesn't matter.
+  set_ends : (front : List A) (last : A) (i : ℕ) (y : A)
+      → (set (front ++ [ last ]) i y ≡ set front i y ++ [ last ])
+        ⊎ ((set (front ++ [ last ]) i y ≡ front ++ [ y ]) × ((z : A) → set front i z ≡ front))
+        ⊎ (length (front ++ [ last ]) ≤ i)
+  set_ends [] _ zero _ = inr (inl (refl, λ _. refl))
+  set_ends [] _ (suc _) _ = inr (inr omega)
+  set_ends (first ∷ others) _ zero _ = inl refl
+  set_ends (first ∷ others) last (suc i) y = elim (set_ends others last i y) [
+      | inl is ↦ inl (ap (λ l. first ∷ l) is)
+      | inr (inl (is, same)) ↦ inr (inl (ap (λ l. first ∷ l) is, λ z. ap (λ l. first ∷ l) (same z)))
+      | inr (inr beyond) ↦ inr (inr (omega beyond))
+    ]
+
+  removed : (front : List A) (last : A) (i : ℕ) (x y z : A) → HasAt (front ++ [ last ]) i x
+      → swap_remove (set (front ++ [ last ]) i y) i z ≡ set front i last
+  removed front last i x y z has = elim (set_ends front last i y) [
+      | inl is ↦ ap (λ l. swap_remove l i z) is ∙ set_last (set front i y) last i z ∙ set-set front i y last
+      | inr (inl (is, same)) ↦ ap (λ l. swap_remove l i z) is ∙ set_last front y i z ∙ same y ∙ sym (same last)
+      | inr (inr beyond) ↦ absurd (omega (inside (front ++ [ last ]) has, beyond))
+    ]
+
+  pub taken_after : (list : List A) (i : ℕ) (x y z : A) → HasAt list i x
+      → Permᴰ list (x ∷ swap_remove (set list i y) i z)
+  taken_after [] _ _ _ _ never = absurd (cc only never)
+  taken_after (first ∷ others) i x y z has =
+      let (front, last, is) = ends first others in
+      let there = subst (λ l. HasAt l i x) is has in
+      subst (λ l. Permᴰ l (x ∷ swap_remove (set l i y) i z)) (sym is)
+        (subst (λ l. Permᴰ (front ++ [ last ]) (x ∷ l)) (sym (removed front last i x y z there))
+          (last_moves front last i x there))
+
+  -- What stands before it stays where it is.
+  set_before : (list : List A) (i n : ℕ) {x y : A} → n < i → HasAt (set list i y) n x → HasAt list n x
+  set_before [] _ _ _ never = absurd (cc only never)
+  set_before (_ ∷ _) zero _ never _ = absurd (omega only never)
+  set_before (_ ∷ _) (suc _) zero _ at = at
+  set_before (_ ∷ others) (suc i) (suc n) less at = set_before others i n (omega only less) at
+
+  pub still_before : (list : List A) (i n : ℕ) {x z : A} → HasAt list i z → n < i → HasAt (swap_remove list i z) n x
+      → HasAt list n x
+  still_before [] _ _ never _ _ = absurd (cc only never)
+  still_before (first ∷ others) i n {x} {z} has less at =
+      let (front, last, is) = ends first others in
+      let there = set_before front i n less
+        (subst (λ l. HasAt l n x) (ap (λ l. swap_remove l i z) is ∙ set_last front last i z) at) in
+      subst (λ l. HasAt l n x) (sym is) (at_front front [ last ] n (inside front there) ∙ there)
+
+  -- What `set` does to a list is to change one element.
+  pub changed : (list : List A) (i : ℕ) {x : A} → HasAt list i x
+      → (others : List A) × Permᴰ list (x ∷ others) × ((y : A) → Permᴰ (set list i y) (y ∷ others))
+  changed [] _ never = absurd (cc only never)
+  changed (first ∷ others) zero has =
+      (others, Permᴰ.cons (same_some has) (Permᴰ.refl others), λ y. Permᴰ.refl (y ∷ others))
+  changed (first ∷ others) (suc i) {x} has =
+      let (rest, before, after) = changed others i has in
+      (first ∷ rest, swapped first x before, λ y. swapped first y (after y))
+
+  pub parts_swap : (a b rest : List A) → Permᴰ (a ++ (b ++ rest)) (b ++ (a ++ rest))
+  parts_swap a [] rest = Permᴰ.refl (a ++ rest)
+  parts_swap a (x ∷ b) rest = Permᴰ.trans (Permᴰ.middle x a (b ++ rest)) (Permᴰ.cons refl (parts_swap a b rest))
+
+  pub same_length : {one other : List A} → Permᴰ one other → length one ≡ length other
+  same_length Permᴰ.nil = refl
+  same_length (Permᴰ.cons _ moves) = ap suc (same_length moves)
+  same_length (Permᴰ.swap _ _) = refl
+  same_length (Permᴰ.trans first second) = same_length first ∙ same_length second
