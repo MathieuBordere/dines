@@ -93,8 +93,8 @@ impl<W: World> Server<W> {
     pub fn step(&mut self, event: Event) -> Outcome
         requires { specs.Occurs W-World.happens event }
         ensures step {
-            (entry : specs.Entry)
-            × specs.Step W W-World.settings W-World.happens (specs.state W self.old) (specs.state W self.new) event result entry
+            (seen : specs.Seen)
+            × specs.Step W W-World.settings W-World.happens (specs.state W self.old) (specs.state W self.new) event result seen
         }
         ensures within { specs.IsWithin W-World.cache_size (specs.state W self.new) }
     {
@@ -250,7 +250,7 @@ impl<W: World> Server<W> {
         }
         ensures strange {
             specs.AllStrange self.old.desk.table.questions origin packet.now
-            → specs.IsSilent W (specs.state W self.old) (specs.state W self.new) result
+            → (self.new ≡ self.old) × (result ≡ specs.no_actions)
         }
     {
         let work = self.desk.arrived(moment, origin, packet);
@@ -316,7 +316,9 @@ impl<W: World> Server<W> {
     }
 
     /// When `next` has something to do again, on the monotonic clock, if nothing else happens.
-    pub fn next_timer(&self) -> Option<u64> {
+    pub fn next_timer(&self) -> Option<u64>
+        ensures { specs.IsTimer W (specs.office W self.now.desk) result }
+    {
         self.desk.next_timer()
     }
 
@@ -338,7 +340,8 @@ impl<W: World> Server<W> {
         ensures same {
             (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) × (self.new.number ≡ self.old.number)
         }
-        ensures queries { result.queries ≡ work.queries }
+        ensures turn { self.new.turn ≡ self.old.turn }
+        ensures sockets { (result.closes ≡ work.closes) × (result.queries ≡ work.queries) }
         ensures allowed { specs.GoToAllowed self.old.allow result.datagrams }
         ensures delivers { specs.Delivers now work.replies self.old.streams self.new.streams result.datagrams }
         ensures reports { result.reports ≡ work.reports }
@@ -359,6 +362,7 @@ impl<W: World> Server<W> {
         ensures same {
             (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) × (self.new.number ≡ self.old.number)
         }
+        ensures turn { self.new.turn ≡ self.old.turn }
         ensures answers { specs.Answers now packet stream self.old.streams self.new.streams }
     {
         let Some(at) = place(&self.streams, stream) else {

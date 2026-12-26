@@ -133,7 +133,7 @@ All of it ends without a panic, and the proofs have no axioms.
 
 **Proven:** these functions end without a panic, do what [`specs`](lookup/specs) say, and use no axioms. [`Rules.antt`](lookup/proofs/Rules.antt) derives from those contracts:
 
-- **R1:** a packet only counts as a reply if it came from port 53 of the address that was asked, over the same protocol, to the socket of that query, and if its content matches as above. A packet that doesn't fit an open UDP query changes no question, sends nothing, and leaves the cache as it was.
+- **R1:** a packet only counts as a reply if it came from port 53 of the address that was asked, over the same protocol, to the socket of that query, and if its content matches as above. A packet that doesn't fit an open UDP query changes nothing at all, and closes no socket.
 - **R6, R10:** every query goes to an address that `may_ask` allows, and none asks for a special name.
 - **R7:** `next_exchange` decides what servers see. For the first 4 steps of a descent, that is one label more than lies in their zone.
 - **R8:** in any run of events, each client that asked either still waits or got exactly one answer. A question ends when its 13 seconds are over and `wake` is called. `next_timer` gives the first time at which a question has to go on, and calling `wake` until it gives `None` ends.
@@ -146,7 +146,7 @@ Each query has the ID that comes from the random bytes of its event (N3), and on
 
 - That an existing answer is found, and that the records of an insecure answer are what the zone has.
 - For R7, that a server's reply showed that a name lies in its zone before it sees more of the name.
-- That the cache only gets what `said` gave, and that each socket is closed.
+- That the cache only gets what `said` gave, and always the time of the question, and that each socket is closed.
 - What the caller has to do: give each query a new socket with a random port, pass on every event with the right time, and call `wake` when `next_timer` says so. `serve` gives each client a new number, which is proven there.
 
 **Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
@@ -236,22 +236,23 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 `step` takes any event. [`Promises.antt`](serve/specs/Promises.antt) says what holds after every series of events, in seven points, and `keeps_promises` in [`Keeping.antt`](serve/proofs/Runs/Keeping.antt) proves it. [The design](../docs/THEOREM.md) explains them. In short:
 
 - **N1, N2:** a stranger gets no packet and no connection, and changes nothing. Neither does a packet that is marked as a reply, or has under 12 bytes.
-- **R8:** each question has one reply or waits for it. When `next` has nothing left to do, nobody waits for 13 seconds or longer.
+- **R8:** each question has one reply or waits for it. When `next` has nothing left to do, nobody waits for 13 seconds or longer. It gets there after some calls, as long as the clock stands still, and `next_timer` says when to call it again.
 - **Each reply is its own:** it goes to the address or connection that asked, with the ID and question of that client. Its records are what `lookup` found for exactly that question, or it has none. Over TCP, what a client got is always the first part of its replies, one after the other.
-- **R6, R9, R10, D16:** each query belongs to a question. The queries of one question stay within the limits together, and so do its signature checks.
+- **R6, R9, R10, D16:** each query belongs to a question that was asked before. The queries of one question stay within the limits together, and so do its signature checks.
 - **D13:** the AD flag is only set if the answer is secure, the client asked for it, and it didn't set the CD flag.
 - **D17 and A2:** `lookup` only gets questions with one name, class IN, the RD flag and a type that a record can have.
 - **A4, A5:** without the DO flag nobody gets signatures or proofs that they didn't ask for, and no reply is longer than the client accepts.
 - **Numbers never repeat:** no connection, client or query gets a number from 2^62 on, so none is ever used twice. A client gets SERVFAIL if they run out.
 - **N4:** there are at most 150 connections and 4,001 clients that wait. A connection has at most 64 open questions, 64 KB that nobody looked at yet, and 256 KB of replies that wait. If there is no place for a new connection, the one that has rested longest gives way. `sweep` closes exactly the connections whose time is over (A8).
-- **O2, O3:** a report is only about a key that O2 describes, or keys that O3 describes, and none is left out. After a report, the next check begins at least a day later, or after the calendar went back by more than a day.
+- **O2, O3:** a report is only about a key that O2 describes, or keys that O3 describes and that the cache held then, and none is left out. Each comes from a check, and each check reports once at most. After a report, the next check begins at least a day later, or after the calendar went back by more than a day.
 
 **Not proven:**
 
 - That `next` is called in time, on which the 13 seconds depend.
 - That every connection gets its turn, and that the first check begins soon.
 - That a client gets the records whenever they fit. The contract also allows an empty reply with the TC flag, or SERVFAIL over TCP.
-- That the root itself sent the keys that a report about O3 is about. It is proven that the cache holds them as failed.
+- That the root itself sent the keys that a report about O3 is about.
+- That the sockets to close are the right ones.
 
 **Tested:** only as part of the program, see below.
 

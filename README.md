@@ -23,7 +23,7 @@ What the [theorem](docs/THEOREM.md) says is proven, without axioms, for any seri
 - passes on each packet as it came, with its true sender and the time of the clocks
 - sends what `serve` returns, unchanged and to where that says
 - gives each query a socket of its own, a random port and a new random number for its ID (N3)
-- calls `next` in time, on which the 13 seconds for a reply depend (R8)
+- calls `next` in time, on which the 13 seconds for a reply depend (R8). It is proven that `next` runs out of work, as long as the clock stands still, and that `next_timer` gives the right time for the next call.
 - writes each warning to the log (O2, O3)
 - starts and stops cleanly, and never panics, which would end the program
 
@@ -47,17 +47,18 @@ What the [theorem](docs/THEOREM.md) says is proven, without axioms, for any seri
 | An insecure answer is what its zone has | Nobody can know without signatures | Frozen tests |
 | The cache only gets what a server may say about its own zone (R2 to R4). What a reply says is proven, but not that only this is remembered. For signed zones, the signatures protect answers anyway. | Not tried | Frozen attack tests, `lookuptest` |
 | Servers only see more of a name after they showed that it lies in their zone (R7) | Not tried. How much each step shows is proven. | Frozen tests, `lookuptest` |
-| All parts of an answer from the cache are valid at the same moment (C6) | Each part is proven valid for the moment that it is read for, but not that this is the same | No |
-| A question has one budget. The theorem says that its budget for signatures never grows, and `Checker` that each check costs one. That there is no way around it, and the 300 hashes, can be read in the code. | The state that the theorem sees has only the 60 checks | Frozen tests, such as KeyTrap, and `dnssectest` |
+| Data from the cache hasn't expired, and has the right TTL (C1 to C5). The cache is proven to keep to that for the time that it is given, but not that `lookup` gives it the time of the question. | The contracts between the two don't mention time | Frozen tests, `lookuptest` |
+| All parts of an answer from the cache are valid at the same moment (C6) | The same | No |
+| A question has one budget. The theorem says that it is at most 60 signatures. That it never grows is proven for each step, and that each check costs one in `Checker`. That there is no way around it, and the 300 hashes, can be read in the code. | The state that the theorem sees has only the 60 checks | Frozen tests, such as KeyTrap, and `dnssectest` |
 | A reply that fits is sent whole. TC, or SERVFAIL over TCP, is always allowed. | Would make the contract much longer | Frozen tests, `resolvertest` |
 | Each connection gets its turn, so a question over TCP may wait before its 13 seconds start | Depends on the loop | `resolvertest` |
-| The first check of the root keys begins soon, and the root itself sent the keys that a warning is about. It is proven that the cache holds them. | Depends on the loop, and on servers | Frozen tests |
+| The first check of the root keys begins soon, and the root itself sent the keys that a warning is about. It is proven that the cache of the server holds them as failed then. | Depends on the loop, and on servers | Frozen tests |
 | Data ends with the signatures of its zone's keys. It does end with its own. | No RFC asks for it | No |
 | Signatures that a client gets are valid | They are passed on, and the client checks them itself | No |
-| Each socket of a finished query is closed | Not tried | `lookuptest` |
+| Each socket of a finished query is closed, and no other. Only for a packet over UDP that fits no query it is proven that none closes. | Not tried | `lookuptest` |
 | How fast it is | Rattle has no proofs about time | Frozen load tests |
 | It has enough memory. The cache's limit is proven, without what the allocator adds. If memory or stack run out, the program ends. | Rattle doesn't model it | Frozen tests measure it |
-| The log names the right mistake in a configuration. That it stops is proven. | Not tried | `configtest`, and the frozen tests |
+| Reading a configuration ends, a right one is accepted, and a wrong one stops the program with the right message. It is proven that reading never panics, and what an accepted one means. | Rattle's library doesn't promise that its reader for addresses ends. The rest wasn't tried. | `configtest`, and the frozen tests |
 
 The lists in the [resolver's README](resolver/README.md) have more detail on each part.
 

@@ -124,7 +124,7 @@ impl<W: World> Desk<W> {
         ensures goes { specs.Goes W W-World.settings W-World.happens moment (specs.office W self.old) (specs.office W self.new) result }
         ensures strange {
             specs.AllStrange self.old.table.questions origin packet.now
-            → specs.IsUntouched W (specs.office W self.old) (specs.office W self.new) result
+            → (self.new ≡ self.old) × (result ≡ specs.no_work)
         }
     {
         let actions = self.table.arrived(moment, origin, packet);
@@ -154,13 +154,15 @@ impl<W: World> Desk<W> {
     }
 
     /// When `wake` has something to do, on the monotonic clock. The check goes by the calendar, so it isn't in here.
-    pub fn next_timer(&self) -> Option<u64> {
+    pub fn next_timer(&self) -> Option<u64>
+        ensures { specs.IsTimer W (specs.office W self.now) result }
+    {
         self.table.next_timer()
     }
 
     fn pass_on(&mut self, moment: Moment, actions: Actions<W>) -> Work
         ensures same { (self.new.table ≡ self.old.table) × (self.new.number ≡ self.old.number) }
-        ensures queries { result.queries ≡ actions.queries }
+        ensures sockets { (result.closes ≡ actions.closes) × (result.queries ≡ actions.queries) }
         ensures passes {
             specs.Passes W W-World.settings W-World.happens moment.calendar self.old.waiting self.old.watch (specs.office W self.new)
               actions.finished result
@@ -245,7 +247,7 @@ fn place(waiting: &[Waiting], number: u64) -> Option<usize>
 }
 
 fn nothing() -> Work
-    ensures { (result.queries ≡ []) × (result.replies ≡ []) × (result.reports ≡ []) }
+    ensures { result ≡ specs.no_work }
 {
     Work { closes: Vec::new(), queries: Vec::new(), replies: Vec::new(), reports: Vec::new() }
 }

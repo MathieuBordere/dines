@@ -2,6 +2,7 @@
 pub mod Answering
 pub mod Changes
 pub mod Connecting
+pub mod Ending
 pub mod Keeping
 pub mod Permutations
 pub mod Querying

@@ -90,6 +90,7 @@ abbrev pub server-impl-Server-W-send {𝓁} :
 server-impl-Server-W-send generics = record {
   loop-reply = λ now.
       (now.self.old.allow ≡ now.args.self.old.allow) × (now.self.old.desk ≡ now.args.self.old.desk) × (now.self.old.number ≡ now.args.self.old.number)
+      × (now.self.old.turn ≡ now.args.self.old.turn)
       × GoToAllowed now.args.self.old.allow now.datagrams × RepliesAllowed now.args.self.old.allow now.reply-iterator
       × (done : List Reply) × (now.args.work.replies ≡ done ++ now.reply-iterator)
         × Delivers now.args.now done now.args.self.old.streams now.self.old.streams now.datagrams;

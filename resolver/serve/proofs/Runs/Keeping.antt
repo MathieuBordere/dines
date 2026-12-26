@@ -20,20 +20,20 @@ from Rattle.serve.crate.proofs.Runs.Connecting use
 from Rattle.serve.crate.proofs.Runs.Permutations use
     all_append, all_cons, all_first, all_left, all_map, all_moved, all_right, all_unmap, all_weaker, map_append,
     none_at_all
-from Rattle.serve.crate.proofs.Runs.Querying use Queried, all_together, most, starts, step_queries, together
+from Rattle.serve.crate.proofs.Runs.Querying use Queried, all_together, starts, step_queries, together
 from Rattle.serve.crate.proofs.Runs.Reporting use Reported, nothing_reported, step_reports
 from Rattle.serve.crate.proofs.Runs.Serving use Served, Serving, asked_more, step_serving
 from Rattle.serve.crate.proofs.Runs.Timing use IsEarly, Timely
 from Rattle.serve.specs.Frames use framed
 from Rattle.serve.specs.Promises use
-    All, Answered, Asking, Begins, InOrder, IsKnown, LeavesAlone, Promise, asked, asked_by, bytes_written, checks,
+    All, Answered, Asking, Begins, InOrder, IsKnown, LeavesAlone, Promise, asked, asked_by, beginnings, bytes_written,
     datagrams, over_stream,
     over_udp, sendings, wants
 from Rattle.serve.specs.Questions use verdict
 from Rattle.serve.specs.Runs use
-    Entry, Happening, History, IsNew, IsWithin, Run, Step, arrived, begins, broke, came, checked, connected, goes,
+    Entry, Happening, History, IsNew, IsWithin, Run, Seen, Step, arrived, begins, broke, came, checked, connected, goes,
     other,
-    quiet, read, rested, took, woke, wrote
+    read, rested, took, woke, wrote
 from Rattle.serve.specs.Servers use Delivers, may_ask
 from Rattle.serve.specs.States use Office, State
 from Rattle.serve.specs.Streams use Stream
@@ -111,7 +111,9 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (allow : Lis
     pub serving : Serving W settings Happens allow history done now.office
     pub connected : Connected allow history (map answered_with done) now.streams now.next
     pub udp : datagrams history ≡ over_udp done
-    pub queried : Queried reach (sendings history) (views now.office.questions) now.office.token (most allow history)
+    pub queried : Queried reach (sendings history) (views now.office.questions) now.office.token
+        (beginnings allow history)
+      (length history)
     pub reported : Reported W settings Happens history now.office.watch
     pub known : All (λ it. (moment : Moment) (number : ℕ) (packet : List ℕ) → it.what ≡ took moment number packet
       → IsKnown allow history number) history
@@ -178,7 +180,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : Lis
   -- ---- The start
 
   at_first : (now : State W) → IsNew allow reach now → Holds [] now
-  unfolding Holds udp over_udp datagrams sendings asked people checks InOrder
+  unfolding Holds udp over_udp datagrams sendings asked people beginnings InOrder
   at_first now new = record {
       same_allow = new.allow; same_reach = new.reach; done = [];
       serving = record {
@@ -188,16 +190,18 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : Lis
         timely = λ _ _. rw new.questions none_at_all;
       };
       connected = rw new.streams (unconnected allow now.next); udp = refl;
-      queried = rw new.questions (starts reach now.office.token); reported = nothing_reported; known = none_at_all;
+      queried = rw new.questions (starts reach now.office.token);
+          reported = nothing_reported (ap (λ w. w.is_checking) new.watch.1); known = none_at_all;
       inside = none_at_all;
     }
 
   -- ---- A step
 
-  goes_on : {history : History} {before after : State W} (entry : Entry) → Shape W settings Happens before after entry
-      → Holds history before → Holds (entry ∷ history) after
+  goes_on : {history : History} {before after : State W} (entry : Entry)
+      → Shape W settings Happens before after (record { what = entry.what; actions = entry.actions })
+      → entry.memory ≡ after.office.memory → Holds history before → Holds (entry ∷ history) after
   unfolding Holds
-  goes_on {history} {before} {after} entry shaped old = record {
+  goes_on {history} {before} {after} entry shaped memory old = record {
       same_allow = shaped.allow ∙ old.same_allow; same_reach = same_reach_too change ∙ old.same_reach; done = done;
       serving = served.serving;
       connected = subst (λ l. Connected allow (entry ∷ history) l after.streams after.next)
@@ -206,7 +210,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : Lis
         (delivered shaped.delivers inside_replies (shifted entry history shifts old.connected));
       udp = datagrams_more ∙ sym (same_udp done);
       queried = step_queries entry history old.same_reach change shaped.queries old.queried;
-      reported = step_reports entry history change shaped.reports old.reported;
+      reported = step_reports entry history change shaped.reports memory old.reported;
       known = all_cons (IsFromKnown (entry ∷ history)) from_known (all_weaker (λ _ known moment number packet is.
         known_still entry number (known moment number packet is)) old.known);
       inside = inside;
@@ -263,9 +267,10 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : Lis
       → Holds history now
   unfolding Holds
   keeps (begins {it} new _) = at_first it new
-  keeps (goes {history} {before} {after} {entry} event outcome run step _) =
+  keeps (goes {history} {before} {after} {seen} event outcome run step _) =
       let old = keeps run in
-      goes_on entry (shape event outcome before after entry old.connected.distinct step) old
+      goes_on (record { what = seen.what; actions = seen.actions; memory = after.office.memory })
+        (shape event outcome before after seen old.connected.distinct step) refl old
 
   -- ---- The limits
 
@@ -314,55 +319,58 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : Lis
         omega (early, none_due at one (at_bound list at has_one) has_one, in_time at one has_one))
 
   -- An entry says that nothing was left to do only if that is true.
-  none_due_then : (event : Event) (outcome : Outcome) {before after : State W} {entry : Entry} (time : ℕ)
-      → Step W settings Happens before after event outcome entry → entry ≡ quiet (rested time)
+  none_due_then : (event : Event) (outcome : Outcome) {before after : State W} {seen : Seen} (time : ℕ)
+      → Step W settings Happens before after event outcome seen → seen.what ≡ rested time
       → NoneDue time after.office.questions (length after.office.questions)
   none_due_then (Next moment) Nothing {before} {after} time (is, same, none, _) rests_ =
-      let when : moment.now ≡ time = cc only (sym is ∙ rests_) in
+      let when : moment.now ≡ time = cc only (sym (ap (λ s. s.what) is) ∙ rests_) in
       rw same (subst (λ t. NoneDue t before.office.questions (length before.office.questions)) when none)
   none_due_then (IsPacket _ _ _) Nothing _ never _ = absurd never
   none_due_then (IsPacket _ _ _) (Opened _) _ never _ = absurd never
-  none_due_then (IsPacket _ _ _) (Do _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
-  none_due_then (IsConnected _ _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
-  none_due_then (IsConnected _ _) (Opened _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (IsPacket _ _ _) (Do _) _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
+  none_due_then (IsConnected _ _) Nothing _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
+  none_due_then (IsConnected _ _) (Opened _) _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
   none_due_then (IsConnected _ _) (Do _) _ never _ = absurd never
-  none_due_then (Heard _ _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Heard _ _) Nothing _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
   none_due_then (Heard _ _) (Opened _) _ never _ = absurd never
   none_due_then (Heard _ _) (Do _) _ never _ = absurd never
-  none_due_then (Ended _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Ended _) Nothing _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
   none_due_then (Ended _) (Opened _) _ never _ = absurd never
   none_due_then (Ended _) (Do _) _ never _ = absurd never
-  none_due_then (Disconnected _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Disconnected _) Nothing _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
   none_due_then (Disconnected _) (Opened _) _ never _ = absurd never
   none_due_then (Disconnected _) (Do _) _ never _ = absurd never
-  none_due_then (Took _ _ _) Nothing _ step rests_ = absurd (cc only (sym step.1 ∙ rests_))
+  none_due_then (Took _ _ _) Nothing _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.1) ∙ rests_))
   none_due_then (Took _ _ _) (Opened _) _ never _ = absurd never
   none_due_then (Took _ _ _) (Do _) _ never _ = absurd never
   none_due_then (Arrived _ _ _) Nothing _ never _ = absurd never
   none_due_then (Arrived _ _ _) (Opened _) _ never _ = absurd never
-  none_due_then (Arrived _ _ _) (Do _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Arrived _ _ _) (Do _) _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
   none_due_then (Broken _ _) Nothing _ never _ = absurd never
   none_due_then (Broken _ _) (Opened _) _ never _ = absurd never
-  none_due_then (Broken _ _) (Do _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
-  none_due_then (Sweep _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Broken _ _) (Do _) _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
+  none_due_then (Sweep _) Nothing _ step rests_ = absurd (cc only (sym (ap (λ s. s.what) step.0) ∙ rests_))
   none_due_then (Sweep _) (Opened _) _ never _ = absurd never
   none_due_then (Sweep _) (Do _) _ never _ = absurd never
   none_due_then (Next _) (Opened _) _ never _ = absurd never
-  none_due_then (Next _) (Do _) _ (inl (is, _, _)) rests_ = absurd (cc only (sym is ∙ rests_))
-  none_due_then (Next _) (Do _) _ (inr (inl (is, _))) rests_ = absurd (cc only (sym is ∙ rests_))
-  none_due_then (Next _) (Do _) _ (inr (inr (inl (_, _, is, _)))) rests_ = absurd (cc only (sym is ∙ rests_))
-  none_due_then (Next _) (Do _) _ (inr (inr (inr (_, is, _)))) rests_ = absurd (cc only (sym is ∙ rests_))
+  none_due_then (Next _) (Do _) _ (inl (is, _, _)) rests_ = absurd (cc only (sym (ap (λ s. s.what) is) ∙ rests_))
+  none_due_then (Next _) (Do _) _ (inr (inl (is, _))) rests_ = absurd (cc only (sym (ap (λ s. s.what) is) ∙ rests_))
+  none_due_then (Next _) (Do _) _ (inr (inr (inl (_, _, is, _)))) rests_ =
+      absurd (cc only (sym (ap (λ s. s.what) is) ∙ rests_))
+  none_due_then (Next _) (Do _) _ (inr (inr (inr (_, is, _)))) rests_ =
+      absurd (cc only (sym (ap (λ s. s.what) is) ∙ rests_))
 
   waits_shortly : {size : ℕ} {history : History} {now : State W} → Run W settings Happens allow reach size history now
       → (live : List Open) → Permᴰ (checker now.office.watch.is_checking ++ clients live)
       (people (views now.office.questions))
       → ((time : ℕ) → InOrder history time → Timely (views now.office.questions) live time)
-      → (time : ℕ) (before : History) → history ≡ quiet (rested time) ∷ before → InOrder history time
+      → (time : ℕ) (last : Entry) (before : History) → history ≡ last ∷ before → last.what ≡ rested time
+      → InOrder history time
       → All (λ it. time < it.since + 13000) (questions live)
-  waits_shortly (begins _ _) _ _ _ _ _ never _ = absurd (cc only never)
-  waits_shortly (goes {after} event outcome _ step within) live known timely time before is in_order =
+  waits_shortly (begins _ _) _ _ _ _ _ _ never _ _ = absurd (cc only never)
+  waits_shortly (goes {after} event outcome _ step within) live known timely time last before is rests_ in_order =
       all_in_time after.office.questions known (timely time in_order)
-        (none_due_then event outcome time step (cc only is)) within.table.timers
+        (none_due_then event outcome time step (cc only (ap (λ l. l) is, rests_))) within.table.timers
 
   -- ---- The theorem
 
@@ -383,17 +391,20 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : Lis
         heard = connected.heard; to_hear = connected.to_hear; known = kept.known; connections = connected.opened;
         right = serving.right;
         in_time = waits_shortly run serving.live serving.known serving.timely;
-        groups = queried.live ++ queried.ended;
+        live = queried.live; ended = queried.ended; are_live = queried.matches; others = queried.others;
         queries = subst (Permᴰ (sendings history)) (sym (all_together queried.live queried.ended)) queried.are_all;
-        no_more = omega (together queried.live queried.ended, queried.few); tokens = queried.distinct;
+        begun = subst (λ l. Permᴰ (beginnings allow history) (l ++ queried.others))
+          (sym (map_append (λ g. g.begins) queried.live queried.ended))
+          (subst (Permᴰ (beginnings allow history)) (sym (append_assoc _ _ queried.others)) queried.begins);
+        tokens = queried.distinct;
         within = within;
         few_wait = few_clients now.office.watch.is_checking serving.live serving.known within.table.clients;
         budget = all_unmap view (λ it. it.checks ≤ 60) now.office.questions queried.budget;
-        reports = kept.reported.founded; daily = kept.reported.daily;
+        reports = kept.reported.founded; from_checks = kept.reported.from_checks; daily = kept.reported.daily;
       }
 
 pub leaves_alone : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {before after : State W} {moment : Moment}
-    {origin : Origin} {packet : _} {actions : Actions} {entry : Entry}
-    → Step W settings Happens before after (Arrived moment origin packet) (Do actions) entry
+    {origin : Origin} {packet : _} {actions : Actions} {seen : Seen}
+    → Step W settings Happens before after (Arrived moment origin packet) (Do actions) seen
     → LeavesAlone W settings Happens before after moment origin packet.now actions
 leaves_alone (_, _, strange) = strange

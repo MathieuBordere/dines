@@ -131,18 +131,20 @@ impl<W: World> Table<W> {
         ensures tokens { specs.Counts self.old.token self.new.token result.queries }
         ensures strange {
             specs.AllStrange self.old.questions origin packet.now
-            → specs.SameViews (specs.views self.new.questions) (specs.views self.old.questions) × (self.new.memory ≡ self.old.memory)
-              × (result.queries ≡ []) × (result.finished ≡ [])
+            → (self.new ≡ self.old) × (result.closes ≡ []) × (result.queries ≡ []) × (result.finished ≡ [])
         }
     {
         let mut out = none();
         if let Some(at) = asking(&self.questions, origin.token) {
+            let Some(incoming) = self.questions[at].read(&origin, packet) else {
+                return out;
+            };
             let Some(turn) = self.turn(moment) else {
                 return out;
             };
             let mut question = take_out(&mut self.questions, at);
             let before = question.asks();
-            let step = question.hear(&origin, packet, &self.settings, turn, &mut self.memory);
+            let step = question.hear(incoming, origin.token, &self.settings, turn, &mut self.memory);
             self.go_on(question, step, turn, &mut out);
             self.release(before, moment.now);
         }
@@ -302,11 +304,6 @@ impl<W: World> Table<W> {
               × specs.Adds out.old out.new queries finished
               × specs.GoesOn (record { asked = question.asked; sent = before; checks = specs.checks_left question; }) (specs.views self.old.questions)
                   (specs.views self.new.questions) self.old.settings.reach turn queries finished
-        }
-        ensures quiet {
-            step ≡ types.Wait
-            → specs.Adds out.old out.new [] [] × (self.new.memory ≡ self.old.memory)
-              × specs.SameViews (specs.views self.new.questions) (specs.view question ∷ specs.views self.old.questions)
         }
         ensures prompt {
             (turn.moment.now < question.asked.deadline) ⊎ specs.HasEnded step

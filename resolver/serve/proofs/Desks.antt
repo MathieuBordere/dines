@@ -26,7 +26,6 @@ from native.Nat use mod-eq_of_lt
 from std.List use List, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 use std.List.Permᴰ
 from std.Logic use inl, inr
-from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Without an answer nothing happens.
@@ -189,18 +188,18 @@ mod _
       let flag = known.checking_disabled-checking_disabled.ensures.value in
       rw known.end-self (inr (known.if-number-ge4611686018427387904.is, number, (
         ap (λ t. t.settings.reach) table ∙ ap (λ s. s.reach) known.ask-actions.ensures.same,
-        rw (ap (λ t. t.token) table, known.pass_on.ensures.queries) known.ask-actions.ensures.tokens,
+        rw (ap (λ t. t.token) table, known.pass_on.ensures.sockets.1) known.ask-actions.ensures.tokens,
         known.ask-actions.result.finished,
-        rw (ap (λ t. t.questions) table, known.pass_on.ensures.queries, sym known.copy.ensures.value, sym flag)
+        rw (ap (λ t. t.questions) table, known.pass_on.ensures.sockets.1, sym known.copy.ensures.value, sym flag)
           known.ask-actions.ensures.asks,
         rw known.push.ensures.value at known.pass_on.ensures.passes)))
 
   pub desk-impl-Desk-W-arrived-returns-clause-strange : needs.desk-impl-Desk-W-arrived-returns-clause-strange-goal
   unfolding served
   desk-impl-Desk-W-arrived-returns-clause-strange W known strange =
-      let (views, memory, queries, finished) = known.arrived-actions.ensures.strange strange in
-      let (table, _) = known.pass_on.ensures.same in
+      let (same, closes, queries, finished) = known.arrived-actions.ensures.strange strange in
+      let (table, number) = known.pass_on.ensures.same in
       let (waiting, watch, replies, reports) = nothing_done (ap served finished) known.pass_on.ensures.passes in
-      rw known.end-self (rw (ap (λ t. t.questions) table) views,
-        ap (λ t. t.memory.vault.cache) table ∙ ap (λ m. m.vault.cache) memory, waiting, watch,
-        known.pass_on.ensures.queries ∙ queries, replies, reports)
+      let is_table = table ∙ same in
+      (rw known.end-self (cc only (is_table, number, waiting, watch)),
+        cc only (known.pass_on.ensures.sockets.0 ∙ closes, known.pass_on.ensures.sockets.1 ∙ queries, replies, reports))

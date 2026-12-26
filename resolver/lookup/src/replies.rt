@@ -17,25 +17,40 @@ const SAME_ZONE_LIFE: u32 = 3_600;
 const FORMAT_ERROR: u32 = 1;
 const MOST_REFERRALS: u8 = 20;
 
+/// What came in for an open query.
+#[derive(Drop)]
+pub enum Incoming {
+    Reply(Open, Message),
+    /// Over TCP, anything else than the reply ends the connection.
+    Nonsense,
+}
+
 impl<W: World> Question<W> {
-    /// A packet arrived. If it isn't the reply, the query stays open.
-    pub fn hear(&mut self, origin: &Origin, packet: &[u8], settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-        ensures strange { specs.IsStrange self.old origin.now packet.now → (self.new ≡ self.old) × (result ≡ types.Wait) × (memory.new ≡ memory.old) }
+    /// `None` if the packet has nothing to do with this question, whose queries stay open then.
+    pub fn read(&self, origin: &Origin, packet: &[u8]) -> Option<Incoming>
+        ensures { specs.IsStrange self.now origin.now packet.now → result ≡ None }
     {
-        let Some(at) = self.open_at(origin.token) else {
-            return Step::Wait;
-        };
+        let at = self.open_at(origin.token)?;
         let open = self.queries[at];
         let reply = match self.asks() {
             Some((name, kind)) => reply_to(&open, &name, kind, origin, packet),
             None => None,
         };
-        let Some(reply) = reply else {
-            if open.tcp {
-                return self.broken(origin.token, settings, turn, memory);
-            }
-            return Step::Wait;
+        if let Some(reply) = reply {
+            return Some(Incoming::Reply(open, reply));
+        }
+        if open.tcp {
+            return Some(Incoming::Nonsense);
+        }
+        None
+    }
+
+    /// Goes on with what `read` gave for the query with this token.
+    pub fn hear(&mut self, incoming: Incoming, token: u64, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    {
+        let Incoming::Reply(open, reply) = incoming else {
+            return self.broken(token, settings, turn, memory);
         };
         let Some(top) = self.stack.pop() else {
             return self.fail();

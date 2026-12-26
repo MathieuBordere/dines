@@ -25,9 +25,9 @@ from Rattle.serve.specs.Streams use Stream, answered, has_question, is_over, is_
 from Rattle.serve.specs.States use Office, office
 from Rattle.serve.types use
     Ask, Refuse, Silence, Stream as OverStream, desk-Place as Place, desk-Reply as Reply, desk-Waiting as Waiting,
-    desk-Work as Work, question-Verdict as Verdict, watch-Report as Report, watch-Watch as Watch
+    desk-Work as Work, question-Verdict as Verdict, watch-Report as Report, watch-Watch as Watch, server-Datagram
 from Rattle.std.specs.System.NetRanges use ip_of
-from native.List use length, length-set, set, set-set
+from native.List use length, length-append, length-set, set, set-set
 from std.Bool use false, true, ◌||◌
 from std.List use List, Permᴰ, [], append_assoc, ◌++◌, ◌∷◌
 use std.List.Permᴰ
@@ -89,7 +89,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} (P : Place �
       → Wakes W settings Happens moment before after (some work) → AllWait before.waiting
       → AllWait after.waiting × AllReplies work.replies
   wakes_for _ _ _ _ (inl (_, _, (_, _, _, _, settles))) all = settles_for settles all
-  wakes_for moment before after work (inr goes) all = goes_for moment before after work goes all
+  wakes_for moment before after work (inr (goes, _)) all = goes_for moment before after work goes all
 
   only_reply : {to : Place} {packet : List ℕ} {before after : Office W} {work : Work} → P to
       → RepliesOnly W settings Happens to packet before after work → AllWait before.waiting
@@ -169,6 +169,12 @@ at_set (_ ∷ others) (suc at) was is = at_set others at was is
 not_paused : (it : Stream) → is_paused it ≡ false → it.unanswered < 64
 not_paused it is = grind_qf
 
+no_replies : {now : ℕ} {replies : List Reply} {before after : List Stream} {sent : List server-Datagram} → replies ≡ []
+    → Delivers now replies before after sent → (after ≡ before) × (sent ≡ [])
+no_replies _ Delivers.nothing = (refl, refl)
+no_replies empty (Delivers.datagram {replies} reply _ _ _) = absurd (omega (ap length empty, length-append replies [ reply ]))
+no_replies empty (Delivers.stream {replies} reply _ _ _ _) = absurd (omega (ap length empty, length-append replies [ reply ]))
+
 pub server-ready-returns : needs.server-ready-returns-goal
 server-ready-returns known = elim known.loop-i.first as (λ first. elim first [
           | none ↦ (at : ℕ) (it : Stream) → at < known.loop-i.i → HasAt known.args.streams.now at it
@@ -199,6 +205,16 @@ mod _
         allowed = (goes_for (IsAllowed allow) known.args.moment (office W.W.Value known.args.self.old.desk)
           (office W.W.Value known.borrow-arrived.new) known.arrived-work.result known.arrived-work.ensures.goes all).0;
       }
+
+  pub server-impl-Server-W-arrived-returns-clause-strange : needs.server-impl-Server-W-arrived-returns-clause-strange-goal
+  server-impl-Server-W-arrived-returns-clause-strange W known strange =
+      let (same, silent) = known.arrived-work.ensures.strange strange in
+      let (allow, desk, number) = known.send.ensures.same in
+      let (streams, datagrams) = no_replies (ap (λ w. w.replies) silent) known.send.ensures.delivers in
+      (rw known.end-self (cc only (allow, desk ∙ same, streams, number, known.send.ensures.turn)),
+        cc only (known.send.ensures.sockets.0 ∙ ap (λ w. w.closes) silent,
+          known.send.ensures.sockets.1 ∙ ap (λ w. w.queries) silent, datagrams,
+          known.send.ensures.reports ∙ ap (λ w. w.reports) silent))
 
   pub server-impl-Server-W-arrived-send-requires : needs.server-impl-Server-W-arrived-send-requires-goal
   server-impl-Server-W-arrived-send-requires W known =
@@ -290,7 +306,7 @@ mod _
 
   pub server-impl-Server-W-send-loop-reply-preserved : needs.server-impl-Server-W-send-loop-reply-preserved-goal
   server-impl-Server-W-send-loop-reply-preserved W known =
-      let (same, desk, number, sent, others, done, all_replies, delivered) = known.loop-reply.invariant in
+      let (same, desk, number, turn, sent, others, done, all_replies, delivered) = known.loop-reply.invariant in
       let allow = known.args.self.old.allow in
       let left = rw known.in-Some.is at known.next.ensures.value.lower in
       let all = subst (Each (λ it. IsAllowed allow it.to)) left others in
@@ -304,13 +320,14 @@ mod _
             let may = subst (IsAllowed allow) way.in-Datagram.is one in
             let more = each_pushed (λ it. may_ask allow (ip_of it.to) ≡ true) way.push.ensures.value sent may in
             rw (way.self-is, way.datagrams-is)
-              (same, desk, number, more, later, done ++ [ reply ], next_done,
+              (same, desk, number, turn, more, later, done ++ [ reply ], next_done,
                 rw way.push.ensures.value
                   (datagram reply way.in-Datagram.field-0 delivered way.in-Datagram.is))
         | inr way ↦
             let (kept, kept_desk, kept_number) = way.answer.ensures.same in
             rw (way.self-is, way.datagrams-is)
-              (kept ∙ same, kept_desk ∙ desk, kept_number ∙ number, sent, later, done ++ [ reply ], next_done,
+              (kept ∙ same, kept_desk ∙ desk, kept_number ∙ number,
+              way.answer.ensures.turn ∙ turn, sent, later, done ++ [ reply ], next_done,
               stream reply way.in-Stream.field-0 delivered way.in-Stream.is way.answer.ensures.answers)
       ]
 
@@ -571,7 +588,7 @@ mod _
   server-impl-Server-W-send-loop-reply-init W known =
       let all = known.into_iter.ensures.value in
       let allow = known.args.self.old.allow in
-      (refl, refl, refl, rw known.new-datagrams.ensures.value (λ _ _ never. absurd (cc only never)),
+      (refl, refl, refl, refl, rw known.new-datagrams.ensures.value (λ _ _ never. absurd (cc only never)),
         rw all known.requires, [], sym all, rw known.new-datagrams.ensures.value Delivers.nothing)
 
   pub server-impl-Server-W-next-returns-else-question-clause-goes_on :
@@ -664,4 +681,4 @@ mod _
         rw (sym middle) known.send-2.ensures.delivers in
       inr (it, known.question-packet.result, (at, rest, there, asks_it, known.question-packet.ensures.value,
         rw (known.in-Whole.is, known.end-self, is)
-          (allow, next, work, heard, known.send-2.ensures.queries, known.send-2.ensures.reports, delivered)))
+          (allow, next, work, heard, known.send-2.ensures.sockets.1, known.send-2.ensures.reports, delivered)))

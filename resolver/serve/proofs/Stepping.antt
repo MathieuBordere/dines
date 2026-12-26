@@ -9,7 +9,7 @@ from Rattle.lookup.contracts use log-Log-read-Hidden
 from Rattle.lookup.types use question-Moment as Moment
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.serve.specs.Runs use
-    AreFirst, Entry, WakesUp, arrived, broke, came, checked, connected, other, quiet, read, rested, took, woke, wrote
+    AreFirst, Seen, WakesUp, arrived, broke, came, checked, connected, other, quiet, read, rested, took, woke, wrote
 from Rattle.serve.specs.Servers use GoesOn, Takes
 from Rattle.serve.specs.States use State, office, state
 from Rattle.serve.specs.Streams use Stream, TakesQuestion, has_question
@@ -34,7 +34,7 @@ first_bytes _ count _ _ _ (inr (at, it, has, is, _)) = (take count it.waiting, i
 
 wakes_up : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {moment : Moment} (before after : State W)
     (actions : Actions) → GoesOn W settings Happens moment before after (some actions)
-    → (entry : Entry) × WakesUp W settings Happens moment before after actions entry
+    → (seen : Seen) × WakesUp W settings Happens moment before after actions seen
 wakes_up {moment} _ _ actions (inl (allow, next, work, inl (due, number, asks), queries, reports, out)) =
     (record { what = checked moment; actions = actions }, inl (refl, due,
       (allow, next, work, (number, asks), queries, reports, out)))
@@ -107,7 +107,8 @@ mod _
             rw (known.end-self, way.self-is, way.outcome-is, way.in-Arrived.is)
               (record { what = arrived moment origin packet.now; actions = way.arrived.result },
                   (refl, way.arrived.ensures.works,
-                way.arrived.ensures.strange))
+                λ strange. let (same, silent) = way.arrived.ensures.strange strange in
+                  (ap (state W.W.Value) same, silent)))
         | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
             rw (known.end-self, way.self-is, way.outcome-is, way.in-Broken.is)
               (record { what = broke way.in-Broken.field-0 way.in-Broken.field-1; actions = way.broken.result }, (refl,

@@ -5,7 +5,7 @@ from Rattle.config.specs.Networks use address_of, holds
 from Rattle.config.types use network-Network as Network
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.types use settings-Settings as Settings
-from Rattle.lookup.specs.Tables use NoneDue, SameViews, views
+from Rattle.lookup.specs.Tables use NoneDue
 from Rattle.lookup.types use question-Moment as Moment
 from Rattle.serve.specs.Desks use Hears, Wakes
 from Rattle.serve.specs.Questions use verdict
@@ -174,10 +174,6 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (moment : Mo
       ⊎ ((it : Stream) × (next : Next) × Turns before after actions it next)
 
 mod _ (W : Type 0) where
-  -- Nothing changed for anyone, nothing is known that wasn't, and nothing goes out.
+  -- Nothing changed, no socket closes, and nothing goes out.
   abbrev pub IsSilent : (before after : State W) → Actions → Type 0
-  IsSilent before after actions =
-      SameViews (views after.office.questions) (views before.office.questions)
-      × (after.office.memory ≡ before.office.memory) × (after.office.waiting ≡ before.office.waiting)
-      × (after.office.watch ≡ before.office.watch) × (after.streams ≡ before.streams)
-      × (actions.queries ≡ []) × (actions.datagrams ≡ []) × (actions.reports ≡ [])
+  IsSilent before after actions = (after ≡ before) × (actions ≡ no_actions)

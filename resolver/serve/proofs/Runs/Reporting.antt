@@ -1,4 +1,5 @@
--- O2 and O3 for a whole run: every report comes from a check, and the check after a report begins a day later.
+-- O2 and O3 for a whole run: reports only come from a check, once from each, and the check after a report begins a day
+-- later.
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.cache.specs.Store use Memory
 from Rattle.config.types use network-Network as Network
@@ -8,13 +9,14 @@ from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌
 from Rattle.serve.crate.proofs.Runs.Changes use Change, IsNoCheck, asks, checks, goes, replies, rests
 from Rattle.serve.crate.proofs.Runs.Permutations use all_cons, none_at_all
 from Rattle.serve.specs.Desks use Settles, check, ends, nobody, nothing
-from Rattle.serve.specs.Promises use All, AreDaily, AreFounded, IsDayApart, last_report, moment_of
+from Rattle.serve.specs.Promises use
+    All, AreDaily, AreFounded, AreFromChecks, IsDayApart, is_open, last_report, moment_of
 from Rattle.serve.specs.Runs use
     Entry, Happening, History, arrived, broke, came, checked, connected, other, read, rested, took, woke, wrote
 from Rattle.serve.specs.States use Office
 from Rattle.serve.specs.Watching use Checks, Ending, begun, ended, ends as ends_check, idle as idles, is_due
 from Rattle.serve.types use
-    desk-Reply as Reply, desk-Waiting as Waiting, desk-Work as Work, server-Actions as Actions, watch-Report as Report,
+    desk-Reply as Reply, desk-Waiting as Waiting, desk-Work as Work, watch-Report as Report,
     watch-Watch as Watch
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
@@ -24,7 +26,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
   -- At most one check ends, and only then there are reports.
-  EndsOnce : (now : ℕ) (memory : Memory) (before after : Watch) → List Report → Type 0
+  unfoldable pub EndsOnce : (now : ℕ) (memory : Memory) (before after : Watch) → List Report → Type 0
   EndsOnce now memory before after reports =
       ((after ≡ before) × (reports ≡ []))
       ⊎ ((before.is_checking ≡ true) × (has_result : Bool) × (after ≡ ended before now has_result)
@@ -44,7 +46,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
   one_check (inr (_, _, is, _)) (ends_check _ checking _) =
       absurd (cc only (sym (ap (λ w. w.is_checking) is) ∙ checking))
 
-  watched : {now : ℕ} {memory : Memory} {waiting : List Waiting} {watch : Watch} {clients : List ℕ}
+  pub watched : {now : ℕ} {memory : Memory} {waiting : List Waiting} {watch : Watch} {clients : List ℕ}
       {left : List Waiting}
       {one : Watch} {sent : List Reply} {reports : List Report}
       → Settles W settings Happens now memory waiting watch clients left one sent reports
@@ -57,47 +59,64 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
 
 -- ---- The history
 
-still : (what : Happening) (actions : Actions) (history : History) → IsNoCheck what → actions.reports ≡ []
-    → last_report (record { what = what; actions = actions } ∷ history) ≡ last_report history
-unfolding last_report
-still (came _ _ _) _ _ _ none_new = rw none_new refl
-still (connected _ _ _) _ _ _ none_new = rw none_new refl
-still (read _ _) _ _ _ none_new = rw none_new refl
-still (wrote _ _ _) _ _ _ none_new = rw none_new refl
-still (took _ _ _) _ _ _ none_new = rw none_new refl
-still (checked _) _ _ never _ = absurd never
-still (woke _) _ _ _ none_new = rw none_new refl
-still (arrived _ _ _) _ _ _ none_new = rw none_new refl
-still (broke _ _) _ _ _ none_new = rw none_new refl
-still (rested _) _ _ _ none_new = rw none_new refl
-still other _ _ _ none_new = rw none_new refl
+-- An entry without a check that reports nothing changes nothing here.
+still : (entry : Entry) (history : History) → IsNoCheck entry.what → entry.actions.reports ≡ []
+    → (last_report (entry ∷ history) ≡ last_report history) × (is_open (entry ∷ history) ≡ is_open history)
+unfolding last_report is_open
+still entry history kind none_new = by_kind entry.what refl kind
+  where
+    by_kind : (what : Happening) → entry.what ≡ what → IsNoCheck what
+        → (last_report (entry ∷ history) ≡ last_report history) × (is_open (entry ∷ history) ≡ is_open history)
+    by_kind (checked _) _ never = absurd never
+    by_kind (came _ _ _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (connected _ _ _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (read _ _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (wrote _ _ _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (took _ _ _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (woke _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (arrived _ _ _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (broke _ _) is _ = rw (none_new, is) (refl, refl)
+    by_kind (rested _) is _ = rw (none_new, is) (refl, refl)
+    by_kind other is _ = rw (none_new, is) (refl, refl)
 
-newest : (what : Happening) (actions : Actions) (history : History) (moment : Moment) (first : Report)
-    (others : List Report) → actions.reports ≡ first ∷ others → moment_of what ≡ some moment
-    → last_report (record { what = what; actions = actions } ∷ history) ≡ some moment.calendar
-unfolding last_report
-newest _ _ _ _ _ _ is at_moment = rw (is, at_moment) refl
+-- A check that didn't report yet.
+begun_now : (entry : Entry) (history : History) (moment : Moment) → entry.what ≡ checked moment
+    → entry.actions.reports ≡ [] → (last_report (entry ∷ history) ≡ none) × (is_open (entry ∷ history) ≡ true)
+unfolding last_report is_open
+begun_now _ _ _ is none_new = rw (none_new, is) (refl, refl)
 
-still_daily : (what : Happening) (actions : Actions) (history : History) → IsNoCheck what → AreDaily history
-    → AreDaily (record { what = what; actions = actions } ∷ history)
+newest : (entry : Entry) (history : History) (moment : Moment) (first : Report) (others : List Report)
+    → entry.actions.reports ≡ first ∷ others → moment_of entry.what ≡ some moment
+    → last_report (entry ∷ history) ≡ some moment.calendar
+unfolding last_report
+newest _ _ _ _ _ is at_moment = rw (is, at_moment) refl
+
+still_daily : (entry : Entry) (history : History) → IsNoCheck entry.what → AreDaily history → AreDaily (entry ∷ history)
 unfolding AreDaily
-still_daily (came _ _ _) _ _ _ all = (all, record {})
-still_daily (connected _ _ _) _ _ _ all = (all, record {})
-still_daily (read _ _) _ _ _ all = (all, record {})
-still_daily (wrote _ _ _) _ _ _ all = (all, record {})
-still_daily (took _ _ _) _ _ _ all = (all, record {})
-still_daily (checked _) _ _ never _ = absurd never
-still_daily (woke _) _ _ _ all = (all, record {})
-still_daily (arrived _ _ _) _ _ _ all = (all, record {})
-still_daily (broke _ _) _ _ _ all = (all, record {})
-still_daily (rested _) _ _ _ all = (all, record {})
-still_daily other _ _ _ all = (all, record {})
+still_daily entry history kind all = (all, by_kind entry.what kind)
+  where
+    by_kind : (what : Happening) → IsNoCheck what → elim what [
+        | checked moment ↦ elim (last_report history) [ none ↦ Unit | some time ↦ IsDayApart time moment.calendar ]
+        | _ ↦ Unit
+      ]
+    by_kind (checked _) never = absurd never
+    by_kind (came _ _ _) _ = record {}
+    by_kind (connected _ _ _) _ = record {}
+    by_kind (read _ _) _ = record {}
+    by_kind (wrote _ _ _) _ = record {}
+    by_kind (took _ _ _) _ = record {}
+    by_kind (woke _) _ = record {}
+    by_kind (arrived _ _ _) _ = record {}
+    by_kind (broke _ _) _ = record {}
+    by_kind (rested _) _ = record {}
+    by_kind other _ = record {}
 
--- After a report, the watch rests for a day.
+-- After a report, the watch rests for a day. While it checks, there was no report since the check began.
 pub IsQuiet : History → Watch → Type 0
 IsQuiet history watch =
-    (time : ℕ) → last_report history ≡ some time
-    → (watch.is_checking ≡ false) × (watch.ended ≡ time) × (watch.pause ≡ 86400)
+    ((time : ℕ) → last_report history ≡ some time
+      → (watch.is_checking ≡ false) × (watch.ended ≡ time) × (watch.pause ≡ 86400))
+    × (watch.is_checking ≡ true → is_open history ≡ true)
 
 later : (watch : Watch) (now : ℕ) → watch.pause ≡ 86400 → is_due watch now ≡ true → IsDayApart watch.ended now
 later watch now pause due = elim (parts watch.is_on (not watch.is_checking) (watch.ended + watch.pause ≤? now) _ due) [
@@ -114,125 +133,144 @@ later watch now pause due = elim (parts watch.is_on (not watch.is_checking) (wat
 mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
   pub record Reported (history : History) (watch : Watch) : Type 0 where
     pub founded : All (AreFounded W settings Happens) history
+    pub from_checks : AreFromChecks history
     pub daily : AreDaily history
     pub quiet : IsQuiet history watch
 
 mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
-  pub nothing_reported : {watch : Watch} → Reported W settings Happens [] watch
-  unfolding AreDaily IsQuiet last_report
-  nothing_reported = record { founded = none_at_all; daily = record {}; quiet = λ _ never. absurd (cc only never) }
+  pub nothing_reported : {watch : Watch} → watch.is_checking ≡ false → Reported W settings Happens [] watch
+  unfolding AreDaily AreFromChecks IsQuiet last_report
+  nothing_reported idle_yet = record {
+      founded = none_at_all; from_checks = record {}; daily = record {};
+      quiet = (λ _ never. absurd (cc only never), λ checking. absurd (cc only (sym idle_yet ∙ checking)));
+    }
 
   -- Nothing about the check.
-  silent : (what : Happening) (actions : Actions) (history : History) {before after : Watch} → IsNoCheck what
-      → actions.reports ≡ [] → after ≡ before → Reported W settings Happens history before
-      → Reported W settings Happens (record { what = what; actions = actions } ∷ history) after
-  unfolding IsQuiet
-  silent what actions history no_check none_new same old = record {
-      founded = all_cons (AreFounded W settings Happens) (inl none_new) old.founded;
-      daily = still_daily what actions history no_check old.daily;
-      quiet = λ time is. rw same (old.quiet time (sym (still what actions history no_check none_new) ∙ is));
-    }
+  silent : (entry : Entry) (history : History) {before after : Watch} → IsNoCheck entry.what
+      → entry.actions.reports ≡ [] → after ≡ before → Reported W settings Happens history before
+      → Reported W settings Happens (entry ∷ history) after
+  unfolding AreFromChecks IsQuiet
+  silent entry history no_check none_new same old =
+      let (last, is_same_open) = still entry history no_check none_new in
+      record {
+        founded = all_cons (AreFounded W settings Happens) (inl none_new) old.founded;
+        from_checks = (old.from_checks, inl none_new);
+        daily = still_daily entry history no_check old.daily;
+        quiet = rw same (λ time is. old.quiet.0 time (sym last ∙ is),
+          λ checking. is_same_open ∙ old.quiet.1 checking);
+      }
 
   -- What the entry says about its reports.
-  has_reasons : (what : Happening) (actions : Actions) (moment : Moment) {memory : Memory} {before after : Watch}
-      → moment_of what ≡ some moment
-      → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar memory before after actions.reports
-      → AreFounded W settings Happens (record { what = what; actions = actions })
+  has_reasons : (entry : Entry) (moment : Moment) {before after : Watch} → moment_of entry.what ≡ some moment
+      → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar entry.memory before after
+        entry.actions.reports
+      → AreFounded W settings Happens entry
   unfolding EndsOnce
-  has_reasons _ _ _ _ (inl (_, empty)) = inl empty
-  has_reasons _ _ _ _ (inr (_, false, _, ending)) = let (_, _, _, _, (_, empty)) = ending in inl empty
-  has_reasons _ _ moment {memory} at_moment (inr (_, true, _, ending)) =
+  has_reasons _ _ _ (inl (_, empty)) = inl empty
+  has_reasons _ _ _ (inr (_, false, _, ending)) = let (_, _, _, _, (_, empty)) = ending in inl empty
+  has_reasons _ moment at_moment (inr (_, true, _, ending)) =
       let (found, holds, refused, are, right) = ending in
-      inr (moment, at_moment, found, holds, memory, refused, are, right)
+      inr (moment, at_moment, found, holds, refused, are, right)
 
   -- After a report, the check has ended with a result.
-  rests_after : (what : Happening) (reports : List Report) (moment : Moment) {memory : Memory} {before after : Watch}
-      (first : Report) (others : List Report) → reports ≡ first ∷ others
+  rests_after : {memory : Memory} {reports : List Report} (moment : Moment) {before after : Watch} (first : Report)
+      (others : List Report) → reports ≡ first ∷ others
       → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar memory before after reports
-      → (after.is_checking ≡ false) × (after.ended ≡ moment.calendar) × (after.pause ≡ 86400)
+      → (before.is_checking ≡ true) × (after.is_checking ≡ false) × (after.ended ≡ moment.calendar)
+        × (after.pause ≡ 86400)
   unfolding EndsOnce if◌then◌else◌
-  rests_after _ _ _ _ _ is (inl (_, empty)) = absurd (cc only (sym is ∙ empty))
-  rests_after _ _ _ _ _ is (inr (_, false, _, ending)) =
+  rests_after _ _ _ is (inl (_, empty)) = absurd (cc only (sym is ∙ empty))
+  rests_after _ _ _ is (inr (_, false, _, ending)) =
       let (_, _, _, _, (_, empty)) = ending in absurd (cc only (sym is ∙ empty))
-  rests_after _ _ _ _ _ _ (inr (_, true, same, _)) =
-      (ap (λ w. w.is_checking) same, ap (λ w. w.ended) same, ap (λ w. w.pause) same)
+  rests_after _ _ _ _ (inr (checking, true, same, _)) =
+      (checking, ap (λ w. w.is_checking) same, ap (λ w. w.ended) same, ap (λ w. w.pause) same)
+
+  -- After a report, there can't be another one before the next check.
+  reported : (entry : Entry) (history : History) (moment : Moment) {before after : Watch} (first : Report)
+      (others : List Report) → entry.actions.reports ≡ first ∷ others → moment_of entry.what ≡ some moment
+      → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar entry.memory before after
+        entry.actions.reports
+      → IsQuiet (entry ∷ history) after
+  unfolding IsQuiet
+  reported entry history moment first others more at_moment once =
+      let (_, stopped, ended_then, pause) = rests_after moment first others more once in
+      (λ time is. (stopped, ended_then ∙ cc only (sym (newest entry history moment first others more at_moment) ∙ is),
+          pause),
+        λ checking. absurd (cc only (sym stopped ∙ checking)))
 
   -- The check may end, unless there was a report since it began.
-  judged : (what : Happening) (actions : Actions) (history : History) (moment : Moment) {memory : Memory}
-      {before after : Watch} → moment_of what ≡ some moment → IsNoCheck what
-      → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar memory before after actions.reports
-      → Reported W settings Happens history before
-      → Reported W settings Happens (record { what = what; actions = actions } ∷ history) after
-  unfolding IsQuiet EndsOnce
-  judged what actions history moment {memory} {before} {after} at_moment no_check once old = record {
-      founded = all_cons (AreFounded W settings Happens) (has_reasons what actions moment at_moment once) old.founded;
-      daily = still_daily what actions history no_check old.daily;
-      quiet = quiet_now actions.reports refl once;
-    }
+  judged : (entry : Entry) (history : History) (moment : Moment) {before after : Watch}
+      → moment_of entry.what ≡ some moment → IsNoCheck entry.what
+      → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar entry.memory before after
+        entry.actions.reports
+      → Reported W settings Happens history before → Reported W settings Happens (entry ∷ history) after
+  unfolding AreFromChecks IsQuiet EndsOnce
+  judged entry history moment {before} {after} at_moment no_check once old =
+      let (from, quiet) = by_reports entry.actions.reports refl in
+      record {
+        founded = all_cons (AreFounded W settings Happens) (has_reasons entry moment at_moment once) old.founded;
+        from_checks = (old.from_checks, from); daily = still_daily entry history no_check old.daily; quiet = quiet;
+      }
     where
-      quiet_now : (reports : List Report) → actions.reports ≡ reports
-          → EndsOnce {W = W} {settings = settings}
-          {Happens = Happens} moment.calendar memory before after actions.reports
-          → IsQuiet (record { what = what; actions = actions } ∷ history) after
-      quiet_now [] empty (inl (same, _)) time is =
-          rw same (old.quiet time (sym (still what actions history no_check empty) ∙ is))
-      quiet_now [] empty (inr (checking, _, _, _)) time is =
-          absurd (cc only (sym checking ∙ (old.quiet time (sym (still what actions history no_check empty) ∙ is)).0))
-      quiet_now (first ∷ others) more ends_it time is =
-          let (stopped, ended_then, pause) = rests_after what actions.reports moment first others more ends_it in
-          (stopped, ended_then ∙ cc only (sym (newest what actions history moment first others more at_moment) ∙ is),
-              pause)
+      by_reports : (reports : List Report) → entry.actions.reports ≡ reports
+          → ((entry.actions.reports ≡ []) ⊎ ((moment : Moment) × (entry.what ≡ checked moment))
+              ⊎ (is_open history ≡ true))
+            × IsQuiet (entry ∷ history) after
+      by_reports [] empty = (inl empty, elim once [
+          | inl parts ↦
+              let (last, is_same_open) = still entry history no_check empty in
+              rw parts.0 (λ time is. old.quiet.0 time (sym last ∙ is), λ checking. is_same_open ∙ old.quiet.1 checking)
+          | inr parts ↦
+              let (checking, _, same, _) = parts in
+              (λ time is. absurd (cc only (sym checking ∙ (old.quiet.0 time
+                  (sym (still entry history no_check empty).0 ∙ is)).0)),
+                λ still_on. absurd (cc only (sym (ap (λ w. w.is_checking) same) ∙ still_on)))
+        ])
+      by_reports (first ∷ others) more =
+          (inr (inr (old.quiet.1 (rests_after moment first others more once).0)),
+            reported entry history moment first others more at_moment once)
 
   -- A check begins, and may end at once.
-  begins_check : (moment : Moment) (actions : Actions) (history : History) {memory : Memory} {before after : Watch}
-      → is_due before moment.calendar ≡ true
-      → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar memory
-      (begun before) after actions.reports
-      → Reported W settings Happens history before
-      → Reported W settings Happens (record { what = checked moment; actions = actions } ∷ history) after
-  unfolding AreDaily IsQuiet last_report
-  begins_check moment actions history {memory} {before} {after} due once old = record {
-      founded = all_cons (AreFounded W settings Happens)
-          (has_reasons (checked moment) actions moment refl once) old.founded;
+  begins_check : (entry : Entry) (history : History) (moment : Moment) {before after : Watch}
+      → entry.what ≡ checked moment → is_due before moment.calendar ≡ true
+      → EndsOnce {W = W} {settings = settings} {Happens = Happens} moment.calendar entry.memory (begun before) after
+        entry.actions.reports
+      → Reported W settings Happens history before → Reported W settings Happens (entry ∷ history) after
+  unfolding AreDaily AreFromChecks IsQuiet
+  begins_check entry history moment {before} {after} is_check due once old = record {
+      founded = all_cons (AreFounded W settings Happens) (has_reasons entry moment at_moment once) old.founded;
+      from_checks = (old.from_checks, inr (inl (moment, is_check)));
       daily = daily_now (last_report history) refl;
-      quiet = quiet_now actions.reports refl;
+      quiet = quiet_now entry.actions.reports refl;
     }
     where
-      daily_now : (last : Option ℕ) → last_report history ≡ last
-          → AreDaily (record { what = checked moment; actions = actions } ∷ history)
-      daily_now none is = (old.daily, rw is record {})
+      at_moment : moment_of entry.what ≡ some moment
+      at_moment = ap moment_of is_check
+
+      daily_now : (last : Option ℕ) → last_report history ≡ last → AreDaily (entry ∷ history)
+      daily_now none is = (old.daily, rw (is_check, is) record {})
       daily_now (some time) is =
-          let (_, ended_then, pause) = old.quiet time is in
-          (old.daily, rw is (subst (λ t. IsDayApart t moment.calendar) ended_then
+          let (_, ended_then, pause) = old.quiet.0 time is in
+          (old.daily, rw (is_check, is) (subst (λ t. IsDayApart t moment.calendar) ended_then
               (later before moment.calendar pause due)))
 
-      quiet_now : (reports : List Report) → actions.reports ≡ reports
-          → IsQuiet (record { what = checked moment; actions = actions } ∷ history) after
-      quiet_now [] empty time is =
-          let no_report : last_report
-              (record { what = checked moment; actions = actions } ∷ history) ≡ none = rw empty refl in
-          absurd (cc only (sym no_report ∙ is))
-      quiet_now (first ∷ others) more time is =
-          let (stopped, ended_then, pause) =
-              rests_after (checked moment) actions.reports moment first others more once in
-          (stopped,
-            ended_then ∙ cc only (sym (newest (checked moment) actions history moment first others more refl) ∙ is),
-                pause)
+      quiet_now : (reports : List Report) → entry.actions.reports ≡ reports → IsQuiet (entry ∷ history) after
+      quiet_now [] empty =
+          let (last, open_now) = begun_now entry history moment is_check empty in
+          (λ _ is. absurd (cc only (sym last ∙ is)), λ _. open_now)
+      quiet_now (first ∷ others) more = reported entry history moment first others more at_moment once
 
   pub step_reports : {allow : List Network} {before after : Office W} {work : Work} (entry : Entry) (history : History)
       → Change W settings Happens allow entry.what before after work → entry.actions.reports ≡ work.reports
-      → Reported W settings Happens history before.watch → Reported W settings Happens (entry ∷ history) after.watch
-  step_reports entry history (rests same _ no_reports _ _ kind) reports old =
-      silent entry.what entry.actions history kind (reports ∙ no_reports) (ap (λ o. o.watch) same) old
-  step_reports entry history (replies _ _ same _ no_reports _ _ _ _ kind) reports old =
-      silent entry.what entry.actions history kind (reports ∙ no_reports) (ap (λ o. o.watch) same) old
-  step_reports {after} entry history (asks moment _ _ at_moment kind _ _ _ _ _ (_, _, _, _, passes)) reports old =
-      judged entry.what entry.actions history moment {memory = after.memory} at_moment kind
-        (rw reports (watched passes)) old
-  step_reports {after} entry history (goes moment at_moment kind _ (_, _, _, _, _, passes)) reports old =
-      judged entry.what entry.actions history moment {memory = after.memory} at_moment kind
-        (rw reports (watched passes)) old
-  step_reports {after} entry history (checks moment is due _ (_, _, _, _, passes)) reports old =
-      subst (λ w. Reported W settings Happens (record { what = w; actions = entry.actions } ∷ history) after.watch)
-          (sym is)
-        (begins_check moment entry.actions history {memory = after.memory} due (rw reports (watched passes)) old)
+      → entry.memory ≡ after.memory → Reported W settings Happens history before.watch
+      → Reported W settings Happens (entry ∷ history) after.watch
+  step_reports entry history (rests same _ no_reports _ _ kind) reports _ old =
+      silent entry history kind (reports ∙ no_reports) (ap (λ o. o.watch) same) old
+  step_reports entry history (replies _ _ same _ no_reports _ _ _ _ kind) reports _ old =
+      silent entry history kind (reports ∙ no_reports) (ap (λ o. o.watch) same) old
+  step_reports entry history (asks moment _ _ at_moment kind _ _ _ _ _ (_, _, _, _, passes)) reports memory old =
+      judged entry history moment at_moment kind (rw (reports, memory) (watched passes)) old
+  step_reports entry history (goes moment at_moment kind _ (_, _, _, _, _, passes)) reports memory old =
+      judged entry history moment at_moment kind (rw (reports, memory) (watched passes)) old
+  step_reports entry history (checks moment is due _ (_, _, _, _, passes)) reports memory old =
+      begins_check entry history moment is due (rw (reports, memory) (watched passes)) old

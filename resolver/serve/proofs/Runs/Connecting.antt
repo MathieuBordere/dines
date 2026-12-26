@@ -1,6 +1,7 @@
 -- What went through each connection in a whole run.
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Store use Memory
 from Rattle.config.types use network-Network as Network
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.packet.specs.Lemmas.Taken use changed
@@ -344,13 +345,14 @@ mod _ {allow : List Network} where
           ∙ ap (λ l. l ++ new.heard) (sym (taken_more entry history it.number))
 
   -- A new connection.
-  while_opening : (now : ℕ) (from : ℕ ⊎ ℕ) (actions : Actions) (history : History) {given : List Packet}
-      {before : List Stream} {next : ℕ} (gone others : List Stream) → Connected allow history given before next
+  while_opening : (now : ℕ) (from : ℕ ⊎ ℕ) (actions : Actions) {memory : Memory} (history : History)
+      {given : List Packet} {before : List Stream} {next : ℕ} (gone others : List Stream)
+          → Connected allow history given before next
       → Permᴰ before (gone ++ others) → may_ask allow from ≡ true
-      → Connected allow (record { what = connected now next from; actions = actions } ∷ history) given
+      → Connected allow (record { what = connected now next from; actions = actions; memory = memory } ∷ history) given
           (others ++ [ new_stream next now ]) (next + 1)
   unfolding connections Distinct bytes_read
-  while_opening now from actions history {given} {before} {next} gone others old moves may = record {
+  while_opening now from actions {memory} history {given} {before} {next} gone others old moves may = record {
       written = λ n. subst (λ l. Begins l (gets n given)) (sym (same_written n)) (old.written n);
       waits = put (λ one. gets one.number given ≡ bytes_written one.number after ++ one.waiting)
         (λ n one has.
@@ -381,13 +383,13 @@ mod _ {allow : List Network} where
         (all_weaker (λ _ smaller. omega smaller) (left (λ one. one.number < next) old.inside)) omega;
       are_known = put (λ one. IsKnown allow after one.number)
         (all_weaker (λ one. known_still _ one.number) (left (λ one. IsKnown allow history one.number) old.are_known))
-        (0, record { what = connected now next from; actions = actions }, refl, now, from, refl, may);
+        (0, record { what = connected now next from; actions = actions; memory = memory }, refl, now, from, refl, may);
       opened = (all_weaker (λ _ smaller same. omega (smaller, same)) old.opened_inside, old.opened);
       opened_inside = all_cons (λ n. n < next + 1) omega (all_weaker (λ _ smaller. omega smaller) old.opened_inside);
     }
     where
       after : History
-      after = record { what = connected now next from; actions = actions } ∷ history
+      after = record { what = connected now next from; actions = actions; memory = memory } ∷ history
 
       left : (P : Stream → Type 0) → All P before → All P others
       left P all = all_right P gone (all_moved P moves all)
@@ -419,7 +421,8 @@ mod _ {allow : List Network} where
   shifted entry history (alters it new others out back same kind number alters_so elsewhere) old =
       rw same (while_moving entry history it new others old out back kind number alters_so elsewhere)
   shifted entry history {given} (opens_it now from gone others is may same moves new) old =
-      rw (same, new) (subst (λ w. Connected allow (record { what = w; actions = entry.actions } ∷ history) given _ _)
+      rw (same, new) (subst (λ w. Connected allow
+          (record { what = w; actions = entry.actions; memory = entry.memory } ∷ history) given _ _)
           (sym is)
         (while_opening now from entry.actions history gone others old moves may))
 

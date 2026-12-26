@@ -1,15 +1,14 @@
 -- What holds for every run of the server, whatever happens to it: the seven points of `docs/THEOREM.md`. A run is a
 -- series of events, and all of this holds after each of them. So each reply comes after its question, for example.
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.cache.specs.Cache use Refused
-from Rattle.cache.specs.Store use Memory
 from Rattle.config.types use network-Network as Network
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.lookup.specs.Queries use IsLog, IsQuery, Sent, special
 from Rattle.lookup.specs.Questions use checks_left
-from Rattle.lookup.specs.Tables use AllStrange
+from Rattle.lookup.specs.Tables use AllStrange, View, views
 from Rattle.lookup.types use query-Origin as Origin, query-Query as Query, question-Moment as Moment
 from Rattle.packet.specs.Messages use Record
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
@@ -17,16 +16,16 @@ from Rattle.resolve.specs.Addresses use may_ask as may_be_asked
 from Rattle.resolve.types use address-Reach as Reach
 from Rattle.serve.specs.Desks use IsFound, way
 from Rattle.serve.specs.Frames use framed
-from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.Questions use checking_disabled as flag_of, verdict
 from Rattle.serve.specs.Replies use IsPacket, limit, refusing
 from Rattle.serve.specs.Runs use
-    Entry, Happening, History, IsWithin, arrived, broke, came, checked, connected, quiet, read, rested, took, woke,
+    Entry, Happening, History, IsWithin, Seen, Step, arrived, broke, came, checked, connected, read, rested, took, woke,
     wrote
 from Rattle.serve.specs.Servers use IsSilent, may_ask
 from Rattle.serve.specs.States use State
 from Rattle.serve.specs.Watching use AreRight, IsTrue
 from Rattle.serve.types use
-    Ask, Datagram, Refuse, Silence, Stream as OverStream, desk-Place as Place, question-Verdict as Verdict,
+    Ask, Datagram, Do, Next, Refuse, Silence, Stream as OverStream, desk-Place as Place, question-Verdict as Verdict,
     server-Actions as Actions, server-Datagram
 from Rattle.std.specs.System.NetRanges use ip_of
 from Rattle.trust.types use path-Found as Found
@@ -177,15 +176,43 @@ moment_of (arrived moment _ _) = some moment
 moment_of (broke moment _) = some moment
 moment_of _ = none
 
--- A query with what it asks for, and the event that sent it.
+-- A query, the event that sent it, and how many events came before that.
 pub record Sending : Type 0 where
   pub what : Happening
   pub query : Query
+  pub at : ℕ
 
 unfoldable pub sendings : History → List Sending
 sendings [] = []
 sendings (last ∷ before) =
-    map (λ query. record { what = last.what; query = query }) last.actions.queries ++ sendings before
+    map (λ query. record { what = last.what; query = query; at = length before }) last.actions.queries
+    ++ sendings before
+
+-- What somebody asked, and how many events came before that.
+pub record Beginning : Type 0 where
+  pub name : List ℕ
+  pub kind : ℕ
+  pub checking_disabled : Bool
+  pub at : ℕ
+
+abbrev pub begins_with : (at : ℕ) → Verdict → List Beginning
+begins_with at (Ask asked) =
+    [ record {
+      name = asked.name; kind = asked.kind; checking_disabled = flag_of asked.head; at = at;
+    } ]
+begins_with _ _ = []
+
+-- A question of a client who may ask, or the daily check of the root keys.
+unfoldable pub begun_by : (allow : List Network) (at : ℕ) → Happening → List Beginning
+begun_by allow at (came _ from packet) =
+    if may_ask allow (ip_of from) then begins_with at (verdict packet) else []
+begun_by _ at (took _ _ packet) = begins_with at (verdict packet)
+begun_by _ at (checked _) = [ record { name = [ 0 ]; kind = 48; checking_disabled = false; at = at } ]
+begun_by _ _ _ = []
+
+unfoldable pub beginnings : (allow : List Network) → History → List Beginning
+beginnings _ [] = []
+beginnings allow (last ∷ before) = begun_by allow (length before) last.what ++ beginnings allow before
 
 -- It goes to an address that may be asked, is about no special name, and its ID comes from the random number of its
 -- event. `asks` is what it says.
@@ -198,10 +225,13 @@ pub record IsFine (reach : Reach) (it : Sending) (asks : Sent) : Type 0 where
   pub event : moment_of it.what ≡ some moment
   pub packet : IsQuery (moment.random % 2 ^ 16) asks.name asks.kind it.query.packet
 
--- All queries for one question. `IsLog` has the limits: 150 in all, and 3 times the same one.
+-- All queries for one question, none of them older than it. `IsLog` has the limits: 150 in all, and 3 times the same
+-- one.
 pub record Group (reach : Reach) : Type 0 where
+  pub begins : Beginning
   pub all : List Sending
   pub asks : List Sent
+  pub later : All (λ it. begins.at ≤ it.at) all
   pub fine : (at : ℕ) (it : Sending) (what : Sent) → HasAt all at it → HasAt asks at what → IsFine reach it what
   pub same : length all ≡ length asks
   pub few : IsLog asks
@@ -210,10 +240,22 @@ unfoldable pub all_of : {reach : Reach} → List (Group reach) → List Sending
 all_of [] = []
 all_of (first ∷ others) = first.all ++ all_of others
 
--- How often the daily check began.
-unfoldable pub checks : History → ℕ
-checks [] = 0
-checks (last ∷ before) = elim last.what [ checked _ ↦ suc (checks before) | _ ↦ checks before ]
+-- What a question is about, and what was asked for it.
+pub record Log : Type 0 where
+  pub name : List ℕ
+  pub kind : ℕ
+  pub checking_disabled : Bool
+  pub asks : List Sent
+
+abbrev pub log_of : {reach : Reach} → Group reach → Log
+log_of it = record {
+    name = it.begins.name; kind = it.begins.kind; checking_disabled = it.begins.checking_disabled; asks = it.asks;
+  }
+
+abbrev pub logged : View → Log
+logged it = record {
+    name = it.asked.name; kind = it.asked.kind; checking_disabled = it.asked.checking_disabled; asks = it.sent;
+  }
 
 -- ---- 7. Reports
 
@@ -224,6 +266,20 @@ last_report (last ∷ before) = elim last.actions.reports [
   | _ ∷ _ ↦ elim (moment_of last.what) [ none ↦ none | some moment ↦ some moment.calendar ]
   | [] ↦ elim last.what [ checked _ ↦ none | _ ↦ last_report before ]
 ]
+
+-- A check began, and there was no report since.
+unfoldable pub is_open : History → Bool
+is_open [] = false
+is_open (last ∷ before) = elim last.actions.reports [
+  | _ ∷ _ ↦ false
+  | [] ↦ elim last.what [ checked _ ↦ true | _ ↦ is_open before ]
+]
+
+-- Reports only come from a check, and at most once from each.
+unfoldable pub AreFromChecks : History → Type 0
+AreFromChecks [] = Unit
+AreFromChecks (last ∷ before) = AreFromChecks before × ((last.actions.reports ≡ [])
+    ⊎ ((moment : Moment) × (last.what ≡ checked moment)) ⊎ (is_open before ≡ true))
 
 -- At least a day later, or the calendar went back by more than a day.
 abbrev pub IsDayApart : (first second : ℕ) → Type 0
@@ -252,13 +308,13 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
     | Ask asked ↦ IsFound W settings Happens asked (way it.question.place) it.packet
   ]
 
-  -- What was found when the reports were made. `memory` is the cache, and `refused` the root's keys that it holds as
+  -- What was found when the reports were made. `refused` are the root's keys that the cache of the server holds as
   -- failed.
   abbrev pub AreFounded : Entry → Type 0
   AreFounded entry =
       (entry.actions.reports ≡ [])
       ⊎ ((moment : Moment) × (moment_of entry.what ≡ some moment) × (found : Found W) × IsTrue settings Happens found
-        × (memory : Memory) × (refused : List Record) × Refused memory moment.calendar 48 [ 0 ] refused
+        × (refused : List Record) × Refused entry.memory moment.calendar 48 [ 0 ] refused
         × AreRight settings found refused entry.actions.reports)
 
   pub record Promise (allow : List Network) (reach : Reach) (size : ℕ) (history : History)
@@ -282,14 +338,19 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
     pub right : All IsRight done
 
     -- 4. When nothing is left to do, whoever still waits asked less than 13 seconds ago.
-    pub in_time : (time : ℕ) (before : History) → history ≡ quiet (rested time) ∷ before
+    pub in_time : (time : ℕ) (last : Entry) (before : History) → history ≡ last ∷ before → last.what ≡ rested time
       → InOrder history time → All (λ it. time < it.since + 13000) waiting
 
-    -- 5. The queries for one question together are within the limits. Several clients may ask the same question, so
-    -- there are at most as many groups as questions, together with those of the daily check.
-    pub groups : List (Group reach)
-    pub queries : Permᴰ (sendings history) (all_of groups)
-    pub no_more : length groups ≤ length (asked allow history) + checks history
+    -- 5. Each query belongs to a question, and those of one question are together within the limits. `live` are those of
+    -- the questions that the server works on, in the same order.
+    pub live : List (Group reach)
+    pub ended : List (Group reach)
+    pub queries : Permᴰ (sendings history) (all_of (live ++ ended))
+    pub are_live : map log_of live ≡ map logged (views now.office.questions)
+    -- Each of these questions was asked, and no two are the same one. `others` led to no question of their own, for
+    -- example because the cache had the answer, or because somebody else already waited for it.
+    pub others : List Beginning
+    pub begun : Permᴰ (beginnings allow history) (map (λ it. it.begins) (live ++ ended) ++ others)
     pub tokens : Distinct (map (λ it. it.query.token) (sendings history))
 
     -- 6. No question has more than 60 signature checks left. `Checker` spends one for each, and `Moves` in
@@ -300,4 +361,14 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
 
     -- 7.
     pub reports : All AreFounded history
+    pub from_checks : AreFromChecks history
     pub daily : AreDaily history
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
+  -- 4 again: while the clocks show the same time, `next` can't have something to do forever. Its random numbers may
+  -- differ.
+  pub data ComesToRest (now calendar : ℕ) : State W → Type 0 where
+    step_by_step : {before : State W}
+        → ((moment : Moment) (after : State W) (actions : Actions) (seen : Seen) → moment.now ≡ now
+        → moment.calendar ≡ calendar → Step W settings Happens before after (Next moment) (Do actions) seen
+        → ComesToRest now calendar after) → ComesToRest now calendar before

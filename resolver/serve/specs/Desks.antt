@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
 from Rattle.cache.specs.Store use Memory
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.types use settings-Settings as Settings
-from Rattle.lookup.specs.Tables use Asks, Counts, Moves, NoneDue, SameViews, served, views
+from Rattle.lookup.specs.Tables use Asks, Counts, IsNext, Moves, NoneDue, overdue, served, views
 from Rattle.lookup.types use question-Finished as Finished, question-Moment as Moment
 from Rattle.serve.specs.Questions use checking_disabled
 from Rattle.serve.specs.Replies use IsPacket, IsReply, limit, refusing
@@ -35,13 +35,12 @@ SameWaiting = Permᴰ
 abbrev pub NobodyIs : (number : ℕ) → List Waiting → Type 0
 NobodyIs number waiting = (n : ℕ) (it : Waiting) → HasAt waiting n it → it.number ≢ number
 
-mod _ (W : Type 0) where
-  -- Nothing changed for anyone, and nothing is known that wasn't.
-  abbrev pub IsUntouched : (before after : Office W) → Work → Type 0
-  IsUntouched before after work =
-      SameViews (views after.questions) (views before.questions) × (after.memory ≡ before.memory)
-      × (after.waiting ≡ before.waiting) × (after.watch ≡ before.watch)
-      × (work.queries ≡ []) × (work.replies ≡ []) × (work.reports ≡ [])
+-- When the first of the open questions has to go on.
+abbrev pub IsTimer : (W : Type 0) → Office W → Option ℕ → Type 0
+IsTimer _ it = IsNext it.questions
+
+abbrev pub no_work : Work
+no_work = record { closes = []; queries = []; replies = []; reports = []; }
 
 mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
   -- This packet is what was found for this question.
@@ -117,6 +116,11 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
         × AsksLookup moment before.number asked.name asked.kind (checking_disabled asked.head)
             (before.waiting ++ [ record { number = before.number; to = to; asked = asked } ]) before.watch before after work)
 
+  -- A question goes on whose time has come. One less waits for that then.
+  abbrev pub GoesDue : Moment → (before after : Office W) → Work → Type 0
+  GoesDue moment before after work =
+      Goes moment before after work × (overdue moment.now after.questions < overdue moment.now before.questions)
+
   -- The time of something has come, and else nothing is late.
   abbrev pub Wakes : Moment → (before after : Office W) → Option Work → Type 0
   Wakes moment before after none =
@@ -124,4 +128,4 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
   Wakes moment before after (some work) =
       ((is_due before.watch moment.calendar ≡ true) × (after.number ≡ before.number)
         × AsksLookup moment 0 [ 0 ] 48 false before.waiting (begun before.watch) before after work)
-      ⊎ Goes moment before after work
+      ⊎ GoesDue moment before after work

@@ -1,5 +1,5 @@
--- R6, R9, R10, R11 and D16 for a whole run: each query belongs to a question, and the queries of one question are
--- together within the limits.
+-- R6, R9, R10, R11 and D16 for a whole run: each query belongs to a question that somebody asked before, and the
+-- queries of one question are together within the limits.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Sequences.Slice use HasAt
@@ -8,23 +8,31 @@ from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.lookup.specs.Queries use IsLog, Sent, times
 from Rattle.lookup.specs.Questions use Sends
 from Rattle.lookup.specs.Tables use Asks, Counts, GoesOn, Joins, Moves, Starts, View, views
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.serve.specs.Questions use checking_disabled, verdict
+from Rattle.serve.specs.Servers use may_ask
 from Rattle.lookup.types use
     query-Query as Query, question-Finished as Finished, question-Moment as Moment, question-Turn as Turn
-from Rattle.packet.specs.Lemmas.Taken use parts_swap, same_length
+from Rattle.packet.specs.Lemmas.Taken use parts_swap
 from Rattle.resolve.types use address-Reach as Reach
 from Rattle.serve.crate.proofs.Runs.Changes use
-    Change, IsNoCheck, asks as asks_it, checks as checks_keys, goes as goes_it, replies as replies_it, rests
+    Change, asks as asks_it, checks as checks_keys, goes as goes_it, replies as replies_it, rests
 from Rattle.serve.crate.proofs.Runs.Permutations use
-    all_cons, all_first, all_map, all_moved, all_others, all_weaker, lifted, map_moved, none_at_all
+    all_append, all_cons, all_first, all_map, all_moved, all_others, all_weaker, lifted, map_moved, none_at_all
 from Rattle.serve.specs.Promises use
-    All, Distinct, Group, IsFine, Sending, all_of, asked, asked_by, checks, moment_of, sendings
+    All, Asking, Beginning, Distinct, Group, IsFine, Sending, all_of, asked_by, beginnings, begins_with, begun_by,
+        log_of,
+    logged, moment_of, sendings, wants
 from Rattle.serve.specs.Runs use
     Entry, Happening, History, arrived, broke, came, checked, connected, other, read, rested, took, woke, wrote
 from Rattle.serve.specs.States use Office
-from Rattle.serve.types use desk-Work as Work
+from Rattle.serve.types use
+    Ask, Datagram, Refuse, Silence, Stream as OverStream, desk-Work as Work, question-Asked as Asked,
+    question-Verdict as Verdict
+from Rattle.std.specs.System.NetRanges use ip_of
 from Rattle.trust.types use path-Found as Found
 from native.List use length
-from std.Bool use Bool
+from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, Permᴰ, [], append_assoc, map, ◌++◌, ◌∷◌
 use std.List.Permᴰ
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -67,129 +75,170 @@ mod _ {reach : Reach} where
   longer [] _ = refl
   longer (_ ∷ others) it = grind (longer others it)
 
-  abbrev grown : (group : Group reach) (new : Sending) (asks : Sent) → IsFine reach new asks
+  grown : (group : Group reach) (new : Sending) (asks : Sent) → group.begins.at ≤ new.at → IsFine reach new asks
       → IsLog (group.asks ++ [ asks ])
-      → Group reach
-  grown group new asks fine few = record {
-      all = group.all ++ [ new ]; asks = group.asks ++ [ asks ];
+      → (next : Group reach) × (next.begins ≡ group.begins) × (next.all ≡ group.all ++ [ new ])
+        × (next.asks ≡ group.asks ++ [ asks ])
+  grown group new asks after fine few = (record {
+      begins = group.begins; all = group.all ++ [ new ]; asks = group.asks ++ [ asks ];
+      later = all_append (λ it. group.begins.at ≤ it.at) group.all group.later
+        (all_cons (λ it. group.begins.at ≤ it.at) {others = []} after none_at_all);
       fine = still_fine group.all group.asks group.same group.fine fine;
       same = longer group.all new ∙ ap (λ n. n + 1) group.same ∙ sym (longer group.asks asks); few = few;
-    }
+    }, refl, refl, refl)
 
   no_queries : IsLog []
   unfolding times
   no_queries = record { few = omega; few_times = λ _. omega }
 
-  abbrev empty_group : Group reach
-  empty_group = record {
-      all = []; asks = []; fine = λ _ _ _ never. absurd (cc only never); same = refl;
-      few = no_queries;
+  abbrev empty_group : Beginning → Group reach
+  empty_group begins = record {
+      begins = begins; all = []; asks = []; later = none_at_all; fine = λ _ _ _ never. absurd (cc only never);
+      same = refl; few = no_queries;
     }
 
+  abbrev start_of : Group reach → Beginning
+  start_of it = it.begins
+
 mod _ (reach : Reach) where
-  -- The open questions with their queries, and the queries of those that ended. `count` is how many there were at most.
-  pub record Queried (all : List Sending) (views : List View) (token count : ℕ) : Type 0 where
+  -- The open questions with their queries, and the queries of those that ended. `begun` is what was asked, and `steps`
+  -- is how many events there were.
+  pub record Queried (all : List Sending) (views : List View) (token : ℕ) (begun : List Beginning) (steps : ℕ) :
+      Type 0 where
     pub live : List (Group reach)
     pub ended : List (Group reach)
-    pub matches : map (λ g. g.asks) live ≡ map (λ v. v.sent) views
+    pub matches : map log_of live ≡ map logged views
     pub are_all : Permᴰ all (all_of live ++ all_of ended)
-    pub few : length live + length ended ≤ count
+    pub others : List Beginning
+    pub begins : Permᴰ begun (map start_of live ++ (map start_of ended ++ others))
+    pub past : All (λ g. g.begins.at ≤ steps) live
     pub distinct : Distinct (map (λ it. it.query.token) all)
     pub below : All (λ it. it.query.token < token) all
     pub budget : All (λ it. it.checks ≤ 60) views
 
-  pub starts : (token : ℕ) → Queried [] [] token 0
+  pub starts : (token : ℕ) → Queried [] [] token [] 0
   unfolding all_of Distinct
   starts _ = record {
-      live = []; ended = []; matches = refl; are_all = Permᴰ.nil; few = omega; distinct = record {};
-          below = none_at_all;
-      budget = none_at_all;
+      live = []; ended = []; matches = refl; are_all = Permᴰ.nil; others = []; begins = Permᴰ.nil; past = none_at_all;
+      distinct = record {}; below = none_at_all; budget = none_at_all;
     }
 
 mod _ {reach : Reach} where
-  reordered : {all : List Sending} {views new : List View} {token count : ℕ} → Permᴰ views new
-      → Queried reach all views token count → Queried reach all new token count
-  reordered {views} {new} {count} moves old =
-      let (moved, image, same) = lifted (λ g. g.asks) (map_moved (λ v. v.sent) moves) old.live (sym old.matches) in
+  reordered : {all : List Sending} {views new : List View} {token : ℕ} {begun : List Beginning} {steps : ℕ}
+      → Permᴰ views new → Queried reach all views token begun steps → Queried reach all new token begun steps
+  reordered {views} {new} {steps} moves old =
+      let (moved, image, same) = lifted log_of (map_moved logged moves) old.live (sym old.matches) in
       record {
         live = moved; ended = old.ended; matches = sym image;
         are_all = Permᴰ.trans old.are_all (Permᴰ.append_right (all_of old.ended) (all_moves same));
-        few = subst (λ n. n + length old.ended ≤ count) (same_length same) old.few; distinct = old.distinct;
-            below = old.below;
+        others = old.others;
+        begins = Permᴰ.trans old.begins
+          (Permᴰ.append_right (map start_of old.ended ++ old.others) (map_moved start_of same));
+        past = all_moved (λ g. g.begins.at ≤ steps) same old.past;
+        distinct = old.distinct; below = old.below;
         budget = all_moved (λ it. it.checks ≤ 60) moves old.budget;
       }
 
-  more_count : {all : List Sending} {views : List View} {token count more : ℕ} → count ≤ more
-      → Queried reach all views token count → Queried reach all views token more
-  more_count larger old = record {
-      live = old.live; ended = old.ended; are_all = old.are_all; distinct = old.distinct; matches = old.matches;
-      few = omega (old.few, larger); below = old.below; budget = old.budget;
+  -- Something was asked that led to no question of its own, or nothing was.
+  more_begun : {all : List Sending} {views : List View} {token : ℕ} {begun : List Beginning} {steps : ℕ}
+      (new : List Beginning) → Queried reach all views token begun steps
+      → Queried reach all views token (new ++ begun) steps
+  more_begun new old =
+      let live = map start_of old.live in
+      let ended = map start_of old.ended in
+      record {
+        live = old.live; ended = old.ended; are_all = old.are_all; matches = old.matches; past = old.past;
+        others = new ++ old.others;
+        begins = Permᴰ.trans (Permᴰ.append_left new old.begins)
+          (Permᴰ.trans (parts_swap new live (ended ++ old.others))
+            (Permᴰ.append_left live (parts_swap new ended old.others)));
+        distinct = old.distinct; below = old.below; budget = old.budget;
+      }
+
+  more_steps : {all : List Sending} {views : List View} {token : ℕ} {begun : List Beginning} {steps later : ℕ}
+      → steps ≤ later → Queried reach all views token begun steps → Queried reach all views token begun later
+  more_steps larger old = record {
+      live = old.live; ended = old.ended; are_all = old.are_all; matches = old.matches; others = old.others;
+      begins = old.begins; past = all_weaker (λ _ less. omega (less, larger)) old.past; distinct = old.distinct;
+      below = old.below; budget = old.budget;
     }
 
-  more_tokens : {all : List Sending} {views : List View} {token next count : ℕ} → token ≤ next
-      → Queried reach all views token count → Queried reach all views next count
+  more_tokens : {all : List Sending} {views : List View} {token next : ℕ} {begun : List Beginning} {steps : ℕ}
+      → token ≤ next → Queried reach all views token begun steps → Queried reach all views next begun steps
   more_tokens larger old = record {
-      live = old.live; ended = old.ended; are_all = old.are_all; distinct = old.distinct; matches = old.matches;
-      few = old.few; below = all_weaker (λ _ less. omega (less, larger)) old.below; budget = old.budget;
+      live = old.live; ended = old.ended; are_all = old.are_all; matches = old.matches; others = old.others;
+      begins = old.begins; past = old.past; distinct = old.distinct;
+      below = all_weaker (λ _ less. omega (less, larger)) old.below; budget = old.budget;
     }
 
   -- A question ends. Its queries stay.
-  leaves : {all : List Sending} {one : View} {others : List View} {token count : ℕ}
-      → Queried reach all (one ∷ others) token count → Queried reach all others token count
+  leaves : {all : List Sending} {one : View} {others : List View} {token : ℕ} {begun : List Beginning} {steps : ℕ}
+      → Queried reach all (one ∷ others) token begun steps → Queried reach all others token begun steps
   unfolding all_of
-  leaves {all} {one} {others} {token} {count} old = split old.live old.matches old.are_all old.few
+  leaves {all} {one} {others} {token} {begun} {steps} old = split old.live old.matches old.are_all old.begins old.past
     where
-      split : (live : List (Group reach)) → map (λ g. g.asks) live ≡ map (λ v. v.sent) (one ∷ others)
-          → Permᴰ all (all_of live ++ all_of old.ended) → length live + length old.ended ≤ count
-          → Queried reach all others token count
-      split [] never _ _ = absurd (cc only never)
-      split (first ∷ rest) same are few = record {
+      split : (live : List (Group reach)) → map log_of live ≡ map logged (one ∷ others)
+          → Permᴰ all (all_of live ++ all_of old.ended)
+          → Permᴰ begun (map start_of live ++ (map start_of old.ended ++ old.others))
+          → All (λ g. g.begins.at ≤ steps) live
+          → Queried reach all others token begun steps
+      split [] never _ _ _ = absurd (cc only never)
+      split (first ∷ rest) same are begins past = record {
           live = rest; ended = first ∷ old.ended; matches = cc only same;
           are_all = Permᴰ.trans are
             (subst (λ l. Permᴰ l (all_of rest ++ (first.all ++ all_of old.ended)))
               (sym (append_assoc first.all (all_of rest) (all_of old.ended)))
               (parts_swap first.all (all_of rest) (all_of old.ended)));
-          few = grind few; distinct = old.distinct; below = old.below;
-          budget = all_others (λ it. it.checks ≤ 60) old.budget;
+          others = old.others;
+          begins = Permᴰ.trans begins
+            (Permᴰ.symm (Permᴰ.middle first.begins (map start_of rest) (map start_of old.ended ++ old.others)));
+          past = all_others (λ g. g.begins.at ≤ steps) past;
+          distinct = old.distinct; below = old.below; budget = all_others (λ it. it.checks ≤ 60) old.budget;
         }
 
   -- A question begins, without queries.
-  enters : {all : List Sending} {one : View} {others : List View} {token count : ℕ} → one.sent ≡ [] → one.checks ≤ 60
-      → Queried reach all others token count → Queried reach all (one ∷ others) token (count + 1)
+  enters : {all : List Sending} {one : View} {others : List View} {token : ℕ} {begun : List Beginning} {steps : ℕ}
+      (begins : Beginning) → log_of {reach = reach} (empty_group begins) ≡ logged one → begins.at ≤ steps
+      → one.checks ≤ 60 → Queried reach all others token begun steps
+      → Queried reach all (one ∷ others) token (begins ∷ begun) steps
   unfolding all_of
-  enters {one} none_sent few old = record {
-      live = empty_group ∷ old.live; ended = old.ended;
-      matches = ap (λ l. l ∷ map (λ g. g.asks) old.live) (sym none_sent) ∙ ap (λ l. one.sent ∷ l) old.matches;
-      are_all = old.are_all; few = grind old.few; distinct = old.distinct; below = old.below;
-      budget = all_cons (λ it. it.checks ≤ 60) few old.budget;
+  enters {one} {steps} begins is past few old = record {
+      live = empty_group begins ∷ old.live; ended = old.ended;
+      matches = ap (λ l. l ∷ map log_of old.live) is ∙ ap (λ l. logged one ∷ l) old.matches;
+      are_all = old.are_all; others = old.others; begins = Permᴰ.cons refl old.begins;
+      past = all_cons (λ g. g.begins.at ≤ steps) past old.past;
+      distinct = old.distinct; below = old.below; budget = all_cons (λ it. it.checks ≤ 60) few old.budget;
     }
 
   -- Only the clients or the checks of the question changed.
-  adjusts : {all : List Sending} {one new : View} {others : List View} {token count : ℕ} → new.sent ≡ one.sent
-      → new.checks ≤ one.checks → Queried reach all (one ∷ others) token count
-      → Queried reach all (new ∷ others) token count
+  adjusts : {all : List Sending} {one new : View} {others : List View} {token : ℕ} {begun : List Beginning} {steps : ℕ}
+      → logged new ≡ logged one → new.checks ≤ one.checks → Queried reach all (one ∷ others) token begun steps
+      → Queried reach all (new ∷ others) token begun steps
   adjusts {others} same less old = record {
-      live = old.live; ended = old.ended; are_all = old.are_all; distinct = old.distinct; few = old.few;
-          below = old.below;
-      matches = old.matches ∙ ap (λ l. l ∷ map (λ v. v.sent) others) (sym same);
+      live = old.live; ended = old.ended; are_all = old.are_all; distinct = old.distinct; others = old.others;
+      begins = old.begins; past = old.past; below = old.below;
+      matches = old.matches ∙ ap (λ l. l ∷ map logged others) (sym same);
       budget = all_cons (λ it. it.checks ≤ 60) (omega (less, all_first (λ it. it.checks ≤ 60) old.budget))
         (all_others (λ it. it.checks ≤ 60) old.budget);
     }
 
   -- The question sends a query.
-  sends : {all : List Sending} {one : View} {others : List View} {token count : ℕ} {sent : List Sent} {checks : ℕ}
-      (what : Happening) (turn : Turn) (query : Query) → moment_of what ≡ some turn.moment → turn.token ≡ token
-      → Sends one.sent sent reach turn query → checks ≤ one.checks
-      → Queried reach all (one ∷ others) token count
-      → Queried reach (record { what = what; query = query } ∷ all)
-          (record { asked = one.asked; sent = sent; checks = checks } ∷ others) (token + 1) count
+  sends : {all : List Sending} {one : View} {others : List View} {token : ℕ} {begun : List Beginning} {steps : ℕ}
+      {sent : List Sent} {checks : ℕ} (what : Happening) (turn : Turn) (query : Query)
+      → moment_of what ≡ some turn.moment → turn.token ≡ token → Sends one.sent sent reach turn query
+      → checks ≤ one.checks → Queried reach all (one ∷ others) token begun steps
+      → Queried reach (record { what = what; query = query; at = steps } ∷ all)
+          (record { asked = one.asked; sent = sent; checks = checks } ∷ others) (token + 1) begun steps
   unfolding all_of Distinct
-  sends {all} {one} {others} {token} {count} {sent} {checks} what turn query at_moment is_token
+  sends {all} {one} {others} {token} {begun} {steps} {sent} {checks} what turn query at_moment is_token
       (asks, (grows, may, ordinary), log, tokens, address, tcp, packet) less old =
-      split old.live old.matches old.are_all old.few
+      split old.live old.matches old.are_all old.begins old.past
     where
       new : Sending
-      new = record { what = what; query = query }
+      new = record { what = what; query = query; at = steps }
+
+      after : View
+      after = record { asked = one.asked; sent = sent; checks = checks }
 
       fine : IsFine reach new asks
       fine = record {
@@ -197,22 +246,32 @@ mod _ {reach : Reach} where
           packet = packet;
         }
 
-      split : (live : List (Group reach)) → map (λ g. g.asks) live ≡ map (λ v. v.sent) (one ∷ others)
-          → Permᴰ all (all_of live ++ all_of old.ended) → length live + length old.ended ≤ count
-          → Queried reach (new ∷ all) (record { asked = one.asked; sent = sent; checks = checks } ∷ others)
-          (token + 1) count
-      split [] never _ _ = absurd (cc only never)
-      split (first ∷ rest) same are few =
-          let asked_so : first.asks ++ [ asks ] ≡ sent = ap (λ l. l ++ [ asks ]) (cc only same) ∙ sym grows in
-          let now = grown first new asks fine (subst IsLog (sym asked_so) log) in
+      split : (live : List (Group reach)) → map log_of live ≡ map logged (one ∷ others)
+          → Permᴰ all (all_of live ++ all_of old.ended)
+          → Permᴰ begun (map start_of live ++ (map start_of old.ended ++ old.others))
+          → All (λ g. g.begins.at ≤ steps) live
+          → Queried reach (new ∷ all) (after ∷ others) (token + 1) begun steps
+      split [] never _ _ _ = absurd (cc only never)
+      split (first ∷ rest) same are begins past =
+          let is_first : log_of first ≡ logged one = cc only same in
+          let asked_so : first.asks ++ [ asks ] ≡ sent = ap (λ l. l.asks ++ [ asks ]) is_first ∙ sym grows in
+          let (now, begins_so, all_so, asks_so) =
+            grown first new asks (all_first (λ g. g.begins.at ≤ steps) past) fine (subst IsLog (sym asked_so) log) in
+          let is_now : log_of now ≡ logged after = cc only (is_first, begins_so, asks_so, asked_so) in
           record {
             live = now ∷ rest; ended = old.ended;
-            matches = ap (λ l. l ∷ map (λ g. g.asks) rest) asked_so ∙ ap (λ l. sent ∷ l) (cc only same);
-            are_all = Permᴰ.trans (Permᴰ.cons refl are)
-              (subst (λ l. Permᴰ (new ∷ ((first.all ++ all_of rest) ++ all_of old.ended)) (l ++ all_of old.ended))
-                (sym (append_assoc first.all [ new ] (all_of rest)))
-                (Permᴰ.append_right (all_of old.ended) (Permᴰ.symm (Permᴰ.middle new first.all (all_of rest)))));
-            few = few;
+            matches = ap (λ l. l ∷ map log_of rest) is_now ∙ ap (λ l. logged after ∷ l) (cc only same);
+            are_all = subst (λ l. Permᴰ (new ∷ all) ((l ++ all_of rest) ++ all_of old.ended)) (sym all_so)
+              (Permᴰ.trans (Permᴰ.cons refl are)
+                (subst (λ l. Permᴰ (new ∷ ((first.all ++ all_of rest) ++ all_of old.ended)) (l ++ all_of old.ended))
+                  (sym (append_assoc first.all [ new ] (all_of rest)))
+                  (Permᴰ.append_right (all_of old.ended) (Permᴰ.symm (Permᴰ.middle new first.all (all_of rest))))));
+            others = old.others;
+            begins = subst (λ b. Permᴰ begun (b ∷ (map start_of rest ++ (map start_of old.ended ++ old.others))))
+              (sym begins_so) begins;
+            past = all_cons (λ g. g.begins.at ≤ steps)
+              (subst (λ b. b.at ≤ steps) (sym begins_so) (all_first (λ g. g.begins.at ≤ steps) past))
+              (all_others (λ g. g.begins.at ≤ steps) past);
             distinct = (all_map (λ it. it.query.token) (λ n. n ≢ query.token) all
               (all_weaker (λ _ smaller is. omega (smaller, is, tokens, is_token)) old.below), old.distinct);
             below = all_cons (λ it. it.query.token < token + 1) (omega (tokens, is_token))
@@ -222,30 +281,32 @@ mod _ {reach : Reach} where
           }
 
   -- The queries of one event. They come first.
-  abbrev pub sent_by : Happening → List Query → List Sending
-  sent_by what = map (λ query. record { what = what; query = query })
+  abbrev pub sent_by : Happening → (at : ℕ) → List Query → List Sending
+  sent_by what at = map (λ query. record { what = what; query = query; at = at })
 
   grows : {before after : ℕ} {queries : List Query} → Counts before after queries → before ≤ after
   grows (inl (same, _)) = omega same
   grows (inr (_, next)) = omega next
 
-  quiet_on : {all : List Sending} {before after : List View} {token count : ℕ} {queries : List Query} (what : Happening)
-      → queries ≡ [] → after ≡ before → Queried reach all before token count
-      → Queried reach (sent_by what queries ++ all) after token count
-  quiet_on {all} {before} {token} {count} what none_sent same old =
-      subst (λ q. Queried reach (sent_by what q ++ all) _ token count) (sym none_sent)
-        (subst (λ v. Queried reach all v token count) (sym same) old)
+  quiet_on : {all : List Sending} {before after : List View} {token : ℕ} {begun : List Beginning} {steps : ℕ}
+      {queries : List Query} (what : Happening) → queries ≡ [] → after ≡ before
+      → Queried reach all before token begun steps
+      → Queried reach (sent_by what steps queries ++ all) after token begun steps
+  quiet_on {all} {token} {begun} {steps} what none_sent same old =
+      subst (λ q. Queried reach (sent_by what steps q ++ all) _ token begun steps) (sym none_sent)
+        (subst (λ v. Queried reach all v token begun steps) (sym same) old)
 
-  goes_on : {W : Type 0} {all : List Sending} {one : View} {others after : List View} {token next count : ℕ}
-      {queries : List Query} {finished : List (Finished W)} (what : Happening) (moment : Moment)
-      → moment_of what ≡ some moment → Counts token next queries
+  goes_on : {W : Type 0} {all : List Sending} {one : View} {others after : List View} {token next : ℕ}
+      {begun : List Beginning} {steps : ℕ} {queries : List Query} {finished : List (Finished W)} (what : Happening)
+      (moment : Moment) → moment_of what ≡ some moment → Counts token next queries
       → GoesOn one others after reach (record { moment = moment; token = token }) queries finished
-      → Queried reach all (one ∷ others) token count → Queried reach (sent_by what queries ++ all) after next count
+      → Queried reach all (one ∷ others) token begun steps
+      → Queried reach (sent_by what steps queries ++ all) after next begun steps
   goes_on {queries = []} what moment _ counts (inl (sent, checks, back, _, less, same)) old =
-      reordered (Permᴰ.symm back) (adjusts same less (more_tokens (grows counts) old))
+      reordered (Permᴰ.symm back) (adjusts (cc only same) less (more_tokens (grows counts) old))
   goes_on {queries = query ∷ []} what moment at_moment (inr (_, next))
       (inl (sent, checks, back, _, less, sends_it)) old =
-      subst (λ n. Queried reach _ _ n _) (sym next)
+      subst (λ n. Queried reach _ _ n _ _) (sym next)
         (reordered (Permᴰ.symm back)
           (sends what (record { moment = moment; token = _ }) query at_moment refl sends_it less old))
   goes_on {queries = _ ∷ []} _ _ _ (inl (_, never)) _ _ = absurd (cc only never)
@@ -253,26 +314,27 @@ mod _ {reach : Reach} where
   goes_on {others} what moment _ counts (inr (_, _, same, none_sent, _)) old =
       quiet_on what none_sent same (more_tokens (grows counts) (leaves old))
 
-  pub moves_on : {W : Type 0} {all : List Sending} {before after : List View} {token next count : ℕ}
-      {queries : List Query} {finished : List (Finished W)} (what : Happening) (moment : Moment)
-      → moment_of what ≡ some moment → Counts token next queries
+  pub moves_on : {W : Type 0} {all : List Sending} {before after : List View} {token next : ℕ}
+      {begun : List Beginning} {steps : ℕ} {queries : List Query} {finished : List (Finished W)} (what : Happening)
+      (moment : Moment) → moment_of what ≡ some moment → Counts token next queries
       → Moves before after reach (record { moment = moment; token = token }) queries finished
-      → Queried reach all before token count → Queried reach (sent_by what queries ++ all) after next count
+      → Queried reach all before token begun steps
+      → Queried reach (sent_by what steps queries ++ all) after next begun steps
   moves_on what moment _ counts (inl (same, none_sent, _)) old =
       quiet_on what none_sent same (more_tokens (grows counts) old)
   moves_on what moment at_moment counts (inr (one, others, taken, goes)) old =
       goes_on what moment at_moment counts goes (reordered taken old)
 
-  pub asks_new : {W : Type 0} {all : List Sending} {before after : List View} {token next count client kind : ℕ}
-      {name : List ℕ} {checking_disabled : Bool} {queries : List Query} {finished : List (Finished W)}
-      (what : Happening) (moment : Moment) → moment_of what ≡ some moment → Counts token next queries
-      → Asks moment client name kind checking_disabled reach token before after queries finished
-      → Queried reach all before token count → Queried reach (sent_by what queries ++ all) after next (count + 1)
-  asks_new {W} {all} {before} {after} {token} {next} {count} {client} {kind} {name} {checking_disabled}
-      {queries} what moment
+  pub asks_new : {W : Type 0} {all : List Sending} {before after : List View} {token next client : ℕ}
+      {begun : List Beginning} {steps : ℕ} {queries : List Query} {finished : List (Finished W)} (new : Beginning)
+      (what : Happening) (moment : Moment) → new.at ≡ steps → moment_of what ≡ some moment → Counts token next queries
+      → Asks moment client new.name new.kind new.checking_disabled reach token before after queries finished
+      → Queried reach all before token begun steps
+      → Queried reach (sent_by what steps queries ++ all) after next (new ∷ begun) steps
+  asks_new {W} {all} {before} {after} {token} {next} {client} {begun} {steps} {queries} new what moment is_now
       at_moment counts (middle, gone, rest, evicts, _, place) old = arrives place
     where
-      left : Queried reach all middle token count
+      left : Queried reach all middle token begun steps
       left = elim evicts [
           | inl parts ↦ rw parts.0 old
           | inr parts ↦ let (_, _, _, taken, _, _, _, _) = parts in leaves (reordered taken old)
@@ -280,81 +342,107 @@ mod _ {reach : Reach} where
 
       arrives : ((after ≡ middle) × (queries ≡ [])
             × (found : Found W) × (rest ≡ [ record { clients = [ client ]; found = found; } ])
-            × (found.name ≡ name) × (found.kind ≡ kind) × (found.checking_disabled ≡ checking_disabled))
-          ⊎ (Joins client name kind checking_disabled middle after × (queries ≡ []) × (rest ≡ []))
-          ⊎ Starts client name kind checking_disabled middle after reach
+            × (found.name ≡ new.name) × (found.kind ≡ new.kind) × (found.checking_disabled ≡ new.checking_disabled))
+          ⊎ (Joins client new.name new.kind new.checking_disabled middle after × (queries ≡ []) × (rest ≡ []))
+          ⊎ Starts client new.name new.kind new.checking_disabled middle after reach
           (record { moment = moment; token = token }) queries
               rest
-          → Queried reach (sent_by what queries ++ all) after next (count + 1)
+          → Queried reach (sent_by what steps queries ++ all) after next (new ∷ begun) steps
       arrives (inl (same, none_sent, _, _, _, _, _)) =
-          more_count omega (quiet_on what none_sent same (more_tokens (grows counts) left))
+          more_begun [ new ] (quiet_on what none_sent same (more_tokens (grows counts) left))
       arrives (inr (inl ((one, others, taken, _, back), none_sent, _))) =
-          more_count omega (quiet_on what none_sent refl
+          more_begun [ new ] (quiet_on what none_sent refl
             (reordered (Permᴰ.symm back) (adjusts refl omega (reordered taken (more_tokens (grows counts) left)))))
-      arrives (inr (inr (asked, _, _, _, _, _, goes))) =
-          goes_on what moment at_moment counts goes (enters refl omega left)
+      arrives (inr (inr (asked, _, name, kind, flag, _, goes))) =
+          goes_on what moment at_moment counts goes
+            (enters new (cc only (sym name, sym kind, sym flag)) (omega is_now) omega left)
 
 -- ---- A step of the server
-
--- No more groups than this.
-abbrev pub most : List Network → History → ℕ
-most allow history = length (asked allow history) + checks history
 
 pub together : {A : Type 0} (one other : List A) → length (one ++ other) ≡ length one + length other
 together [] _ = omega
 together (_ ∷ others) two = grind (together others two)
 
-no_check_more : (entry : Entry) (history : History) (what : Happening) → entry.what ≡ what → IsNoCheck what
-    → checks (entry ∷ history) ≡ checks history
-unfolding checks
-no_check_more _ _ (checked _) _ never = absurd never
-no_check_more _ _ (came _ _ _) is _ = rw is refl
-no_check_more _ _ (connected _ _ _) is _ = rw is refl
-no_check_more _ _ (read _ _) is _ = rw is refl
-no_check_more _ _ (wrote _ _ _) is _ = rw is refl
-no_check_more _ _ (took _ _ _) is _ = rw is refl
-no_check_more _ _ (woke _) is _ = rw is refl
-no_check_more _ _ (arrived _ _ _) is _ = rw is refl
-no_check_more _ _ (broke _ _) is _ = rw is refl
-no_check_more _ _ (rested _) is _ = rw is refl
-no_check_more _ _ other is _ = rw is refl
+-- What a question that goes to `lookup` is about.
+abbrev about : (at : ℕ) → Asked → Beginning
+about at asked = record {
+    name = asked.name; kind = asked.kind; checking_disabled = checking_disabled asked.head; at = at;
+  }
 
-one_check_more : (entry : Entry) (history : History) (moment : Moment) → entry.what ≡ checked moment
-    → checks (entry ∷ history) ≡ checks history + 1
-unfolding checks
-one_check_more _ _ _ is = rw is omega
+begun_so : (allow : List Network) (at : ℕ) (what : Happening) (question : Asking) (asked : Asked)
+    → asked_by allow what ≡ [ question ] → verdict question.packet ≡ Ask asked
+    → begun_by allow at what ≡ [ about at asked ]
+unfolding asked_by begun_by if◌then◌else◌
+begun_so allow at (came moment from packet) question asked is says =
+    by_sender (may_ask allow (ip_of from)) (verdict packet) refl is
+  where
+    is_packet : [ record { place = Datagram from; packet = packet; since = moment.now } ] ≡ [ question ]
+        → packet ≡ question.packet
+    is_packet same =
+        let one : record { place = Datagram from; packet = packet; since = moment.now } ≡ question = cc only same in
+        ap (λ q. q.packet) one
 
-asked_more : (allow : List Network) (entry : Entry) (history : History)
-    → length (asked allow (entry ∷ history)) ≡ length (asked_by allow entry.what) + length (asked allow history)
-unfolding asked
-asked_more allow entry history = together (asked_by allow entry.what) (asked allow history)
+    by_sender : (may : Bool) (found : Verdict) → verdict packet ≡ found
+        → (if may && wants found then [ record { place = Datagram from; packet = packet; since = moment.now } ] else [])
+          ≡ [ question ]
+        → (if may then begins_with at found else []) ≡ [ about at asked ]
+    by_sender false _ _ never = absurd (cc only never)
+    by_sender true Silence _ never = absurd (cc only never)
+    by_sender true (Refuse _) found same =
+        absurd (cc only (sym found ∙ ap verdict (is_packet same) ∙ says))
+    by_sender true (Ask one) found same =
+        ap (begins_with at) (sym found ∙ ap verdict (is_packet same) ∙ says)
+begun_so allow at (took moment number packet) question asked is says = by_verdict (verdict packet) refl is
+  where
+    is_packet : [ record { place = OverStream number; packet = packet; since = moment.now } ] ≡ [ question ]
+        → packet ≡ question.packet
+    is_packet same =
+        let one : record { place = OverStream number; packet = packet; since = moment.now } ≡ question = cc only same in
+        ap (λ q. q.packet) one
 
-no_fewer : (allow : List Network) (entry : Entry) (history : History) → IsNoCheck entry.what
-    → most allow history ≤ most allow (entry ∷ history)
-no_fewer allow entry history kind =
-    omega (asked_more allow entry history, no_check_more entry history entry.what refl kind)
+    by_verdict : (found : Verdict) → verdict packet ≡ found
+        → (if wants found then [ record { place = OverStream number; packet = packet; since = moment.now } ] else [])
+          ≡ [ question ]
+        → begins_with at found ≡ [ about at asked ]
+    by_verdict Silence _ never = absurd (cc only never)
+    by_verdict (Refuse _) found same =
+        absurd (cc only (sym found ∙ ap verdict (is_packet same) ∙ says))
+    by_verdict (Ask one) found same =
+        ap (begins_with at) (sym found ∙ ap verdict (is_packet same) ∙ says)
+begun_so _ _ (connected _ _ _) _ _ never _ = absurd (cc only never)
+begun_so _ _ (read _ _) _ _ never _ = absurd (cc only never)
+begun_so _ _ (wrote _ _ _) _ _ never _ = absurd (cc only never)
+begun_so _ _ (checked _) _ _ never _ = absurd (cc only never)
+begun_so _ _ (woke _) _ _ never _ = absurd (cc only never)
+begun_so _ _ (arrived _ _ _) _ _ never _ = absurd (cc only never)
+begun_so _ _ (broke _ _) _ _ never _ = absurd (cc only never)
+begun_so _ _ (rested _) _ _ never _ = absurd (cc only never)
+begun_so _ _ other _ _ never _ = absurd (cc only never)
 
 mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : List Network} {reach : Reach} where
   pub step_queries : {before after : Office W} {work : Work} (entry : Entry) (history : History) → before.reach ≡ reach
       → Change W settings Happens allow entry.what before after work → entry.actions.queries ≡ work.queries
-      → Queried reach (sendings history) (views before.questions) before.token (most allow history)
-      → Queried reach (sendings (entry ∷ history)) (views after.questions) after.token (most allow (entry ∷ history))
-  unfolding sendings
+      → Queried reach (sendings history) (views before.questions) before.token (beginnings allow history)
+          (length history)
+      → Queried reach (sendings (entry ∷ history)) (views after.questions) after.token
+          (beginnings allow (entry ∷ history)) (length (entry ∷ history))
+  unfolding sendings beginnings begun_by
   step_queries entry history _ (rests same none_sent _ _ _ kind) queries old =
-      more_count (no_fewer allow entry history kind)
-        (rw same (quiet_on entry.what (queries ∙ none_sent) refl old))
+      more_steps {steps = length history} omega (more_begun (begun_by allow (length history) entry.what)
+        (rw same (quiet_on entry.what (queries ∙ none_sent) refl old)))
   step_queries entry history _ (replies_it _ _ same none_sent _ _ _ _ _ kind) queries old =
-      more_count (no_fewer allow entry history kind)
-        (rw same (quiet_on entry.what (queries ∙ none_sent) refl old))
+      more_steps {steps = length history} omega (more_begun (begun_by allow (length history) entry.what)
+        (rw same (quiet_on entry.what (queries ∙ none_sent) refl old)))
   step_queries entry history is_reach
-      (asks_it moment _ _ at_moment kind is_asked _ _ _ _ (_, counts, _, asks_table, _)) queries old =
-      more_count
-        (omega (asked_more allow entry history, ap (λ l. length l) is_asked,
-          no_check_more entry history entry.what refl kind))
-        (asks_new entry.what moment at_moment (rw queries counts) (rw (sym queries, is_reach) at asks_table) old)
+      (asks_it moment question asked at_moment kind is_asked _ says _ _ (_, counts, _, asks_table, _)) queries old =
+      more_steps {steps = length history} omega
+          (rw (begun_so allow (length history) entry.what question asked is_asked says)
+        (asks_new (about (length history) asked) entry.what moment refl at_moment (rw queries counts)
+          (rw (sym queries, is_reach) at asks_table) old))
   step_queries entry history is_reach (checks_keys moment is _ _ (_, counts, _, asks_table, _)) queries old =
-      more_count (omega (asked_more allow entry history, one_check_more entry history moment is))
-        (asks_new entry.what moment (rw is refl) (rw queries counts) (rw (sym queries, is_reach) at asks_table) old)
+      more_steps {steps = length history} omega (rw (ap (begun_by allow (length history)) is)
+        (asks_new (record { name = [ 0 ]; kind = 48; checking_disabled = false; at = length history }) entry.what moment
+          refl (rw is refl) (rw queries counts) (rw (sym queries, is_reach) at asks_table) old))
   step_queries entry history is_reach (goes_it moment at_moment kind _ (_, _, counts, _, moves, _)) queries old =
-      more_count (no_fewer allow entry history kind)
-        (moves_on entry.what moment at_moment (rw queries counts) (rw (sym queries, is_reach) at moves) old)
+      more_steps {steps = length history} omega (more_begun (begun_by allow (length history) entry.what)
+        (moves_on entry.what moment at_moment (rw queries counts) (rw (sym queries, is_reach) at moves) old))

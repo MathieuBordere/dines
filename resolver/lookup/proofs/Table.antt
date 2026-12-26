@@ -18,7 +18,7 @@ from Rattle.lookup.types use
 from Rattle.packet.specs.Lemmas.Taken use changed, inside, same_some, taken
 from Rattle.trust.types use path-Found as Found
 from Rattle.resolve.types use address-Reach as Reach
-from native.List use length, length-append, length-set, set
+from native.List use get_elem?, length, length-append, length-set, set
 from std.List use List, Permᴰ, [], append-nil, ◌++◌, ◌∷◌
 use std.List.Permᴰ
 from std.Logic use inl, inr
@@ -378,21 +378,10 @@ table-impl-Table-W-arrived-returns-clause-moves W known = elim known.after-match
 
 pub table-impl-Table-W-arrived-returns-clause-strange : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-arrived-returns-clause-strange-goal
 table-impl-Table-W-arrived-returns-clause-strange W known all = elim known.after-match-asking.branch [
-  | inl way ↦
-      let turned = way.turn-turn.ensures.same in
-      let one = way.take_out-question.result in
-      let has = subst (λ l. HasAt l way.in-Some.field-0 one) (ap (λ t. t.questions) turned) way.take_out-question.ensures.at in
-      let (same, waits, memory) = way.hear-step.ensures.strange (all way.in-Some.field-0 one has) in
-      let ((queries, finished), unchanged, back) = way.go_on.ensures.quiet waits in
-      (subst (λ l. Permᴰ l (views known.args.self.old.questions)) (sym way.release.ensures.views)
-          (Permᴰ.trans (subst (λ q. Permᴰ (views way.borrow-go_on-in-Some.new.questions) (view q ∷ views way.borrow-take_out.new)) same back)
-            (Permᴰ.symm (Permᴰ.map view (subst (λ l. Permᴰ l (one ∷ way.borrow-take_out.new)) (ap (λ t. t.questions) turned)
-              way.take_out-question.ensures.perm)))),
-        way.release.ensures.same.2 ∙ unchanged ∙ memory ∙ ap (λ t. t.memory) turned,
-        ap (λ o. o.queries) way.out-is ∙ queries ∙ append-nil _ ∙ known.none-out.ensures.value.1,
-        ap (λ o. o.finished) way.out-is ∙ finished ∙ append-nil _ ∙ known.none-out.ensures.value.2)
-  | inr way ↦ (subst (λ t. Permᴰ (views t.questions) (views known.args.self.old.questions)) (sym way.end-self) (Permᴰ.refl _),
-      ap (λ t. t.memory) way.end-self, ap (λ o. o.queries) way.out-is ∙ known.none-out.ensures.value.1,
+  | inl way ↦ absurd (cc only (way.in-Some-read.is, way.read-incoming.ensures.value (all way.in-Some.field-0 way.element-value.value
+      (sym (ap (λ l. get_elem? l way.in-Some.field-0) way.deref-in-Some.ensures.value) ∙ way.element-value.is))))
+  | inr way ↦ (way.end-self, ap (λ o. o.closes) way.out-is ∙ known.none-out.ensures.value.0,
+      ap (λ o. o.queries) way.out-is ∙ known.none-out.ensures.value.1,
       ap (λ o. o.finished) way.out-is ∙ known.none-out.ensures.value.2)
 ]
 
@@ -450,10 +439,9 @@ table-impl-Table-W-wake-returns-clause-moves W known =
 
 -- Without a token there is no query.
 pub table-impl-Table-W-arrived-returns-else-turn-clause-strange : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-arrived-returns-else-turn-clause-strange-goal
-table-impl-Table-W-arrived-returns-else-turn-clause-strange W known _ =
-    let same = known.end-self ∙ known.turn-turn.ensures.same in
-    (subst (λ l. Permᴰ (views l) (views known.args.self.old.questions)) (sym (ap (λ t. t.questions) same)) (Permᴰ.refl _),
-      ap (λ t. t.memory) same, known.none-out.ensures.value.1, known.none-out.ensures.value.2)
+table-impl-Table-W-arrived-returns-else-turn-clause-strange W known all =
+    absurd (cc only (known.in-Some-read.is, known.read-incoming.ensures.value (all known.in-Some.field-0 known.element-value.value
+      (sym (ap (λ l. get_elem? l known.in-Some.field-0) known.deref-in-Some.ensures.value) ∙ known.element-value.is))))
 
 pub table-impl-Table-W-wake-give_up-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-wake-give_up-requires-goal
 table-impl-Table-W-wake-give_up-requires W known =

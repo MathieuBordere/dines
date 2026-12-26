@@ -1,0 +1,204 @@
+-- `next` comes to an end while the clock stands still: each time, the connections have less to say, or else no check
+-- begins anymore, or else one question less is late.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.cache.specs.Store use Memory
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.specs.Tables use overdue
+from Rattle.lookup.types use question-Moment as Moment
+from Rattle.packet.specs.Lemmas.Taken use changed
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌≤?◌
+from Rattle.serve.crate.proofs.Runs.Reporting use EndsOnce, watched
+from Rattle.serve.specs.Frames use framed
+from Rattle.serve.specs.Promises use ComesToRest, step_by_step
+from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.Runs use Seen, Step
+from Rattle.serve.specs.Servers use Delivers, opened
+from Rattle.serve.specs.States use State
+from Rattle.serve.specs.Streams use Stream, TakesQuestion
+from Rattle.serve.specs.Watching use begun, is_due
+from Rattle.serve.types use
+    Ask, Do, Next, Refuse, Silence, Whole, desk-Reply as Reply, question-Verdict as Verdict, server-Actions as Actions,
+    server-Datagram, watch-Report as Report, watch-Watch as Watch
+from native.List use length, length-append
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, Permᴰ, [], ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What the connections have to say
+
+unfoldable left : List Stream → ℕ
+left [] = 0
+left (first ∷ others) = suc (length first.heard) + left others
+
+left_moved : {one other : List Stream} → Permᴰ one other → left one ≡ left other
+unfolding left
+left_moved Permᴰ.nil = refl
+left_moved (Permᴰ.cons is moves) = omega (ap (λ s. length s.heard) is, left_moved moves)
+left_moved (Permᴰ.swap first second) = omega (ap (λ s. length s.heard) first, ap (λ s. length s.heard) second)
+left_moved (Permᴰ.trans one two) = left_moved one ∙ left_moved two
+
+left_first : (first : Stream) (others : List Stream) → left (first ∷ others) ≡ suc (length first.heard) + left others
+unfolding left
+left_first _ _ = refl
+
+-- Replies don't add to it.
+no_more_left : {now : ℕ} {replies : List Reply} {before after : List Stream} {sent : List server-Datagram}
+    → Delivers now replies before after sent → left after ≤ left before
+no_more_left Delivers.nothing = omega
+no_more_left (Delivers.datagram _ _ delivers _) = no_more_left delivers
+no_more_left (Delivers.stream _ _ delivers _ (inl (_, same))) = omega (no_more_left delivers, ap left same)
+no_more_left (Delivers.stream {middle} _ _ delivers _ (inr (at, it, has, _, inl (new, is, same)))) =
+    let (others, out, back) = changed middle at has in
+    omega (no_more_left delivers, ap left same, left_moved out, left_moved (back new), left_first it others,
+      left_first new others, ap (λ s. length s.heard) is)
+no_more_left (Delivers.stream {after} _ _ delivers _ (inr (_, it, _, _, inr (_, moves)))) =
+    omega (no_more_left delivers, left_moved moves, left_first it after)
+
+same_heard : (now : ℕ) (it : Verdict) (one : Stream) → (opened now it one).heard ≡ one.heard
+same_heard _ Silence _ = refl
+same_heard _ (Refuse _) _ = refl
+same_heard _ (Ask _) _ = refl
+
+-- A message has two bytes at least, those of its length.
+shorter : (it rest : Stream) (packet : List ℕ) → TakesQuestion it rest (Whole packet)
+    → length rest.heard < length it.heard
+shorter _ _ _ (inl (_, _, never)) = absurd (cc only never)
+shorter it rest packet (inr (_, _, (is, _))) = omega (ap (λ l. length l) is, length-append (framed packet) rest.heard)
+
+-- ---- The daily check
+
+-- A check that began isn't due, and neither is one that just ended.
+begun_now : (watch : Watch) (now : ℕ) → is_due (begun watch) now ≡ false
+begun_now watch now = no_second watch.is_on (watch.ended + watch.pause ≤? now || 86400 <? watch.ended - now)
+  where
+    no_second : (one two : Bool) → (one && not true && two) ≡ false
+    no_second true _ = refl
+    no_second false _ = refl
+
+ended_now : (watch : Watch) (now pause : ℕ) → 0 < pause
+    → is_due (record watch { ended = now; pause = pause; is_checking = false }) now ≡ false
+ended_now watch now pause some_time = grind
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
+  -- After a check ended, or while one runs, none is due.
+  still_not : {now : ℕ} {memory : Memory} {before after : Watch} {reports : List Report}
+      → EndsOnce {W = W} {settings = settings} {Happens = Happens} now memory before after reports
+      → (after ≡ before) ⊎ (is_due after now ≡ false)
+  unfolding EndsOnce if◌then◌else◌
+  still_not (inl (same, _)) = inl same
+  still_not {now} {before} (inr (_, true, same, _)) =
+      inr (ap (λ w. is_due w now) same ∙ ended_now before now 86400 omega)
+  still_not {now} {before} (inr (_, false, same, _)) =
+      inr (ap (λ w. is_due w now) same ∙ ended_now before now 3600 omega)
+
+-- ---- All of it
+
+abbrev number_of : Bool → ℕ
+number_of true = 1
+number_of false = 0
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
+  -- Each step makes the first of the three numbers smaller that changes.
+  less : {moment : Moment} {before after : State W} {actions : Actions} {seen : Seen}
+      → Step W settings Happens before after (Next moment) (Do actions) seen
+      → (left after.streams < left before.streams)
+        ⊎ ((left after.streams ≤ left before.streams)
+          × (((is_due before.office.watch moment.calendar ≡ true) × (is_due after.office.watch moment.calendar ≡ false))
+            ⊎ (((after.office.watch ≡ before.office.watch) ⊎ (is_due after.office.watch moment.calendar ≡ false))
+              × (overdue moment.now after.office.questions < overdue moment.now before.office.questions))))
+  less {moment} {before} {after} (inl (_, due, (_, _, _, (_, (_, _, _, _, passes)), _, _, delivers))) =
+      inr (no_more_left delivers,
+          inl (due, elim (still_not {W = W} {settings = settings} {Happens = Happens} (watched passes)) [
+        | inl same ↦ ap (λ w. is_due w moment.calendar) same ∙ begun_now before.office.watch moment.calendar
+        | inr not_now ↦ not_now
+      ]))
+  less (inr (inl (_, (_, _, _, ((_, _, _, _, _, passes), sooner), _, _, delivers)))) =
+      inr (no_more_left delivers,
+        inr (still_not {W = W} {settings = settings} {Happens = Happens} (watched passes), sooner))
+  less {moment} {before} (inr (inr (inl (it, packet, _, (at, rest, has, _, takes, (_, _, _, _, _, _, delivers)))))) =
+      let (others, out, back) = changed before.streams at has in
+      let now = opened moment.now (verdict packet) rest in
+      inl (omega (no_more_left delivers, left_moved out, left_moved (back now), left_first it others,
+        left_first now others, ap (λ l. length l) (same_heard moment.now (verdict packet) rest),
+            shorter it rest packet takes))
+  less {after} (inr (inr (inr (it, _, (_, _, _, _, _, (_, moves, _)))))) =
+      inl (omega (left_moved moves, left_first it after.streams))
+
+  mod _ (now calendar : ℕ) where
+    Rests : State W → Type 0
+    Rests = ComesToRest W settings Happens now calendar
+
+    -- What the server has to do, the most important first: what connections said, whether a check is due, and how many
+    -- questions are late.
+    words_of : State W → ℕ
+    words_of it = left it.streams
+
+    checks_of : State W → ℕ
+    checks_of it = number_of (is_due it.office.watch calendar)
+
+    late_of : State W → ℕ
+    late_of it = overdue now it.office.questions
+
+    -- Whatever has less to do comes to rest, and so this does.
+    one_step : {words checks late : ℕ} → ((it : State W) → words_of it < words → Rests it)
+        → ((it : State W) → words_of it ≤ words → checks_of it < checks → Rests it)
+        → ((it : State W) → words_of it ≤ words → checks_of it ≤ checks → late_of it < late → Rests it)
+        → (it : State W) → words_of it ≤ words → checks_of it ≤ checks → late_of it ≤ late → Rests it
+    unfolding Rests words_of checks_of late_of
+    one_step fewer_words no_check fewer_late it few_words few_checks few_late =
+        step_by_step (λ moment after actions seen is_now is_day step. elim (less step) [
+          | inl fewer ↦ fewer_words after (omega (fewer, few_words))
+          | inr (no_more, inl (was_due, not_now)) ↦ no_check after (omega (no_more, few_words))
+              (omega (due_then it is_day was_due, not_then after is_day not_now, few_checks))
+          | inr (no_more, inr (watch, sooner)) ↦ fewer_late after (omega (no_more, few_words))
+              (omega (no_new it after is_day watch, few_checks)) (omega (as_late it after is_now sooner, few_late))
+        ])
+      where
+        due_then : (it : State W) {day : ℕ} → day ≡ calendar → is_due it.office.watch day ≡ true
+            → number_of (is_due it.office.watch calendar) ≡ 1
+        due_then it same due = ap number_of (ap (is_due it.office.watch) (sym same) ∙ due)
+
+        not_then : (it : State W) {day : ℕ} → day ≡ calendar → is_due it.office.watch day ≡ false
+            → number_of (is_due it.office.watch calendar) ≡ 0
+        not_then it same due = ap number_of (ap (is_due it.office.watch) (sym same) ∙ due)
+
+        no_new : (it after : State W) {day : ℕ} → day ≡ calendar
+            → (after.office.watch ≡ it.office.watch) ⊎ (is_due after.office.watch day ≡ false)
+            → number_of (is_due after.office.watch calendar) ≤ number_of (is_due it.office.watch calendar)
+        no_new _ _ _ (inl same) = omega (ap (λ w. number_of (is_due w calendar)) same)
+        no_new _ after same (inr not_now) = omega (not_then after same not_now)
+
+        as_late : (it after : State W) {time : ℕ} → time ≡ now
+            → overdue time after.office.questions < overdue time it.office.questions
+            → overdue now after.office.questions < overdue now it.office.questions
+        as_late it after same = subst (λ t. overdue t after.office.questions < overdue t it.office.questions) same
+
+    by_late : (words checks late : ℕ) → ((it : State W) → words_of it < words → Rests it)
+        → ((it : State W) → words_of it ≤ words → checks_of it < checks → Rests it)
+        → (it : State W) → words_of it ≤ words → checks_of it ≤ checks → late_of it ≤ late → Rests it
+    by_late _ _ zero fewer_words no_check =
+        one_step fewer_words no_check (λ _ _ _ never. absurd (omega never))
+    by_late words checks (suc late) fewer_words no_check =
+        one_step fewer_words no_check (λ it few few_checks fewer.
+          by_late words checks late fewer_words no_check it few few_checks (omega fewer))
+
+    by_checks : (words checks late : ℕ) → ((it : State W) → words_of it < words → Rests it)
+        → (it : State W) → words_of it ≤ words → checks_of it ≤ checks → late_of it ≤ late → Rests it
+    by_checks words zero late fewer_words = by_late words zero late fewer_words (λ _ _ never. absurd (omega never))
+    by_checks words (suc checks) late fewer_words = by_late words (suc checks) late fewer_words (λ it few fewer.
+        by_checks words checks (late_of it) fewer_words it few (omega fewer) omega)
+
+    by_words : (words checks late : ℕ) (it : State W) → words_of it ≤ words → checks_of it ≤ checks → late_of it ≤ late
+        → Rests it
+    by_words zero checks late = by_checks zero checks late (λ _ never. absurd (omega never))
+    by_words (suc words) checks late = by_checks (suc words) checks late (λ it fewer.
+        by_words words (checks_of it) (late_of it) it (omega fewer) omega omega)
+
+  pub comes_to_rest : (now calendar : ℕ) (it : State W) → ComesToRest W settings Happens now calendar it
+  unfolding Rests
+  comes_to_rest now calendar it =
+      by_words now calendar (words_of now calendar it) (checks_of now calendar it) (late_of now calendar it) it
+        omega omega omega

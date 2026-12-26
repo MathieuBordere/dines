@@ -11,16 +11,17 @@ Take any configuration that `config::read` accepts, and any finite series of eve
 1. **Who gets a reply.** Each reply belongs to one question that came earlier, and goes to where that came from: the same address over UDP, the same connection over TCP. That address is in an `allow` network, and the question wasn't marked as a reply. No question gets two replies. (N1, N2)
 2. **What is in it.** The ID and question of the client, and what was found for exactly that name and type, or one of the errors of A2 in [`serve`'s design](../resolver/serve/DESIGN.md). (D17, R8)
 3. **What the labels mean.** With the AD flag, there is a complete chain of valid signatures from a trust anchor in the settings to the data. If the client didn't set the CD flag, what it gets is secure, or insecure for a reason of D11, or a local name such as `localhost`. Bogus data only gives SERVFAIL. Each check went by the calendar time of an event of this run. A question starts with 60 signature checks and never gets more. (C11, D1 to D14, D16)
-4. **When it comes.** Each question that was accepted has its reply within 13 seconds, unless its connection is gone. This holds if `next` is called until it has nothing left, at the times that `next_timer` gives. Over TCP, the time starts when `next` takes the question: a connection with 64 open questions, or over 64 KB that the client didn't take yet, has to wait. (R8)
-5. **What goes out.** Queries only go to addresses that may be asked, never about a special name, at most 150 for one question and the same one at most 3 times over UDP and 3 times over TCP, and with an ID from the random number of their event. Over UDP, a packet that doesn't fit an open query changes no question and nothing in the cache, and sends nothing. (R1, R6, R9, R10, N3)
+4. **When it comes.** Each question that was accepted has its reply within 13 seconds, unless its connection is gone. This holds if `next` is called until it has nothing left, at the times that `next_timer` gives. That can't go on forever while the clock stands still. Over TCP, the time starts when `next` takes the question: a connection with 64 open questions, or over 64 KB that the client didn't take yet, has to wait. (R8)
+5. **What goes out.** Queries only go to addresses that may be asked, never about a special name, at most 150 for one question and the same one at most 3 times over UDP and 3 times over TCP, and with an ID from the random number of their event. The question was asked before its first query. Over UDP, a packet that doesn't fit an open query changes nothing at all, and nothing goes out. (R1, R6, R9, R10, N3)
 6. **Limits.** At most 500 questions, 4,000 clients that wait for them and 150 connections are open, and the cache's memory stays within `cache-bytes`, without what the allocator adds. (N4, C7)
-7. **Reports.** Unknown root keys, and a root whose keys fit no anchor, are only reported if a check found that. After a report, the next check starts at least a day later, or after the calendar went back by more than a day. (O2, O3)
+7. **Reports.** Unknown root keys, and a root whose keys fit no anchor, are only reported if a check found that, once for each check. After a report, the next check starts at least a day later, or after the calendar went back by more than a day. (O2, O3)
 
 ## How it is stated
 
 - `Step` says what one event may do to a `Server`: state before, event, state after, actions. One function, `Server::step`, takes any event and promises its `Step`, so the event in the theorem is the one that the code got.
 - `Run` is a chain of steps from `Server::new`, with all events and actions so far.
-- The theorem says of every `Run` that the seven points hold for its events and actions. It takes 300 lines to say what is promised, on top of the formal rules that the parts have already.
+- The theorem says of every `Run` that the seven points hold for its events and actions. It takes 370 lines to say what is promised, on top of the formal rules that the parts have already.
+- Each entry of the history has the cache as it was then, because reports are about that.
 - `Happens` is any property of calendar times that holds at each event with a question. With "was the time of an event of this run", the theorem says that each signature was checked at such a time.
 
 It is an ordinary theorem, checked like all others, without axioms.
@@ -71,6 +72,8 @@ The [main README](../README.md#what-isnt-proven) has the whole list, with why an
 - That signatures which are passed on to a client are valid. The client checks them itself.
 - That servers only see more of a name after they showed that it lies in their zone (R7).
 - That each connection gets its turn, or that the socket of each finished query is closed.
+- That data from the cache hasn't expired. That is only proven for the cache itself, with the time that it is given.
+- That reading the configuration ends, or that a right one is accepted.
 - That the root itself sent the keys that a report is about. It is proven that the cache holds them as failed.
 
 ## Choices
@@ -87,7 +90,7 @@ The [main README](../README.md#what-isnt-proven) has the whole list, with why an
 **Changed while proving it**, and not approved yet:
 
 - **Point 7** said "the next check *with a report* starts a day later". That is false in one corner: a report, a check without a result a day later, then the calendar goes back by a few hours, then a check with a report. Now the point is about the next check of any kind, which is what the program ensures.
-- **Point 3** said "one question costs at most 60 checks". The theorem sees the budget and that it never grows, not each check.
+- **Point 3** said "one question costs at most 60 checks". The theorem only sees that at most 60 are left. That this never grows is proven for each step, and each check in `Checker`.
 - **Point 4** had an exception for replies that fit in no packet. There are none.
 
 ## Effort
