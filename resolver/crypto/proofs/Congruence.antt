@@ -1,0 +1,101 @@
+-- Arithmetic modulo a number. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from Rattle.crypto.specs.Number use weight
+from native.Nat use
+    add-mod, add-mul-mod_self_left, dvd-mul_right, dvd_of_mod-eq-zero, mod-eq-zero_of_dvd, mod-mod_of_dvd, mul-dvd-mul,
+    mul-mod, pow-add, pow-le-pow_right, pow-suc
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub times_same : (m a b c d : ℕ) → a % m ≡ c % m → b % m ≡ d % m → a * b % m ≡ c * d % m
+times_same m a b c d first second =
+    mul-mod a b m ∙ ap (λ x. x * (b % m) % m) first ∙ ap (λ x. c % m * x % m) second ∙ sym (mul-mod c d m)
+
+pub plus_same : (m a b c d : ℕ) → a % m ≡ c % m → b % m ≡ d % m → (a + b) % m ≡ (c + d) % m
+plus_same m a b c d first second =
+    add-mod a b m ∙ ap (λ x. (x + b % m) % m) first ∙ ap (λ x. (c % m + x) % m) second ∙ sym (add-mod c d m)
+
+-- Half of m + 1 undoes a doubling.
+halved : (m x : ℕ) → m % 2 ≡ 1 → x * 2 * (m / 2 + 1) % m ≡ x % m
+halved m x odd =
+    let two : 2 * (m / 2 + 1) ≡ m + 1 = omega only odd in
+    let turned : x * 2 * (m / 2 + 1) ≡ x + m * x = omega only (ap (λ n. x * n) two) in
+    ap (λ n. n % m) turned ∙ add-mul-mod_self_left x m x
+
+pub half : (m x y : ℕ) → m % 2 ≡ 1 → x * 2 % m ≡ y * 2 % m → x % m ≡ y % m
+half m x y odd same =
+    sym (halved m x odd)
+    ∙ times_same m (x * 2) (m / 2 + 1) (y * 2) (m / 2 + 1) same refl
+    ∙ halved m y odd
+
+cancel_power : (m x y k : ℕ) → m % 2 ≡ 1 → x * 2 ^ k % m ≡ y * 2 ^ k % m → x % m ≡ y % m
+cancel_power m x y zero odd same =
+    let one : (n : ℕ) → n * 2 ^ 0 ≡ n = λ n. omega in
+    ap (λ n. n % m) (sym (one x)) ∙ same ∙ ap (λ n. n % m) (one y)
+cancel_power m x y (suc k) odd same =
+    let next : 2 ^ (k + 1) ≡ 2 ^ k * 2 = pow-add 2 k 1 in
+    let step : k + 1 ≡ suc k = omega in
+    let apart : (n : ℕ) → n * 2 ^ suc k ≡ n * 2 ^ k * 2 = λ n.
+      ap (λ e. n * 2 ^ e) (sym step) ∙ ap (λ p. n * p) next ∙ omega in
+    cancel_power m x y k odd
+      (half m (x * 2 ^ k) (y * 2 ^ k) odd (ap (λ n. n % m) (sym (apart x)) ∙ same ∙ ap (λ n. n % m) (apart y)))
+
+pub weight_power : (n : ℕ) → weight n ≡ 2 ^ (64 * n)
+weight_power zero = refl
+weight_power (suc n) =
+    let more : 64 * n + 64 ≡ 64 * suc n = omega in
+    pow-suc (2 ^ 64) n ∙ ap (λ w. w * 2 ^ 64) (weight_power n) ∙ sym (pow-add 2 (64 * n) 64) ∙ ap (λ e. 2 ^ e) more
+
+pub cancel : (m x y n : ℕ) → m % 2 ≡ 1 → x * weight n % m ≡ y * weight n % m → x % m ≡ y % m
+cancel m x y n odd same =
+    cancel_power m x y (64 * n) odd (subst (λ w. x * w % m ≡ y * w % m) (weight_power n) same)
+
+-- ---- The inverse
+
+within : (d w a b c : ℕ) → d ∣ w → (a * (b % w) + c) % d ≡ (a * b + c) % d
+within d w a b c divides =
+    plus_same d (a * (b % w)) c (a * b) c
+      (times_same d a (b % w) a b refl (mod-mod_of_dvd d b divides)) refl
+
+within_sum : (d w b c : ℕ) → d ∣ w → (b % w + c) % d ≡ (b + c) % d
+within_sum d w b c divides = plus_same d (b % w) c b c (mod-mod_of_dvd d b divides) refl
+
+-- If l * y + 1 is a multiple of q, the next one is a multiple of q * q.
+squared : (q l y : ℕ) → (l * y + 1) % q ≡ 0 → (l * (y * (l * y + 2)) + 1) % (q * q) ≡ 0
+squared q l y known =
+    let square : l * (y * (l * y + 2)) + 1 ≡ (l * y + 1) * (l * y + 1) = omega in
+    let divides : q ∣ l * y + 1 = dvd_of_mod-eq-zero q known in
+    ap (λ n. n % (q * q)) square ∙ mod-eq-zero_of_dvd (q * q) (mul-dvd-mul q q divides divides)
+
+pub newton : (q w l y : ℕ)
+    → q * q ∣ w
+    → (l * y + 1) % q ≡ 0
+    → (l * (y * ((l * y % w + 2) % w) % w) + 1) % (q * q) ≡ 0
+newton q w l y divides known =
+    let d = q * q in
+    let inner : (y * ((l * y % w + 2) % w)) % d ≡ (y * (l * y + 2)) % d =
+      times_same d y ((l * y % w + 2) % w) y (l * y + 2) refl
+        (mod-mod_of_dvd d (l * y % w + 2) divides ∙ within_sum d w (l * y) 2 divides) in
+    within d w l (y * ((l * y % w + 2) % w)) 1 divides
+    ∙ plus_same d (l * (y * ((l * y % w + 2) % w))) 1 (l * (y * (l * y + 2))) 1
+        (times_same d l (y * ((l * y % w + 2) % w)) l (y * (l * y + 2)) refl inner) refl
+    ∙ squared q l y known
+
+-- After `i` steps, that many bits are right.
+abbrev pub right_bits : ℕ → ℕ
+right_bits i = 2 ^ 2 ^ i
+
+pub right_twice : (i : ℕ) → right_bits (i + 1) ≡ right_bits i * right_bits i
+right_twice i =
+    let twice : 2 ^ (i + 1) ≡ 2 ^ i + 2 ^ i = pow-add 2 i 1 ∙ omega in
+    ap (λ n. 2 ^ n) twice ∙ pow-add 2 (2 ^ i) (2 ^ i)
+
+pub right_divides : (i : ℕ) → i < 6 → right_bits i * right_bits i ∣ 2 ^ 64
+right_divides i below =
+    let room : 2 ^ (i + 1) ≤ 64 = pow-le-pow_right {n = 2} omega {i = i + 1} {j = 6} (omega only below) in
+    let split : 64 ≡ 2 ^ (i + 1) + (64 - 2 ^ (i + 1)) = omega only room in
+    let whole : 2 ^ 64 ≡ right_bits (i + 1) * 2 ^ (64 - 2 ^ (i + 1)) =
+      ap (λ n. 2 ^ n) split ∙ pow-add 2 (2 ^ (i + 1)) (64 - 2 ^ (i + 1)) in
+    subst (λ n. right_bits i * right_bits i ∣ n) (sym whole)
+      (subst (λ n. right_bits i * right_bits i ∣ n * 2 ^ (64 - 2 ^ (i + 1))) (sym (right_twice i))
+        (dvd-mul_right (right_bits i * right_bits i) (2 ^ (64 - 2 ^ (i + 1)))))

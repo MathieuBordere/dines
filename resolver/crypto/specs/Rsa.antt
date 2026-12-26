@@ -1,0 +1,65 @@
+-- RSA signatures with PKCS #1 v1.5 padding (RFC 8017, section 8.2.2): K2 and K3 of `docs/RULES.md`.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- RFC 3110, section 2. The exponent has its size in the first byte. A 0 there means a size above 255, and is refused as
+-- an empty exponent.
+abbrev pub parts : (key : List ℕ) → Option (List ℕ × List ℕ)
+parts [] = none
+parts (size ∷ rest) = cond (ltb (length rest) size) none (some (take size rest, drop size rest))
+
+-- 0 if there is no such byte.
+abbrev pub byte_at : List ℕ → ℕ → ℕ
+byte_at bytes i = get_or bytes i 0
+
+abbrev pub first : List ℕ → ℕ
+first bytes = byte_at bytes 0
+
+abbrev pub last : List ℕ → ℕ
+last bytes = byte_at bytes (length bytes - 1)
+
+-- Odd, at least 3, without a leading 0, and of at most 5 bytes.
+unfoldable pub is_exponent : List ℕ → Bool
+is_exponent bytes =
+    ltb 0 (length bytes) && leb (length bytes) 5 && not (eqb (first bytes) 0) && eqb (last bytes % 2) 1
+    && (ltb 1 (length bytes) || leb 3 (first bytes))
+
+-- Odd, without a leading 0, and of as many bits as `least` bytes up to 4096. So it is always above the exponent.
+unfoldable pub is_modulus : (least : ℕ) → List ℕ → Bool
+is_modulus least bytes =
+    leb least (length bytes) && leb (length bytes) 512 && not (eqb (first bytes) 0) && eqb (last bytes % 2) 1
+    && (ltb least (length bytes) || leb 128 (first bytes))
+
+-- What the arithmetic needs of the bytes of a number.
+abbrev pub IsOddNumber : List ℕ → (least most : ℕ) → Type 0
+IsOddNumber bytes least most =
+    (least ≤ length bytes) × (length bytes ≤ most) × (first bytes ≢ 0) × (last bytes % 2 ≡ 1)
+
+-- Section 9.2
+abbrev pub padded : (prefix digest : List ℕ) (size : ℕ) → List ℕ
+padded prefix digest size =
+    [ 0, 1 ] ++ replicate (size - 3 - length prefix - length digest) 255 ++ [ 0 ] ++ prefix ++ digest
+
+-- Section 8.2.2, with the numbers that the bytes stand for.
+unfoldable pub opens : (exponent modulus message signature : List ℕ) → Bool
+opens exponent modulus message signature =
+    let n = of_big_endian modulus in
+    let s = of_big_endian signature in
+    ltb s n && eqb (s ^ of_big_endian exponent % n) (of_big_endian message)
+
+unfoldable pub fits_parts : (least : ℕ) (prefix digest signature : List ℕ) → Option (List ℕ × List ℕ) → Bool
+fits_parts least prefix digest signature none = false
+fits_parts least prefix digest signature (some (exponent, modulus)) =
+    is_exponent exponent && is_modulus least modulus && eqb (length signature) (length modulus)
+    && opens exponent modulus (padded prefix digest (length modulus)) signature
+
+abbrev pub fits : (least : ℕ) (prefix digest key signature : List ℕ) → Bool
+fits least prefix digest key signature = fits_parts least prefix digest signature (parts key)

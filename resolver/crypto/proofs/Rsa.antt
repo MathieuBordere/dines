@@ -1,0 +1,246 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Rsa {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Numbers.Unsigned use div_ceil
+from Rattle.crypto.crate.proofs.Bytes use enough_words, odd_some, sound_modulus
+from Rattle.crypto.crate.proofs.Steps use word_found
+from Rattle.crypto.specs.Number use value
+from Rattle.crypto.specs.Rsa use IsOddNumber, fits_parts, is_exponent, is_modulus, opens, padded
+from native.List use get_or-eq_default, length, length-append, length-replicate, replicate
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub rsa-byte_at-returns : needs.rsa-byte_at-returns-goal
+rsa-byte_at-returns known = sym (word_found known.args.bytes.now known.args.i known.element-bytes.is)
+
+pub rsa-byte_at-returns-then-i-len : needs.rsa-byte_at-returns-then-i-len-goal
+rsa-byte_at-returns-then-i-len known =
+    sym (get_or-eq_default known.args.bytes.now 0 (omega (known.if-i-len.is, known.len.ensures.value)))
+
+pub rsa-is_exponent-returns : needs.rsa-is_exponent-returns-goal
+unfolding is_exponent
+rsa-is_exponent-returns known = grind_qf
+
+pub rsa-is_modulus-returns : needs.rsa-is_modulus-returns-goal
+unfolding is_modulus
+rsa-is_modulus-returns known = grind_qf
+
+sound_exponent : (bytes : List ℕ) → is_exponent bytes ≡ true → IsOddNumber bytes 1 5
+unfolding is_exponent
+sound_exponent bytes is = grind_qf
+
+sound : (least : ℕ) (bytes : List ℕ) → 2 ≤ least → is_modulus least bytes ≡ true → IsOddNumber bytes 2 512
+unfolding is_modulus
+sound least bytes some_bytes is = grind_qf
+
+wrong_exponent : (least : ℕ) (prefix digest signature exponent modulus : List ℕ)
+    → is_exponent exponent ≡ false → false ≡ fits_parts least prefix digest signature (some (exponent, modulus))
+unfolding fits_parts
+wrong_exponent _ _ _ _ _ _ is = grind only is
+
+wrong_modulus : (least : ℕ) (prefix digest signature exponent modulus : List ℕ)
+    → is_modulus least modulus ≡ false → false ≡ fits_parts least prefix digest signature (some (exponent, modulus))
+unfolding fits_parts
+wrong_modulus _ _ _ _ _ _ is = grind only is
+
+wrong_length : (least : ℕ) (prefix digest signature exponent modulus : List ℕ)
+    → ¬ (length signature ≡ length modulus)
+    → false ≡ fits_parts least prefix digest signature (some (exponent, modulus))
+unfolding fits_parts
+wrong_length _ _ _ _ _ _ other = grind only other
+
+all_checked : (least : ℕ) (prefix digest signature exponent modulus : List ℕ)
+    → is_exponent exponent ≡ true
+    → is_modulus least modulus ≡ true
+    → length signature ≡ length modulus
+    → opens exponent modulus (padded prefix digest (length modulus)) signature
+      ≡ fits_parts least prefix digest signature (some (exponent, modulus))
+unfolding fits_parts
+all_checked _ _ _ _ _ _ first second third = grind only (first, second, third)
+
+pub size_padded : (prefix digest : List ℕ) (size : ℕ)
+    → length prefix + length digest + 11 ≤ size → length (padded prefix digest size) ≡ size
+size_padded prefix digest size room =
+    let n = size - 3 - length prefix - length digest in
+    let start = [ 0, 1 ] ++ replicate n 255 in
+    let filled : length start ≡ 2 + n = ap (λ k. suc (suc k)) (length-replicate {A = ℕ} n 255) ∙ omega in
+    length-append (start ++ [ 0 ] ++ prefix) digest
+    ∙ ap (λ k. k + length digest) (length-append (start ++ [ 0 ]) prefix)
+    ∙ ap (λ k. k + length prefix + length digest) (length-append start [ 0 ])
+    ∙ omega only (filled, room)
+
+pub rsa-fits-returns-else-parts : needs.rsa-fits-returns-else-parts-goal
+unfolding fits_parts
+rsa-fits-returns-else-parts known =
+    let args = known.args in
+    ap (fits_parts args.least args.prefix.now args.digest.now args.signature.now)
+      (sym (known.parts-exponent.ensures.missing known.in-None.is))
+
+pub rsa-fits-returns-then-len-len : needs.rsa-fits-returns-then-len-len-goal
+rsa-fits-returns-then-len-len known =
+    let args = known.args in
+    let exponent = known.in-Some.field-0.0.now in
+    let modulus = known.in-Some.field-0.1.now in
+    let there = known.parts-exponent.ensures.found known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is in
+    let no : false ≡ fits_parts args.least args.prefix.now args.digest.now args.signature.now (some (exponent, modulus)) =
+      elim known.after-if-not-is_exponent-2.branch
+        [ inl way ↦ elim way.after-if-not-is_exponent-3.branch
+            [ inl way ↦ wrong_exponent _ _ _ _ _ _ (sym known.is_exponent.ensures.value ∙ way.if-not-is_exponent.is)
+            | inr way ↦ wrong_modulus _ _ _ _ _ _ (sym way.is_modulus.ensures.value ∙ way.if-not-is_modulus.is) ]
+        | inr way ↦ wrong_length _ _ _ _ _ _
+            (λ same. way.if-len-len.is
+              (way.len.ensures.value ∙ same ∙ sym way.len-else-not-is_modulus.ensures.value)) ] in
+    no ∙ ap (fits_parts args.least args.prefix.now args.digest.now args.signature.now) (sym there)
+
+long_enough : (least : ℕ) (bytes : List ℕ) → is_modulus least bytes ≡ true → least ≤ length bytes
+unfolding is_modulus
+long_enough least bytes is = grind_qf
+
+pub rsa-fits-padded-requires : needs.rsa-fits-padded-requires-goal
+rsa-fits-padded-requires known =
+    let long =
+      long_enough known.args.least known.in-Some.field-0.1.now
+        (sym known.is_modulus.ensures.value ∙ known.if-not-is_modulus.is) in
+    omega only (long, known.requires.0, known.len-2.ensures.value)
+
+pub rsa-fits-opens-requires : needs.rsa-fits-opens-requires-goal
+rsa-fits-opens-requires known =
+    let args = known.args in
+    let modulus = known.in-Some.field-0.1.now in
+    let checked = sym known.is_modulus.ensures.value ∙ known.if-not-is_modulus.is in
+    let long = long_enough args.least modulus checked in
+    let same : length args.signature.now ≡ length modulus =
+      omega only (known.if-len-len.is, known.len.ensures.value, known.len-else-not-is_modulus.ensures.value) in
+    let size : length known.deref.result.now ≡ length modulus =
+      ap length (known.deref.ensures.value ∙ known.padded.ensures.value)
+      ∙ size_padded args.prefix.now args.digest.now known.len-2.result
+          (omega only (long, known.requires.0, known.len-2.ensures.value))
+      ∙ known.len-2.ensures.value in
+    (sound_exponent _ (sym known.is_exponent.ensures.value ∙ known.if-not-is_exponent.is),
+      sound args.least modulus (omega only known.requires.0) checked,
+      size, same)
+
+pub rsa-fits-returns : needs.rsa-fits-returns-goal
+rsa-fits-returns known =
+    let args = known.args in
+    let exponent = known.in-Some.field-0.0.now in
+    let modulus = known.in-Some.field-0.1.now in
+    let there = known.parts-exponent.ensures.found known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some.is in
+    let same : length args.signature.now ≡ length modulus =
+      omega only (known.if-len-len.is, known.len.ensures.value, known.len-else-not-is_modulus.ensures.value) in
+    let message : known.deref.result.now ≡ padded args.prefix.now args.digest.now (length modulus) =
+      known.deref.ensures.value ∙ known.padded.ensures.value
+      ∙ ap (padded args.prefix.now args.digest.now) known.len-2.ensures.value in
+    known.opens.ensures.value
+    ∙ ap (λ m. opens exponent modulus m args.signature.now) message
+    ∙ all_checked args.least args.prefix.now args.digest.now args.signature.now exponent modulus
+        (sym known.is_exponent.ensures.value ∙ known.if-not-is_exponent.is)
+        (sym known.is_modulus.ensures.value ∙ known.if-not-is_modulus.is) same
+    ∙ ap (fits_parts args.least args.prefix.now args.digest.now args.signature.now) (sym there)
+
+-- ---- The arithmetic
+
+-- All numbers of a check are as long as the modulus.
+enough : (n size count : ℕ) → size ≤ 512 → n ≡ size → count ≡ div_ceil size 8 → (n ≤ 8 * count) × (count < 2 ^ 32)
+enough n size count small same is = grind only (small, same, is, enough_words size)
+
+pub rsa-opens-from_bytes-signature-requires : needs.rsa-opens-from_bytes-signature-requires-goal
+rsa-opens-from_bytes-signature-requires known =
+    enough _ (length known.args.modulus.now) _ known.requires.1.1 known.requires.3
+      (known.div_ceil-count.ensures.value ∙ ap (λ n. div_ceil n 8) known.len.ensures.value)
+
+pub rsa-opens-from_bytes-requires : needs.rsa-opens-from_bytes-requires-goal
+rsa-opens-from_bytes-requires known =
+    enough _ (length known.args.modulus.now) _ known.requires.1.1 refl
+      (known.div_ceil-count.ensures.value ∙ ap (λ n. div_ceil n 8) known.len.ensures.value)
+
+pub rsa-opens-from_bytes-3-requires : needs.rsa-opens-from_bytes-3-requires-goal
+rsa-opens-from_bytes-3-requires known =
+    enough _ (length known.args.modulus.now) _ known.requires.1.1 known.requires.2
+      (known.div_ceil-count.ensures.value ∙ ap (λ n. div_ceil n 8) known.len.ensures.value)
+
+pub rsa-opens-new-modulus-requires : needs.rsa-opens-new-modulus-requires-goal
+rsa-opens-new-modulus-requires known =
+    let checked = known.requires.1 in
+    sound_modulus known.args.modulus.now known.from_bytes.result checked.0 checked.2 checked.3
+      (known.from_bytes.ensures.length ∙ known.div_ceil-count.ensures.value
+        ∙ ap (λ n. div_ceil n 8) known.len.ensures.value)
+      known.from_bytes.ensures.value
+
+too_large : (exponent modulus message signature : List ℕ)
+    → ¬ (of_big_endian signature < of_big_endian modulus) → false ≡ opens exponent modulus message signature
+unfolding opens
+too_large _ _ _ _ other = grind only other
+
+compared : (exponent modulus message signature : List ℕ) (answer : Bool)
+    → of_big_endian signature < of_big_endian modulus
+    → (answer ≡ true)
+      ↔ (of_big_endian signature ^ of_big_endian exponent % of_big_endian modulus ≡ of_big_endian message)
+    → answer ≡ opens exponent modulus message signature
+unfolding opens
+compared _ _ _ _ true below is = grind only (below, is.0 refl)
+compared _ _ _ _ false below is = grind only (below, is.1)
+
+pub rsa-opens-returns-then-not-is_less : needs.rsa-opens-returns-then-not-is_less-goal
+rsa-opens-returns-then-not-is_less known =
+    let args = known.args in
+    let s = ap value known.deref.ensures.value ∙ known.from_bytes-signature.ensures.value in
+    let n = ap value (known.words.ensures.value ∙ known.new-modulus.ensures.value) ∙ known.from_bytes.ensures.value in
+    too_large args.exponent.now args.modulus.now args.message.now args.signature.now
+      (λ below. grind only
+        (known.is_less.ensures.value.1 (omega only (below, s, n)), known.if-not-is_less.is))
+
+pub rsa-opens-power-requires : needs.rsa-opens-power-requires-goal
+rsa-opens-power-requires known =
+    let words = known.new-modulus.ensures.value in
+    let below = known.is_less.ensures.value.0 known.if-not-is_less.is in
+    let some_exponent =
+      odd_some known.args.exponent.now known.from_bytes-2.result known.requires.0.3 known.from_bytes-2.ensures.value in
+    let same = known.deref-3.ensures.value in
+    ((ap length known.deref-2.ensures.value ∙ known.from_bytes-signature.ensures.length
+          ∙ sym known.from_bytes.ensures.length ∙ sym (ap length words),
+        omega only (below, ap value known.deref.ensures.value, ap value known.deref-2.ensures.value,
+          ap value known.words.ensures.value)),
+      omega only (some_exponent, ap value same),
+      omega only (ap length same, known.from_bytes-2.ensures.length))
+
+pub rsa-opens-returns : needs.rsa-opens-returns-goal
+rsa-opens-returns known =
+    let args = known.args in
+    let s = known.from_bytes-signature.ensures.value in
+    let n = ap value known.new-modulus.ensures.value ∙ known.from_bytes.ensures.value in
+    let below = known.is_less.ensures.value.0 known.if-not-is_less.is in
+    let e = ap value known.deref-3.ensures.value ∙ known.from_bytes-2.ensures.value in
+    let base = ap value known.deref-2.ensures.value ∙ s in
+    let raised :
+        value known.deref-4.result.now
+        ≡ of_big_endian args.signature.now ^ of_big_endian args.exponent.now % of_big_endian args.modulus.now =
+      ap value known.deref-4.ensures.value ∙ known.power.ensures.value
+      ∙ ap (λ b. b ^ value known.deref-3.result.now % value known.new-modulus.result.words) base
+      ∙ ap (λ k. of_big_endian args.signature.now ^ k % value known.new-modulus.result.words) e
+      ∙ ap (λ m. of_big_endian args.signature.now ^ of_big_endian args.exponent.now % m) n in
+    let message = ap value known.deref-5.ensures.value ∙ known.from_bytes-3.ensures.value in
+    let is = known.is_equal.ensures.value in
+    compared args.exponent.now args.modulus.now args.message.now args.signature.now known.is_equal.result
+      (omega only (below, ap value known.deref.ensures.value, s, ap value known.words.ensures.value, n))
+      (λ yes. sym raised ∙ is.0 yes ∙ message, λ same. is.1 (raised ∙ same ∙ sym message))
+
+one_more : (x n : ℕ) → replicate n x ++ [ x ] ≡ replicate (n + 1) x
+unfolding replicate
+one_more x zero = refl
+one_more x (suc n) =
+    let next : suc (n + 1) ≡ suc n + 1 = omega in
+    ap (λ l. x ∷ l) (one_more x n) ∙ ap (λ k. replicate k x) next
+
+pub rsa-padded-fill-preserved : needs.rsa-padded-fill-preserved-goal
+rsa-padded-fill-preserved known =
+    (known.push-3.ensures.value ∙ ap (λ l. l ++ [ 255 ]) known.fill.invariant.0
+        ∙ ap (λ l. 0 ∷ (1 ∷ l)) (one_more 255 known.fill.done)
+        ∙ ap (λ n. [ 0, 1 ] ++ replicate n 255) (sym known.done.is),
+      omega only (known.fill-test.is, known.done.is))

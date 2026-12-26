@@ -1,0 +1,117 @@
+//! RSA signatures with PKCS #1 v1.5 padding (RFC 8017, section 8.2.2), and keys as DNSKEY records have them (RFC 3110).
+
+use crate::modular::Modulus;
+use crate::number::{from_bytes, is_equal, is_less};
+
+const MOST_BYTES: usize = 512;
+const MOST_EXPONENT: usize = 5;
+
+/// What comes before the digest (RFC 8017, section 9.2).
+pub(crate) const SHA1_PREFIX: [u8; 15] =
+    [0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14];
+pub(crate) const SHA256_PREFIX: [u8; 19] = [
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+];
+pub(crate) const SHA512_PREFIX: [u8; 19] = [
+    0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40,
+];
+
+/// Whether this is a signature of the digest. The modulus has to have as many bits as `least` bytes.
+pub(crate) fn fits(least: usize, prefix: &[u8], digest: &[u8], key: &[u8], signature: &[u8]) -> bool
+    requires { (length prefix.now + length digest.now + 11 ≤ least) × (least < 2 ^ 32) }
+    ensures { result ≡ specs.rsa.fits least prefix.now digest.now key.now signature.now }
+{
+    let Some((exponent, modulus)) = parts(key) else {
+        return false;
+    };
+    if !is_exponent(exponent) || !is_modulus(least, modulus) || signature.len() != modulus.len() {
+        return false;
+    }
+    opens(exponent, modulus, &padded(prefix, digest, modulus.len()), signature)
+}
+
+/// Whether the signature, raised to the exponent, is this message.
+fn opens(exponent: &[u8], modulus: &[u8], message: &[u8], signature: &[u8]) -> bool
+    requires {
+        specs.rsa.IsOddNumber exponent.now 1 5
+        × specs.rsa.IsOddNumber modulus.now 2 512
+        × (length message.now ≡ length modulus.now)
+        × (length signature.now ≡ length modulus.now)
+    }
+    ensures { result ≡ specs.rsa.opens exponent.now modulus.now message.now signature.now }
+{
+    let count = modulus.len().div_ceil(8);
+    let signature = from_bytes(signature, count);
+    let modulus = Modulus::new(from_bytes(modulus, count));
+    if !is_less(&signature, modulus.words()) {
+        return false;
+    }
+    is_equal(&modulus.power(&signature, &from_bytes(exponent, 1)), &from_bytes(message, count))
+}
+
+/// The exponent comes after its size in one byte. Sizes above 255 begin with a 0, and are refused with it.
+fn parts(key: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures found { (exponent modulus : _) → result ≡ Some (exponent, modulus) → specs.rsa.parts key.now ≡ Some (exponent.now, modulus.now) }
+    ensures missing { result ≡ None → specs.rsa.parts key.now ≡ None }
+{
+    let (size, rest) = key.split_first()?;
+    let size = *size as usize;
+    if rest.len() < size {
+        return None;
+    }
+    Some((&rest[..size], &rest[size..]))
+}
+
+/// Odd, at least 3, and without a leading 0. A larger exponent would only make checks slow.
+fn is_exponent(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.rsa.is_exponent bytes.now }
+{
+    let size = bytes.len();
+    size > 0
+        && size <= MOST_EXPONENT
+        && byte_at(bytes, 0) != 0
+        && byte_at(bytes, size - 1) % 2 == 1
+        && (size > 1 || byte_at(bytes, 0) >= 3)
+}
+
+fn is_modulus(least: usize, bytes: &[u8]) -> bool
+    requires { 1 ≤ least }
+    ensures { result ≡ specs.rsa.is_modulus least bytes.now }
+{
+    let size = bytes.len();
+    size >= least
+        && size <= MOST_BYTES
+        && byte_at(bytes, 0) != 0
+        && byte_at(bytes, size - 1) % 2 == 1
+        && (size > least || byte_at(bytes, 0) >= 128)
+}
+
+/// Gives 0 if there is no such byte.
+fn byte_at(bytes: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.byte_at bytes.now i }
+{
+    if i >= bytes.len() {
+        return 0;
+    }
+    bytes[i]
+}
+
+/// The message that a signature stands for. It is built and compared, so nothing in the signature is searched through.
+fn padded(prefix: &[u8], digest: &[u8], size: usize) -> Vec<u8>
+    requires { length prefix.now + length digest.now + 11 ≤ size }
+    ensures { result ≡ specs.rsa.padded prefix.now digest.now size }
+{
+    let mut message = Vec::with_capacity(size);
+    message.push(0);
+    message.push(1);
+    let filler = size - 3 - prefix.len() - digest.len();
+    let mut done = 0;
+    'fill: while done < filler {
+        message.push(255);
+        done += 1;
+    }
+    message.push(0);
+    message.extend_from_slice(prefix);
+    message.extend_from_slice(digest);
+    message
+}

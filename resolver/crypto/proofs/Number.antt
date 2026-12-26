@@ -1,0 +1,194 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Number {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌*◌, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.crypto.crate.proofs.Bits use bit_there
+from Rattle.crypto.crate.proofs.Bytes use IsReading, leading_zeros, reads_nothing, reads_on
+from Rattle.crypto.crate.proofs.Comparing use IsSubtracting, IsSumming, decided, same_down, subtracts_on, sums_on
+from Rattle.crypto.crate.proofs.Steps512 use eight_bytes
+from Rattle.crypto.crate.proofs.Values use
+    IsAdding, IsMultiplying, adds_on, given_back, lent, multiplied, multiplies_on, replaced
+from Rattle.crypto.specs.Number use value, weight
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-replicate, replicate, set, take
+from std.List use ◌++◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub number-add_multiple-words-preserved : needs.number-add_multiple-words-preserved-goal
+number-add_multiple-words-preserved known =
+    let old = known.args.sum.old in
+    let other = known.args.other.now in
+    let factor = known.args.factor in
+    let now = known.words in
+    let (low, high) = known.carrying_mul_add-low.result in
+    subst (λ n. IsAdding old (set now.sum now.i low) other factor n high) (sym known.i.is)
+      (adds_on old now.sum other factor now.i now.carry low high known.element-sum.is
+        known.element-other.is known.carrying_mul_add-low.ensures.value now.invariant)
+
+pub number-multiply-rows-preserved : needs.number-multiply-rows-preserved-goal
+number-multiply-rows-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let product = known.rows.product in
+    let i = known.rows.i in
+    let carry = known.add_multiple-carry.result in
+    let part = known.borrow.new in
+    let before = known.index.result.old in
+    let (size, _, _) = known.rows.invariant in
+    let inside : i + length b ≤ length product =
+      omega only (size, known.rows-test.is, known.len.ensures.value) in
+    let (borrowed, count) = lent product i (length b) inside in
+    let is_before : before ≡ take (length b) (drop i product) =
+      known.index.ensures.value.0
+      ∙ ap (λ n. drop i (take (i + n) product)) known.len-2.ensures.value
+      ∙ borrowed in
+    let before_size : length before ≡ length b = ap length is_before ∙ count in
+    let same : length part ≡ length b = known.add_multiple-carry.ensures.length ∙ before_size in
+    let row : value part + carry * weight (length b)
+        ≡ value (take (length b) (drop i product)) + known.element-a.value * value b =
+      ap (λ n. value part + carry * weight n) (sym before_size)
+      ∙ known.add_multiple-carry.ensures.value
+      ∙ ap (λ l. value l + known.element-a.value * value b) is_before in
+    let after : known.borrow-index.new ≡ replaced product part i =
+      known.index.ensures.value.1
+      ∙ ap (λ n. take i (take (i + n) product) ++ known.index.result.new ++ drop (i + n) product)
+          known.len-2.ensures.value
+      ∙ ap (λ l. take i (take (i + length b) product) ++ l ++ drop (i + length b) product)
+          known.end-value
+      ∙ given_back product part i (length b) same in
+    let written : set (replaced product part i) (i + length b) carry
+        ≡ set known.borrow-index.new (i + known.len-3.result) carry =
+      ap (λ l. set l (i + length b) carry) (sym after)
+      ∙ ap (λ n. set known.borrow-index.new (i + n) carry) (sym known.len-3.ensures.value) in
+    subst (λ n. IsMultiplying a b (set known.borrow-index.new (i + known.len-3.result) carry) n)
+      (sym known.i.is)
+      (subst (λ l. IsMultiplying a b l (i + 1)) written
+        (multiplies_on a b product part i carry known.element-a.is same row known.rows.invariant))
+
+pub number-multiply-returns : needs.number-multiply-returns-goal
+number-multiply-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let above : length a ≤ known.rows.i = omega only (known.rows-test.is, known.len.ensures.value) in
+    ap value known.end-product ∙ multiplied a b known.rows.product known.rows.i above known.rows.invariant
+
+pub number-is_less-words-init : needs.number-is_less-words-init-goal
+number-is_less-words-init known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let size = known.len-i.ensures.value in
+    (omega only size,
+      drop_of_length-le a (omega only size) ∙ sym (drop_of_length-le b (omega only (size, known.requires))))
+
+pub number-is_less-words-preserved : needs.number-is_less-words-preserved-goal
+number-is_less-words-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let next : known.words.i ≡ known.i.result + 1 = omega only (known.words-test.is, known.i.is) in
+    (omega only (known.words.invariant.0, known.i.is),
+      same_down a b known.i.result known.element-a.is known.element-b.is known.if-a-b.is
+        (subst (λ n. drop n a ≡ drop n b) next known.words.invariant.1))
+
+pub number-is_less-returns-then-a-b : needs.number-is_less-returns-then-a-b-goal
+number-is_less-returns-then-a-b known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let next : known.words.i ≡ known.i.result + 1 = omega only (known.words-test.is, known.i.is) in
+    decided a b known.i.result known.ranges.a-items known.ranges.b-items known.element-a.is known.element-b.is
+      (subst (λ n. drop n a ≡ drop n b) next known.words.invariant.1) known.if-a-b.is
+
+pub number-is_less-returns : needs.number-is_less-returns-goal
+number-is_less-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let last : known.words.i ≡ 0 = omega only known.words-test.is in
+    let same : value a ≡ value b = ap value (subst (λ n. drop n a ≡ drop n b) last known.words.invariant.1) in
+    (λ is. absurd (cc only is), λ is. absurd (omega only (is, same)))
+
+pub number-is_zero-loop-word-preserved : needs.number-is_zero-loop-word-preserved-goal
+number-is_zero-loop-word-preserved known =
+    let first = known.if-word-ne0.is in
+    grind only (first, known.loop-word.invariant, known.next.ensures.value, known.in-Some.is)
+
+pub number-add-words-preserved : needs.number-add-words-preserved-goal
+number-add-words-preserved known =
+    let old = known.args.sum.old in
+    let other = known.args.other.now in
+    let now = known.words in
+    let (word, over) = known.carrying_add-word.result in
+    subst (λ n. IsSumming old (set now.sum now.i word) other n over) (sym known.i.is)
+      (sums_on old now.sum other now.i word now.carry over known.element-sum.is known.element-other.is
+        known.carrying_add-word.ensures.value now.invariant)
+
+pub number-subtract-words-preserved : needs.number-subtract-words-preserved-goal
+number-subtract-words-preserved known =
+    let old = known.args.rest.old in
+    let other = known.args.other.now in
+    let now = known.words in
+    let (word, under) = known.borrowing_sub-word.result in
+    subst (λ n. IsSubtracting old (set now.rest now.i word) other n under) (sym known.i.is)
+      (subtracts_on old now.rest other now.i word now.borrow under known.element-rest.is known.element-other.is
+        known.borrowing_sub-word.ensures.value now.invariant)
+
+pub number-has_bit-returns : needs.number-has_bit-returns-goal
+number-has_bit-returns known =
+    let a = known.args.a.now in
+    let i = known.args.i in
+    let place : 64 * (i / 64) + i % 64 ≡ i = omega in
+    let is : value a / 2 ^ i % 2 ≡ known.element-a.value / 2 ^ (i % 64) % 2 =
+      ap (λ n. value a / 2 ^ n % 2) (sym place)
+      ∙ bit_there a (i / 64) (i % 64) known.ranges.a-items (omega) known.element-a.is in
+    (λ same. is ∙ grind only same, λ same. grind only (is, same))
+
+pub number-word_at-returns : needs.number-word_at-returns-goal
+number-word_at-returns known =
+    let bytes = known.args.bytes.now in
+    let i = known.args.i in
+    let there = eight_bytes bytes i known.element-bytes.is known.element-bytes-2.is
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-3.value) omega known.element-bytes-3.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-4.value) omega known.element-bytes-4.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-5.value) omega known.element-bytes-5.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-6.value) omega known.element-bytes-6.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-7.value) omega known.element-bytes-7.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-8.value) omega known.element-bytes-8.is) in
+    known.from_be_bytes.ensures.value.0 ∙ ap of_big_endian (sym there)
+
+pub number-from_bytes-words-init : needs.number-from_bytes-words-init-goal
+number-from_bytes-words-init known =
+    let bytes = known.args.bytes.now in
+    let padded = known.borrow-extend_from_slice.new in
+    let is : padded ≡ replicate (8 * known.args.count - known.len.result) 0 ++ bytes =
+      equal_appends known.extend_from_slice.ensures.value ∙ ap (λ l. l ++ bytes) known.zeroed-padded.ensures.elements in
+    let size : length padded ≡ 8 * known.args.count =
+      ap length is ∙ length-append (replicate (8 * known.args.count - known.len.result) 0) bytes
+      ∙ omega only (length-replicate {A = ℕ} (8 * known.args.count - known.len.result) 0, known.len.ensures.value,
+        known.requires.0) in
+    subst (λ l. IsReading padded known.args.count known.args.count l) (sym known.with_capacity-words.ensures.value)
+      (reads_nothing padded known.args.count size)
+
+pub number-from_bytes-words-preserved : needs.number-from_bytes-words-preserved-goal
+number-from_bytes-words-preserved known =
+    let padded = known.borrow-extend_from_slice.new in
+    let left = known.left.result in
+    let next : known.words.left ≡ left + 1 = omega only (known.left.is, known.words-test.is) in
+    let word = known.word_at.ensures.value ∙ ap (λ l. of_big_endian (take 8 (drop (8 * left) l))) known.deref.ensures.value in
+    subst (λ l. IsReading padded known.args.count left l) (sym known.push.ensures.value)
+      (reads_on padded known.words.words known.args.count left known.word_at.result word
+        (omega only (known.words.invariant.1, next))
+        (subst (λ n. IsReading padded known.args.count n known.words.words) next known.words.invariant))
+
+pub number-from_bytes-returns : needs.number-from_bytes-returns-goal
+number-from_bytes-returns known =
+    let bytes = known.args.bytes.now in
+    let padded = known.borrow-extend_from_slice.new in
+    let n = 8 * known.args.count - known.len.result in
+    let is : padded ≡ replicate n 0 ++ bytes =
+      equal_appends known.extend_from_slice.ensures.value ∙ ap (λ l. l ++ bytes) known.zeroed-padded.ensures.elements in
+    let last : 8 * known.words.left ≡ 0 = omega only known.words-test.is in
+    known.words.invariant.3
+    ∙ ap (λ n. of_big_endian (drop n padded)) last
+    ∙ ap of_big_endian is
+    ∙ leading_zeros n bytes

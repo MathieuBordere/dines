@@ -1,0 +1,74 @@
+-- Bits of big numbers. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.crypto.crate.proofs.Comparing use AreWords, below_fits, parted
+from Rattle.crypto.crate.proofs.Congruence use weight_power
+from Rattle.crypto.specs.Number use value, weight
+from native.List use drop, get_elem?, take
+from native.Nat use add-mul-div_left, add-mul-mod_self_left, div-div-eq-div-mul, div-eq_of_lt, pow-add, pow-suc
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use ◌↔◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+power_some : (n : ℕ) → 0 < 2 ^ n
+power_some zero = omega
+power_some (suc n) = subst (λ p. 0 < p) (sym (pow-suc 2 n)) (omega only (power_some n))
+
+pub halves : (e i : ℕ) → e / 2 ^ i ≡ 2 * (e / 2 ^ (i + 1)) + e / 2 ^ i % 2
+halves e i =
+    let next : e / 2 ^ (i + 1) ≡ e / 2 ^ i / 2 =
+      ap (λ p. e / p) (pow-add 2 i 1) ∙ sym (div-div-eq-div-mul e (2 ^ i) 2) in
+    omega only next
+
+-- The bit is in the word that holds it.
+pub bit_there : (xs : List ℕ) (q r : ℕ) {x : ℕ}
+    → AreWords xs
+    → r < 64
+    → get_elem? xs q ≡ some x
+    → value xs / 2 ^ (64 * q + r) % 2 ≡ x / 2 ^ r % 2
+bit_there xs q r {x} words below at =
+    let w = weight q in
+    let rest = value (drop (q + 1) xs) in
+    let some_weight : 0 < w = subst (λ p. 0 < p) (sym (weight_power q)) (power_some (64 * q)) in
+    let shifted : value xs / w ≡ x + 2 ^ 64 * rest =
+      ap (λ v. v / w) (parted xs q at)
+      ∙ add-mul-div_left (value (take q xs)) (x + 2 ^ 64 * rest) some_weight
+      ∙ ap (λ v. v + (x + 2 ^ 64 * rest)) (div-eq_of_lt (below_fits xs q words))
+      ∙ omega in
+    let split : 64 ≡ r + (1 + (63 - r)) = omega only below in
+    let high = 2 ^ (63 - r) * rest in
+    let apart : 2 ^ 64 * rest ≡ 2 ^ r * (2 * high) =
+      ap (λ e. 2 ^ e * rest) split
+      ∙ ap (λ p. p * rest) (pow-add 2 r (1 + (63 - r)) ∙ ap (λ p. 2 ^ r * p) (pow-add 2 1 (63 - r)))
+      ∙ omega in
+    ap (λ p. value xs / p % 2) (pow-add 2 (64 * q) r ∙ ap (λ p. p * 2 ^ r) (sym (weight_power q)))
+    ∙ ap (λ v. v % 2) (sym (div-div-eq-div-mul (value xs) w (2 ^ r)))
+    ∙ ap (λ v. v / 2 ^ r % 2) (shifted ∙ ap (λ v. x + v) apart)
+    ∙ ap (λ v. v % 2) (add-mul-div_left x (2 * high) (power_some r))
+    ∙ add-mul-mod_self_left (x / 2 ^ r) 2 high
+
+pub highest : (e i : ℕ) → e / 2 ^ (i + 1) ≡ 0 → e / 2 ^ i % 2 ≡ 1 → e / 2 ^ i ≡ 1
+highest e i none_above one = halves e i ∙ omega only (none_above, one)
+
+pub none_there : (e i : ℕ) → e / 2 ^ (i + 1) ≡ 0 → ¬ (e / 2 ^ i % 2 ≡ 1) → e / 2 ^ i ≡ 0
+none_there e i none_above other = grind only (halves e i, none_above, other)
+
+-- One step of raising to a power by the bits of the exponent.
+pub next_power : (b e i : ℕ) (bit : Bool)
+    → (bit ≡ true) ↔ (e / 2 ^ i % 2 ≡ 1)
+    → cond bit (b ^ (e / 2 ^ (i + 1)) * b ^ (e / 2 ^ (i + 1)) * b) (b ^ (e / 2 ^ (i + 1)) * b ^ (e / 2 ^ (i + 1)))
+      ≡ b ^ (e / 2 ^ i)
+next_power b e i true is =
+    let k = e / 2 ^ (i + 1) in
+    let odd : k + k + 1 ≡ e / 2 ^ i = omega only (halves e i, is.0 refl) in
+    ap (λ p. p * b) (sym (pow-add b k k)) ∙ sym (pow-add b (k + k) 1 ∙ ap (λ p. b ^ (k + k) * p) one_power)
+    ∙ ap (λ n. b ^ n) odd
+  where
+    one_power : b ^ 1 ≡ b
+    one_power = omega
+next_power b e i false is =
+    let k = e / 2 ^ (i + 1) in
+    let even : k + k ≡ e / 2 ^ i = grind only (halves e i, is.1) in
+    sym (pow-add b k k) ∙ ap (λ n. b ^ n) even

@@ -39,7 +39,7 @@ four_more xs i {a} {b} {c} at_a at_b at_c at_d =
     ∙ ap (λ l. b ∷ l) (drop_next xs (i + 1 + 1) at_c
     ∙ ap (λ l. c ∷ l) (drop_next xs (i + 1 + 1 + 1) at_d)))
 
-eight_bytes : (xs : List ℕ) (i : ℕ) {a b c d e f g h : ℕ}
+pub eight_bytes : (xs : List ℕ) (i : ℕ) {a b c d e f g h : ℕ}
     → get_elem? xs i ≡ some a
     → get_elem? xs (i + 1) ≡ some b
     → get_elem? xs (i + 1 + 1) ≡ some c

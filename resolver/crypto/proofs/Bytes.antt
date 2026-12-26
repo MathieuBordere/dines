@@ -1,0 +1,143 @@
+-- Numbers written as bytes, the highest first. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.crypto.crate.proofs.Values use value-append
+from Rattle.core.specs.Numbers.Unsigned use div_ceil
+from Rattle.crypto.specs.Modular use IsModulus
+from Rattle.crypto.specs.Number use value, weight
+from native.List use
+    drop, drop-drop, drop_of_length-le, get_or, length, length-append, length-drop, replicate, take, take-append-drop
+from native.Nat use add-mul-mod_self_left, mul-le-mul_right, pow-add, pow-le-pow_right
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub joined : (xs ys : List ℕ) → of_big_endian (xs ++ ys) ≡ of_big_endian xs * 256 ^ length ys + of_big_endian ys
+joined [] ys = omega
+joined (x ∷ xs) ys =
+    let place : 256 ^ length (xs ++ ys) ≡ 256 ^ length xs * 256 ^ length ys =
+      ap (λ n. 256 ^ n) (length-append xs ys) ∙ pow-add 256 (length xs) (length ys) in
+    omega only (joined xs ys, ap (λ p. x * p) place)
+
+pub leading_zeros : (n : ℕ) (xs : List ℕ) → of_big_endian (replicate n 0 ++ xs) ≡ of_big_endian xs
+unfolding replicate
+leading_zeros zero xs = refl
+leading_zeros (suc n) xs = omega only (leading_zeros n xs)
+
+byte_weight : (n : ℕ) → 256 ^ (8 * n) ≡ weight n
+byte_weight zero = refl
+byte_weight (suc n) =
+    let more : 8 * suc n ≡ 8 * n + 8 = omega in
+    let next : n + 1 ≡ suc n = omega in
+    ap (λ e. 256 ^ e) more ∙ pow-add 256 (8 * n) 8 ∙ ap (λ w. w * 256 ^ 8) (byte_weight n)
+    ∙ sym (pow-add (2 ^ 64) n 1) ∙ ap weight next
+
+-- The words from the lowest up to `left` are read.
+abbrev pub IsReading : (bytes : List ℕ) (count left : ℕ) (words : List ℕ) → Type 0
+IsReading bytes count left words =
+    (length bytes ≡ 8 * count)
+    × (left ≤ count)
+    × (length words ≡ count - left)
+    × (value words ≡ of_big_endian (drop (8 * left) bytes))
+
+pub reads_nothing : (bytes : List ℕ) (count : ℕ) → length bytes ≡ 8 * count → IsReading bytes count count []
+reads_nothing bytes count size =
+    (size, omega, omega, ap of_big_endian (sym (drop_of_length-le bytes {i = 8 * count} (omega only size))))
+
+pub reads_on : (bytes words : List ℕ) (count left word : ℕ)
+    → word ≡ of_big_endian (take 8 (drop (8 * left) bytes))
+    → left < count
+    → IsReading bytes count (left + 1) words
+    → IsReading bytes count left (words ++ [ word ])
+reads_on bytes words count left word is below (size, _, many, known) =
+    let from_here = drop (8 * left) bytes in
+    let after = drop (8 * (left + 1)) bytes in
+    let next : drop 8 from_here ≡ after =
+      drop-drop 8 (8 * left) bytes ∙ ap (λ n. drop n bytes) turned in
+    let after_size : length after ≡ 8 * (count - (left + 1)) =
+      length-drop (8 * (left + 1)) bytes ∙ omega only (size, below) in
+    let split : of_big_endian from_here ≡ word * weight (count - (left + 1)) + value words =
+      ap of_big_endian (sym (take-append-drop 8 from_here))
+      ∙ joined (take 8 from_here) (drop 8 from_here)
+      ∙ ap (λ l. of_big_endian (take 8 from_here) * 256 ^ length l + of_big_endian l) next
+      ∙ ap (λ n. of_big_endian (take 8 from_here) * 256 ^ n + of_big_endian after) after_size
+      ∙ ap (λ w. of_big_endian (take 8 from_here) * w + of_big_endian after) (byte_weight (count - (left + 1)))
+      ∙ ap (λ x. x * weight (count - (left + 1)) + of_big_endian after) (sym is)
+      ∙ ap (λ v. word * weight (count - (left + 1)) + v) (sym known) in
+    (size, omega only below, length-append words [ word ] ∙ omega only (many, below),
+      value-append words [ word ]
+        ∙ ap (λ n. value words + weight n * value [ word ]) many
+        ∙ omega only split)
+  where
+    turned : 8 * left + 8 ≡ 8 * (left + 1)
+    turned = omega
+
+-- ---- The highest and the lowest byte
+
+pub at_least : (bytes : List ℕ) → 0 < length bytes → get_or bytes 0 0 * 256 ^ (length bytes - 1) ≤ of_big_endian bytes
+at_least [] some_bytes = absurd omega
+at_least (x ∷ xs) _ =
+    let size : suc (length xs) - 1 ≡ length xs = omega in
+    subst (λ n. x * 256 ^ n ≤ x * 256 ^ length xs + of_big_endian xs) (sym size) omega
+
+pub parity : (bytes : List ℕ) → of_big_endian bytes % 2 ≡ get_or bytes (length bytes - 1) 0 % 2
+parity [] = refl
+parity (x ∷ []) =
+    let same : x * 1 + 0 ≡ x = omega in
+    ap (λ n. n % 2) same
+parity (x ∷ (y ∷ xs)) =
+    let n = length xs in
+    let one : n + 1 ≡ suc n = omega in
+    let even : x * 256 ^ suc n ≡ 2 * (x * (256 ^ n * 128)) =
+      ap (λ e. x * 256 ^ e) (sym one) ∙ ap (λ p. x * p) (pow-add 256 n 1) ∙ omega in
+    let place : suc (suc n) - 1 ≡ suc n = omega in
+    let next : suc n - 1 ≡ n = omega in
+    let rest = of_big_endian (y ∷ xs) in
+    let turned : x * 256 ^ suc n + rest ≡ rest + 2 * (x * (256 ^ n * 128)) = omega only even in
+    ap (λ v. v % 2) turned
+    ∙ add-mul-mod_self_left rest 2 (x * (256 ^ n * 128))
+    ∙ parity (y ∷ xs)
+    ∙ ap (λ i. get_or (y ∷ xs) i 0 % 2) next
+    ∙ ap (λ i. get_or (x ∷ (y ∷ xs)) i 0 % 2) (sym place)
+
+-- ---- The words of a modulus
+
+pub enough_words : (n : ℕ) → n ≤ 8 * div_ceil n 8
+enough_words n = grind
+
+few_words : (n : ℕ) → 0 < n → 8 * (div_ceil n 8 - 1) ≤ n - 1
+few_words n some_bytes = grind
+
+pub sound_modulus : (bytes words : List ℕ)
+    → 2 ≤ length bytes
+    → get_or bytes 0 0 ≢ 0
+    → get_or bytes (length bytes - 1) 0 % 2 ≡ 1
+    → length words ≡ div_ceil (length bytes) 8
+    → value words ≡ of_big_endian bytes
+    → IsModulus words
+sound_modulus bytes words long high odd size is =
+    let n = length bytes in
+    let v = of_big_endian bytes in
+    let p = 256 ^ (n - 1) in
+    let least = at_least bytes (omega only long) in
+    let above : p ≤ v =
+      (let once : 1 * p ≤ get_or bytes 0 0 * p = mul-le-mul_right p (one_at_least (get_or bytes 0 0) high) in
+        omega only (once, least)) in
+    let two : 256 ^ 1 ≤ p = pow-le-pow_right {n = 256} omega {i = 1} {j = n - 1} (omega only long) in
+    let few = few_words n (omega only long) in
+    let top : weight (length words - 1) ≤ p =
+      subst (λ k. weight (k - 1) ≤ p) (sym size)
+        (subst (λ w. w ≤ p) (byte_weight (div_ceil n 8 - 1))
+          (pow-le-pow_right {n = 256} omega {i = 8 * (div_ceil n 8 - 1)} {j = n - 1} few)) in
+    let some_words : 0 < length words = grind only (size, enough_words n, long) in
+    (some_words, ap (λ x. x % 2) is ∙ parity bytes ∙ odd, omega only (is, above, two), omega only (is, above, top))
+  where
+    one_at_least : (x : ℕ) → x ≢ 0 → 1 ≤ x
+    one_at_least x other = grind only other
+
+pub odd_some : (bytes words : List ℕ)
+    → get_or bytes (length bytes - 1) 0 % 2 ≡ 1 → value words ≡ of_big_endian bytes → 0 < value words
+odd_some bytes words odd is =
+    let known : value words % 2 ≡ 1 = ap (λ x. x % 2) is ∙ parity bytes ∙ odd in
+    omega only known

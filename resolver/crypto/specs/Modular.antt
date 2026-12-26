@@ -1,0 +1,41 @@
+-- Arithmetic modulo an odd number, after Montgomery.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.crypto.specs.Number use value, weight
+from native.List use get_or, length, take
+from std.Bool use Bool, cond
+from std.List use List
+from std.Path use ◌≡◌
+
+-- An odd number above 1, whose highest word isn't 0.
+abbrev pub IsModulus : List ℕ → Type 0
+IsModulus modulus =
+    (0 < length modulus) × (value modulus % 2 ≡ 1) × (1 < value modulus) × (weight (length modulus - 1) ≤ value modulus)
+
+-- -1 / (the lowest word) modulo 2^64
+abbrev pub IsInverse : (modulus : List ℕ) (inverse : ℕ) → Type 0
+IsInverse modulus inverse = (value modulus % 2 ≡ 1) × ((get_or modulus 0 0 * inverse + 1) % 2 ^ 64 ≡ 0)
+
+abbrev pub IsReduced : (modulus number : List ℕ) → Type 0
+IsReduced modulus number = (length number ≡ length modulus) × (value number < value modulus)
+
+-- How a number is kept: times the weight of the word above the modulus.
+abbrev pub Keeps : (modulus : List ℕ) (x : ℕ) (kept : List ℕ) → Type 0
+Keeps modulus x kept = (length kept ≡ length modulus) × (value kept ≡ x * weight (length modulus) % value modulus)
+
+-- `result` is a number divided by that weight.
+abbrev pub IsDivided : (modulus : List ℕ) (x : ℕ) (result : List ℕ) → Type 0
+IsDivided modulus x result =
+    IsReduced modulus result × (value result * weight (length modulus) % value modulus ≡ x % value modulus)
+
+abbrev pub IsReady : (modulus : List ℕ) (inverse : ℕ) (square : List ℕ) → Type 0
+IsReady modulus inverse square =
+    IsModulus modulus × IsInverse modulus inverse × Keeps modulus (weight (length modulus)) square
+
+-- One step of a reduction: it added a multiple of the modulus, and the first `i` + 1 words are 0 now.
+abbrev pub IsCleared : (modulus old new : List ℕ) (i : ℕ) (before after : Bool) → Type 0
+IsCleared modulus old new i before after =
+    (value (take (i + 1) new) ≡ 0)
+    × (factor : ℕ) × (factor < 2 ^ 64)
+    × (value new + cond after (weight (length modulus + (i + 1))) 0
+      ≡ value old + cond before (weight (length modulus + i)) 0 + factor * value modulus * weight i)

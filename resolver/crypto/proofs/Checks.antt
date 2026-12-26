@@ -1,0 +1,76 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Checks {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.crypto.specs.Checks use digest, fits, sha1_prefix, sha256_prefix, sha512_prefix
+from Rattle.crypto.specs.Rsa use fits as fits_rsa
+from Rattle.crypto.specs.Sha1 use sha1
+from Rattle.crypto.specs.Sha256 use sha256
+from Rattle.crypto.specs.Sha512 use sha512
+from std.Bool use false
+from std.List use List, []
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+at_8 : (k t s : List ℕ) → fits_rsa 64 sha256_prefix (sha256 t) k s ≡ fits 8 k t s
+unfolding fits
+at_8 _ _ _ = refl
+
+at_10 : (k t s : List ℕ) → fits_rsa 128 sha512_prefix (sha512 t) k s ≡ fits 10 k t s
+unfolding fits
+at_10 _ _ _ = refl
+
+at_5 : (k t s : List ℕ) → fits_rsa 64 sha1_prefix (sha1 t) k s ≡ fits 5 k t s
+unfolding fits
+at_5 _ _ _ = refl
+
+at_7 : (k t s : List ℕ) → fits_rsa 64 sha1_prefix (sha1 t) k s ≡ fits 7 k t s
+unfolding fits
+at_7 _ _ _ = refl
+
+unknown : (a : ℕ) (k t s : List ℕ)
+    → ¬ (a ≡ 5) × ¬ (a ≡ 7) × ¬ (a ≡ 8) × ¬ (a ≡ 10) → false ≡ fits a k t s
+unfolding fits
+unknown a k t s (a5, a7, a8, a10) = grind only (a5, a7, a8, a10)
+
+pub checks-fits-returns : needs.checks-fits-returns-goal
+checks-fits-returns known =
+    let k = known.args.key.now in
+    let t = known.args.signed.now in
+    let s = known.args.signature.now in
+    elim known.match-algorithm.branch
+      [ inl way ↦
+          way.value-is ∙ way.fits.ensures.value ∙ ap (λ d. fits_rsa 64 sha1_prefix d k s) way.sha1.ensures.value
+          ∙ elim way.in_5.is
+              [ inl is ↦ at_5 k t s ∙ ap (λ a. fits a k t s) (sym is)
+              | inr is ↦ at_7 k t s ∙ ap (λ a. fits a k t s) (sym is) ]
+      | inr (inl way) ↦
+          way.value-is ∙ way.fits-in_8.ensures.value
+          ∙ ap (λ d. fits_rsa 64 sha256_prefix d k s) way.sha256.ensures.value
+          ∙ at_8 k t s ∙ ap (λ a. fits a k t s) (sym way.in_8.is)
+      | inr (inr (inl way)) ↦
+          way.value-is ∙ way.fits-in_10.ensures.value
+          ∙ ap (λ d. fits_rsa 128 sha512_prefix d k s) way.sha512.ensures.value
+          ∙ at_10 k t s ∙ ap (λ a. fits a k t s) (sym way.in_10.is)
+      | inr (inr (inr way)) ↦ way.value-is ∙ unknown known.args.algorithm k t s
+            (way.in_default.is.0, way.in_default.is.1.0, way.in_default.is.1.1.0, way.in_default.is.1.1.1.0) ]
+
+pub checks-digest-returns : needs.checks-digest-returns-goal
+unfolding digest
+checks-digest-returns known =
+    let b = known.args.bytes.now in
+    elim known.match-kind.branch
+      [ inl way ↦
+          way.value-is ∙ equal_clones _ _ way.to_vec.ensures.value ∙ way.sha1.ensures.value
+          ∙ ap (λ a. digest a b) (sym way.in_1.is)
+      | inr (inl way) ↦
+          way.value-is ∙ equal_clones _ _ way.to_vec-in_2.ensures.value ∙ way.sha256.ensures.value
+          ∙ ap (λ a. digest a b) (sym way.in_2.is)
+      | inr (inr (inl way)) ↦
+          way.value-is ∙ equal_clones _ _ way.to_vec-in_4.ensures.value ∙ way.sha384.ensures.value
+          ∙ ap (λ a. digest a b) (sym way.in_4.is)
+      | inr (inr (inr way)) ↦
+          way.value-is ∙ way.new.ensures.value
+          ∙ grind only (way.in_default.is.0, way.in_default.is.1.0, way.in_default.is.1.1.0) ]

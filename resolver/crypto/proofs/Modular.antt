@@ -1,0 +1,417 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Modular {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.crypto.crate.proofs.Bits use next_power
+from Rattle.crypto.crate.proofs.Comparing use value_fits
+from Rattle.crypto.crate.proofs.Congruence use newton, right_bits, right_divides, right_twice, times_same, weight_power
+from Rattle.crypto.crate.proofs.Kept use
+    below_product, both_below, doubled, doubled_enough, entered, given_back_once, left_kept, once_above, once_over,
+    product_kept, squared_enough, squared_once, start_power, weight_some, zeros_after
+from Rattle.crypto.crate.proofs.Reducing use IsReducing, clears, reduced, reduces_on
+from Rattle.crypto.crate.proofs.Steps use starts
+from Rattle.crypto.crate.proofs.Values use given_back, lent, replaced
+from Rattle.crypto.specs.Modular use IsCleared, IsReduced, Keeps
+from Rattle.crypto.specs.Number use value, weight
+from native.List use drop, get_elem?, length, length-append, length-replicate, replicate, set, take
+from native.Nat use div-eq_of_lt, mod-eq_of_lt, mod-lt, mod-mod
+from std.Bool use cond
+from std.List use List, ◌++◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+no_more : (x m : ℕ) → x % m ≡ (x + 0) % m
+no_more x m = let same : x ≡ x + 0 = omega in ap (λ n. n % m) same
+
+pub modular-impl-Modulus-enter-returns : needs.modular-impl-Modulus-enter-returns-goal
+modular-impl-Modulus-enter-returns known =
+    let self = known.args.self.now in
+    let ready = known.ranges.self-invariant.ready in
+    entered self.words known.args.number.now self.square known.times.result ready.0.1 ready.2
+      (rw (known.deref.ensures.value, known.deref-2.ensures.value) at known.times.ensures.value)
+
+pub modular-impl-Modulus-times-returns : needs.modular-impl-Modulus-times-returns-goal
+modular-impl-Modulus-times-returns known x y keeps_a keeps_b =
+    product_kept known.args.self.now.words known.args.a.now known.args.b.now known.times.result x y
+      known.ranges.self-invariant.ready.0.1 keeps_a keeps_b (rw known.deref.ensures.value at known.times.ensures.value)
+
+pub modular-impl-Modulus-leave-zeros-init : needs.modular-impl-Modulus-leave-zeros-init-goal
+modular-impl-Modulus-leave-zeros-init known =
+    let copied = equal_clones _ _ known.to_vec-product.ensures.value in
+    (copied ∙ starts known.args.kept.now, omega)
+
+pub modular-impl-Modulus-leave-reduce-requires : needs.modular-impl-Modulus-leave-reduce-requires-goal
+modular-impl-Modulus-leave-reduce-requires known =
+    let words = known.args.self.now.words in
+    let kept = known.args.kept.now in
+    let product = known.deref_mut.result.old in
+    let is : product ≡ kept ++ replicate known.zeros.done 0 = known.deref_mut.ensures.before ∙ known.zeros.invariant.0 in
+    let done : known.zeros.done ≡ length words =
+      omega only (known.zeros-test.is, known.len.ensures.value, known.zeros.invariant.1) in
+    let same : value product ≡ value kept = ap value is ∙ zeros_after kept known.zeros.done in
+    let size : length product ≡ 2 * length words =
+      ap length is ∙ length-append kept (replicate known.zeros.done 0)
+      ∙ omega only (length-replicate {A = ℕ} known.zeros.done 0, known.requires.0, done) in
+    let some : 1 ≤ weight (length words) = weight_some (length words) in
+    let small : value product < value words * weight (length words) =
+      rw same (below_product (value kept) (value words) (weight (length words)) known.requires.1 some) in
+    rw known.deref.ensures.value (known.ranges.self-invariant.ready.1, size, small)
+
+pub modular-impl-Modulus-leave-returns : needs.modular-impl-Modulus-leave-returns-goal
+modular-impl-Modulus-leave-returns known x keeps =
+    let words = known.args.self.now.words in
+    let kept = known.args.kept.now in
+    let same : value known.deref_mut.result.old ≡ value kept =
+      ap value (known.deref_mut.ensures.before ∙ known.zeros.invariant.0) ∙ zeros_after kept known.zeros.done in
+    left_kept words kept known.reduce.result x known.ranges.self-invariant.ready.0.1 keeps
+      (rw (known.deref.ensures.value, same) at known.reduce.ensures.value)
+
+pub modular-inverse_of-steps-preserved : needs.modular-inverse_of-steps-preserved-goal
+modular-inverse_of-steps-preserved known =
+    let i = known.steps.i in
+    let odd = known.args.odd in
+    let step =
+      newton (right_bits i) (2 ^ 64) odd known.steps.inverse (right_divides i known.steps-test.is)
+        known.steps.invariant.1 in
+    let is : known.wrapping_mul-inverse.result
+        ≡ known.steps.inverse * ((odd * known.steps.inverse % 2 ^ 64 + 2) % 2 ^ 64) % 2 ^ 64 =
+      known.wrapping_mul-inverse.ensures.value
+      ∙ ap (λ n. known.steps.inverse * n % 2 ^ 64)
+          (known.wrapping_add.ensures.value ∙ ap (λ n. (n + 2) % 2 ^ 64) known.wrapping_mul.ensures.value) in
+    (omega only (known.steps-test.is, known.i.is),
+      ap (λ n. (odd * n + 1) % right_bits known.i.result) is
+        ∙ ap (λ n. (odd * (known.steps.inverse * ((odd * known.steps.inverse % 2 ^ 64 + 2) % 2 ^ 64) % 2 ^ 64) + 1) % n)
+            (ap right_bits known.i.is ∙ right_twice i)
+        ∙ step)
+
+pub modular-reduce-words-preserved : needs.modular-reduce-words-preserved-goal
+modular-reduce-words-preserved known =
+    let old = known.args.product.old in
+    let modulus = known.args.modulus.now in
+    let below : known.words.i < length modulus = omega only (known.words-test.is, known.len.ensures.value) in
+    subst (λ n. IsReducing modulus old known.borrow-clear_word.new n known.clear_word-over.result) (sym known.i.is)
+      (reduces_on modulus old known.words.product known.borrow-clear_word.new known.words.i known.words.over
+        known.clear_word-over.result below known.borrow-clear_word.length known.clear_word-over.ensures.value
+        known.words.invariant)
+
+pub modular-square_of-doublings-init : needs.modular-square_of-doublings-init-goal
+modular-square_of-doublings-init known =
+    let modulus = known.args.modulus.now in
+    let n = length modulus in
+    let zeros : known.deref_mut.result.old ≡ replicate n 0 =
+      known.deref_mut.ensures.before ∙ known.zeroed-power.ensures.elements ∙ ap (λ k. replicate k 0) known.len.ensures.value in
+    let place : known.len-2.result - 1 ≡ n - 1 = ap (λ k. k - 1) known.len-2.ensures.value in
+    let is : known.borrow-deref_mut.new ≡ set (replicate n 0) (n - 1) 1 =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l (known.len-2.result - 1) 1) zeros
+      ∙ ap (λ k. set (replicate n 0) k 1) place in
+    let there = subst (λ k. get_elem? (replicate n 0) k ≡ some known.element-value.value) place
+      (subst (λ l. get_elem? l (known.len-2.result - 1) ≡ some known.element-value.value) zeros known.element-value.is) in
+    let (first, second) = start_power modulus known.requires.0 there in
+    (omega, subst (λ l. IsReduced modulus l) (sym is) first, ap value is ∙ second)
+
+pub modular-square_of-doublings-preserved : needs.modular-square_of-doublings-preserved-goal
+modular-square_of-doublings-preserved known =
+    let modulus = known.args.modulus.now in
+    let is = rw (known.deref.ensures.value, known.deref-2.ensures.value) at known.plus-power.ensures.value in
+    (omega only (known.doublings-test.is, known.len-3.ensures.value, known.i.is), known.plus-power.ensures.reduced,
+      doubled modulus known.doublings.power known.plus-power.result known.doublings.i (weight (length modulus - 1))
+          known.doublings.invariant.2 is
+        ∙ ap (λ k. weight (length modulus - 1) * 2 ^ k % value modulus) (sym known.i.is))
+
+pub modular-square_of-squarings-init : needs.modular-square_of-squarings-init-goal
+modular-square_of-squarings-init known =
+    let modulus = known.args.modulus.now in
+    let last : known.doublings.i ≡ 64 + length modulus =
+      omega only (known.doublings-test.is, known.len-3.ensures.value, known.doublings.invariant.0) in
+    (omega,
+      doubled_enough modulus known.doublings.power known.requires.0.0 known.doublings.invariant.1.0
+        (known.doublings.invariant.2 ∙ ap (λ k. weight (length modulus - 1) * 2 ^ k % value modulus) last))
+
+pub modular-square_of-squarings-preserved : needs.modular-square_of-squarings-preserved-goal
+modular-square_of-squarings-preserved known =
+    let modulus = known.args.modulus.now in
+    let is = rw (known.deref-3.ensures.value, known.deref-4.ensures.value) at known.times-power.ensures.value in
+    (omega only (known.squarings-test.is, known.i.is),
+      subst (λ k. Keeps modulus (2 ^ (length modulus * 2 ^ k)) known.times-power.result) (sym known.i.is)
+        (squared_once modulus known.squarings.power known.times-power.result known.squarings.i known.requires.0.1
+          known.squarings.invariant.1 is))
+
+pub modular-square_of-returns : needs.modular-square_of-returns-goal
+modular-square_of-returns known =
+    let modulus = known.args.modulus.now in
+    let last : known.squarings.i ≡ 6 = omega only (known.squarings-test.is, known.squarings.invariant.0) in
+    squared_enough modulus known.squarings.power
+      (subst (λ k. Keeps modulus (2 ^ (length modulus * 2 ^ k)) known.squarings.power) last known.squarings.invariant.1)
+
+pub modular-plus-subtract_once-requires : needs.modular-plus-subtract_once-requires-goal
+modular-plus-subtract_once-requires known =
+    let modulus = known.args.modulus.now in
+    let sum = known.deref_mut-2.result.old in
+    let is : sum ≡ known.deref_mut.result.new = known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after in
+    let old : known.deref_mut.result.old ≡ known.args.a.now =
+      known.deref_mut.ensures.before ∙ equal_clones _ _ known.to_vec-sum.ensures.value in
+    let size : length known.deref_mut.result.old ≡ length modulus = ap length old ∙ known.requires.0.0 in
+    let total : value sum + cond known.add-carry.result (weight (length modulus)) 0
+        ≡ value known.args.a.now + value known.args.b.now =
+      ap (λ l. value l + cond known.add-carry.result (weight (length modulus)) 0) is
+      ∙ subst (λ n. value known.deref_mut.result.new + cond known.add-carry.result (weight n) 0
+            ≡ value known.deref_mut.result.old + value known.args.b.now) size known.add-carry.ensures.value
+      ∙ ap (λ l. value l + value known.args.b.now) old in
+    (ap length is ∙ known.add-carry.ensures.length ∙ size, omega only (total, known.requires.0.1, known.requires.1.1))
+
+pub modular-plus-returns : needs.modular-plus-returns-goal
+modular-plus-returns known =
+    let modulus = known.args.modulus.now in
+    let m = value modulus in
+    let sum = known.deref_mut-2.result.old in
+    let is : sum ≡ known.deref_mut.result.new = known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after in
+    let old : known.deref_mut.result.old ≡ known.args.a.now =
+      known.deref_mut.ensures.before ∙ equal_clones _ _ known.to_vec-sum.ensures.value in
+    let size : length known.deref_mut.result.old ≡ length modulus = ap length old ∙ known.requires.0.0 in
+    let total : value sum + cond known.add-carry.result (weight (length modulus)) 0
+        ≡ value known.args.a.now + value known.args.b.now =
+      ap (λ l. value l + cond known.add-carry.result (weight (length modulus)) 0) is
+      ∙ subst (λ n. value known.deref_mut.result.new + cond known.add-carry.result (weight n) 0
+            ≡ value known.deref_mut.result.old + value known.args.b.now) size known.add-carry.ensures.value
+      ∙ ap (λ l. value l + value known.args.b.now) old in
+    ap value (sym known.deref_mut-2.ensures.after) ∙ known.subtract_once.ensures.value ∙ ap (λ n. n % m) total
+
+pub modular-times-reduce-requires : needs.modular-times-reduce-requires-goal
+modular-times-reduce-requires known =
+    let modulus = known.args.modulus.now in
+    let product = known.deref_mut-2.result.old in
+    let is : product ≡ known.deref_mut.result.new = known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after in
+    let size : length known.deref_mut.result.old ≡ 2 * length modulus =
+      ap length known.deref_mut.ensures.before ∙ known.zeroed-product.ensures.len
+      ∙ omega only (known.len.ensures.value, known.len-2.ensures.value, known.requires.1.0, known.requires.2.0) in
+    let b_fits : value known.args.b.now < weight (length modulus) =
+      subst (λ n. value known.args.b.now < weight n) known.requires.2.0
+        (value_fits known.args.b.now known.ranges.b-items) in
+    (known.requires.0, ap length is ∙ known.multiply.ensures.length ∙ size,
+      subst (λ v. v < value modulus * weight (length modulus)) (sym (ap value is ∙ known.multiply.ensures.value))
+        (both_below (value known.args.a.now) (value known.args.b.now) (value modulus) (weight (length modulus))
+          known.requires.1.1 b_fits))
+
+-- The upper half of the product, as the program copies it.
+upper_half : (product half copy borrowed : List ℕ) (start n : ℕ)
+    → start ≡ n
+    → half ≡ drop start product
+    → copy ≡ half
+    → borrowed ≡ copy
+    → borrowed ≡ drop n product
+upper_half product half copy borrowed start n at is copied lent =
+    lent ∙ copied ∙ is ∙ ap (λ k. drop k product) at
+
+pub modular-reduce-subtract_once-requires : needs.modular-reduce-subtract_once-requires-goal
+modular-reduce-subtract_once-requires known =
+    let modulus = known.args.modulus.now in
+    let n = length modulus in
+    let half =
+      upper_half known.words.product known.index.result.now known.to_vec-result.result known.deref_mut.result.old
+        known.len-2.result n known.len-2.ensures.value known.index.ensures.value
+        (equal_clones _ _ known.to_vec-result.ensures.value) known.deref_mut.ensures.before in
+    let last : known.words.i ≡ n = omega only (known.words-test.is, known.len.ensures.value, known.words.invariant.1) in
+    let (size, small, _) =
+      reduced modulus known.args.product.old known.words.product known.words.over known.requires.1 known.requires.2
+        (subst (λ k. IsReducing modulus known.args.product.old known.words.product k known.words.over) last
+          known.words.invariant) in
+    rw half (size, small)
+
+pub modular-reduce-returns : needs.modular-reduce-returns-goal
+modular-reduce-returns known =
+    let modulus = known.args.modulus.now in
+    let n = length modulus in
+    let m = value modulus in
+    let half =
+      upper_half known.words.product known.index.result.now known.to_vec-result.result known.deref_mut.result.old
+        known.len-2.result n known.len-2.ensures.value known.index.ensures.value
+        (equal_clones _ _ known.to_vec-result.ensures.value) known.deref_mut.ensures.before in
+    let last : known.words.i ≡ n = omega only (known.words-test.is, known.len.ensures.value, known.words.invariant.1) in
+    let (_, small, divided) =
+      reduced modulus known.args.product.old known.words.product known.words.over known.requires.1 known.requires.2
+        (subst (λ k. IsReducing modulus known.args.product.old known.words.product k known.words.over) last
+          known.words.invariant) in
+    let x = value (drop n known.words.product) + cond known.words.over (weight n) 0 in
+    let result = known.borrow-deref_mut.new in
+    let is : value result ≡ x % m =
+      ap value (sym known.deref_mut.ensures.after) ∙ known.subtract_once.ensures.value
+      ∙ ap (λ l. (value l + cond known.words.over (weight n) 0) % m) half in
+    let some : 0 < m = omega only small in
+    ((ap length (sym known.deref_mut.ensures.after) ∙ known.subtract_once.ensures.length,
+        subst (λ v. v < m) (sym is) (mod-lt x some)),
+      ap (λ v. v * weight n % m) is
+        ∙ times_same m (x % m) (weight n) x (weight n) (mod-mod x m) refl
+        ∙ divided)
+
+pub modular-clear_word-returns : needs.modular-clear_word-returns-goal
+modular-clear_word-returns known =
+    let modulus = known.args.modulus.now in
+    let n = length modulus in
+    let old = known.args.product.old in
+    let i = known.args.i in
+    let over = known.args.over in
+    let part = known.borrow.new in
+    let carry = known.add_multiple-carry.result in
+    let p = known.element-product.value in
+    let (word, next) = known.carrying_add-word.result in
+    let below : i < n = known.requires.2 in
+    let inside : i + n ≤ length old = omega only (known.requires.1, below) in
+    let some_words : 0 < n = omega only below in
+    let (borrowed, count) = lent old i n inside in
+    let is_before : known.index.result.old ≡ take n (drop i old) =
+      known.index.ensures.value.0
+      ∙ ap (λ k. drop i (take (i + k) old)) known.len.ensures.value
+      ∙ borrowed in
+    let before_size : length known.index.result.old ≡ n = ap length is_before ∙ count in
+    let same : length part ≡ n = known.add_multiple-carry.ensures.length ∙ before_size in
+    let row : value part + carry * weight n ≡ value (take n (drop i old)) + p * known.args.inverse % 2 ^ 64 * value modulus =
+      ap (λ k. value part + carry * weight k) (sym before_size)
+      ∙ known.add_multiple-carry.ensures.value
+      ∙ ap (λ l. value l + known.wrapping_mul-factor.result * value modulus) is_before
+      ∙ ap (λ f. value (take n (drop i old)) + f * value modulus) known.wrapping_mul-factor.ensures.value in
+    let after : known.borrow-index.new ≡ replaced old part i =
+      known.index.ensures.value.1
+      ∙ ap (λ k. take i (take (i + k) old) ++ known.index.result.new ++ drop (i + k) old) known.len.ensures.value
+      ∙ ap (λ l. take i (take (i + n) old) ++ l ++ drop (i + n) old) known.end-value
+      ∙ given_back old part i n same in
+    let there : get_elem? (replaced old part i) (i + n) ≡ some known.element-product-2.value =
+      subst (λ l. get_elem? l (i + n) ≡ some known.element-product-2.value) after
+        (subst (λ k. get_elem? known.borrow-index.new (i + k) ≡ some known.element-product-2.value)
+          known.len-2.ensures.value known.element-product-2.is) in
+    let written : known.args.product.new ≡ set (replaced old part i) (i + n) word =
+      known.end-product
+      ∙ ap (λ l. set l (i + known.len-3.result) word) after
+      ∙ ap (λ k. set (replaced old part i) (i + k) word) known.len-3.ensures.value in
+    subst (λ l. IsCleared modulus old l i over next) (sym written)
+      (clears modulus old part i known.args.inverse carry word over next known.ranges-returned-value.value-items
+        some_words known.requires.0 same (omega only (known.requires.1, below)) known.requires.3
+        known.element-product.is row there known.carrying_add-word.ensures.value)
+
+pub modular-subtract_once-returns : needs.modular-subtract_once-returns-goal
+modular-subtract_once-returns known =
+    let modulus = known.args.modulus.now in
+    let m = value modulus in
+    let w = weight (length modulus) in
+    let old = known.args.number.old in
+    let over = known.args.over in
+    let room : m < w = value_fits modulus known.ranges.modulus-items in
+    ap value known.end-number ∙ elim known.after-if-over.branch [
+      inl way ↦
+        let new_fits : value way.borrow-subtract.new < w =
+          subst (λ n. value way.borrow-subtract.new < weight n) (way.subtract.ensures.length ∙ known.requires.0)
+            (value_fits way.borrow-subtract.new way.ranges-returned-number.number-items) in
+        let step = subst (λ n. value way.borrow-subtract.new + m ≡ value old + cond way.subtract.result (weight n) 0)
+          known.requires.0 way.subtract.ensures.value in
+        ap value way.number-is ∙ elim way.after-if-over-2.branch [
+          inl it ↦
+            let small = subst (λ c. value old + cond c w 0 < 2 * m) it.if-over.is known.requires.1 in
+            once_over m w (value old) (value way.borrow-subtract.new) way.subtract.result room small step
+            ∙ ap (λ c. (value old + cond c w 0) % m) (sym it.if-over.is)
+        | inr it ↦
+            let small = subst (λ c. value old + cond c w 0 < 2 * m) it.if-over.is known.requires.1 in
+            let above : m ≤ value old = grind only (it.is_less.ensures.value, it.if-not-is_less.is) in
+            once_above m w (value old) (value way.borrow-subtract.new) way.subtract.result new_fits
+              (omega only small) above step
+            ∙ no_more (value old) m
+            ∙ ap (λ c. (value old + cond c w 0) % m) (sym it.if-over.is)
+        ]
+    | inr way ↦
+        let below : value old < m = way.is_less.ensures.value.0 way.if-not-is_less.is in
+        ap value way.number-is
+        ∙ sym (mod-eq_of_lt below)
+        ∙ no_more (value old) m
+        ∙ ap (λ c. (value old + cond c w 0) % m) (sym way.if-over.is)
+    ]
+
+-- What both contracts of `minus` say.
+minus_is : (known : needs.modular-impl-Modulus-minus-known-5)
+    → IsReduced known.args.self.now.words known.if-subtract.rest
+      × ((value known.if-subtract.rest + value known.args.b.now) % value known.args.self.now.words
+        ≡ value known.args.a.now)
+minus_is known =
+    let words = known.args.self.now.words in
+    let m = value words in
+    let w = weight (length words) in
+    let a = value known.args.a.now in
+    let b = value known.args.b.now in
+    let start : known.deref_mut.result.old ≡ known.args.a.now =
+      known.deref_mut.ensures.before ∙ equal_clones _ _ known.to_vec-rest.ensures.value in
+    let start_size : length known.deref_mut.result.old ≡ length words = ap length start ∙ known.requires.0.0 in
+    let first = known.borrow-deref_mut.new in
+    let first_is : first ≡ known.deref_mut.result.new = sym known.deref_mut.ensures.after in
+    let first_size : length first ≡ length words = ap length first_is ∙ known.subtract.ensures.length ∙ start_size in
+    let step : value first + b ≡ a + cond known.subtract.result w 0 =
+      ap (λ l. value l + b) first_is ∙ known.subtract.ensures.value
+      ∙ ap (λ l. value l + cond known.subtract.result (weight (length known.deref_mut.result.old)) 0) start
+      ∙ ap (λ n. a + cond known.subtract.result (weight n) 0) start_size in
+    elim known.if-subtract.branch [
+      inl way ↦
+        let sum = way.borrow-deref_mut-then-subtract.new in
+        let sum_is : sum ≡ way.deref_mut-then-subtract.result.new = sym way.deref_mut-then-subtract.ensures.after in
+        let before : way.deref_mut-then-subtract.result.old ≡ first = way.deref_mut-then-subtract.ensures.before in
+        let before_size : length way.deref_mut-then-subtract.result.old ≡ length words = ap length before ∙ first_size in
+        let sum_size : length sum ≡ length words = ap length sum_is ∙ way.add.ensures.length ∙ before_size in
+        let second : value sum + cond way.add.result w 0 ≡ value first + m =
+          ap (λ l. value l + cond way.add.result w 0) sum_is
+          ∙ ap (λ n. value way.deref_mut-then-subtract.result.new + cond way.add.result (weight n) 0) (sym before_size)
+          ∙ way.add.ensures.value
+          ∙ ap (λ l. value l + value way.deref.result.now) before
+          ∙ ap (λ l. value first + value l) way.deref.ensures.value in
+        let (small, same) =
+          given_back_once m w a b (value first) (value sum) way.add.result known.requires.0.1 known.requires.1.1
+            (value_fits words known.ranges.self-words-facts.1)
+            (subst (λ n. value first < weight n) first_size (value_fits first known.ranges-returned-rest.rest-facts.1))
+            (subst (λ n. value sum < weight n) sum_size (value_fits sum way.ranges-returned-rest-2.rest-facts.1))
+            (step ∙ ap (λ c. a + cond c w 0) way.if-subtract.is) second in
+        subst (λ l. IsReduced words l × ((value l + b) % m ≡ a)) (sym way.rest-is) ((sum_size, small), same)
+    | inr way ↦
+        let whole : value first + b ≡ a = step ∙ ap (λ c. a + cond c w 0) way.if-subtract.is ∙ omega in
+        let small : value first < m = omega only (whole, known.requires.0.1) in
+        subst (λ l. IsReduced words l × ((value l + b) % m ≡ a)) (sym way.rest-is)
+          ((first_size, small), ap (λ n. n % m) whole ∙ mod-eq_of_lt known.requires.0.1)
+    ]
+
+pub modular-impl-Modulus-minus-returns : needs.modular-impl-Modulus-minus-returns-goal
+modular-impl-Modulus-minus-returns known = (minus_is known).1
+
+pub modular-impl-Modulus-minus-returns-clause-reduced : needs.modular-impl-Modulus-minus-returns-clause-reduced-goal
+modular-impl-Modulus-minus-returns-clause-reduced known = (minus_is known).0
+
+pub modular-highest_bit-bits-init : needs.modular-highest_bit-bits-init-goal
+modular-highest_bit-bits-init known =
+    let number = known.args.number.now in
+    let n = length number in
+    let is : known.i.result ≡ 64 * n = known.i.is ∙ ap (λ k. 64 * k) known.len.ensures.value in
+    (omega only is,
+      ap (λ k. value number / 2 ^ k) is ∙ ap (λ p. value number / p) (sym (weight_power n))
+        ∙ div-eq_of_lt (value_fits number known.ranges.number-items))
+
+pub modular-impl-Modulus-2-power-bits-init : needs.modular-impl-Modulus-2-power-bits-init-goal
+modular-impl-Modulus-2-power-bits-init known =
+    let b = value known.args.base.now in
+    let words = known.args.self.now.words in
+    let same : known.clone-power.result ≡ known.enter-kept.result =
+      equal_clones _ _ known.clone-power.ensures.value in
+    let one : b ≡ b ^ (value known.args.exponent.now / 2 ^ known.highest_bit-i.result) =
+      omega ∙ ap (λ e. b ^ e) (sym known.highest_bit-i.ensures.value.1) in
+    (known.highest_bit-i.ensures.value.0,
+      subst (λ l. Keeps words (b ^ (value known.args.exponent.now / 2 ^ known.highest_bit-i.result)) l) (sym same)
+        (subst (λ x. Keeps words x known.enter-kept.result) one known.enter-kept.ensures.value))
+
+pub modular-impl-Modulus-2-power-bits-preserved : needs.modular-impl-Modulus-2-power-bits-preserved-goal
+modular-impl-Modulus-2-power-bits-preserved known =
+    let b = value known.args.base.now in
+    let e = value known.args.exponent.now in
+    let words = known.args.self.now.words in
+    let i = known.i.result in
+    let next : known.bits.i ≡ i + 1 = omega only (known.i.is, known.bits-test.is) in
+    let bit = known.has_bit.result in
+    let before = subst (λ k. Keeps words (b ^ (e / 2 ^ k)) known.bits.power) next known.bits.invariant.1 in
+    let step =
+      known.next_power-power.ensures.value (b ^ (e / 2 ^ (i + 1))) b
+        (rw known.deref.ensures.value before) (rw known.deref-2.ensures.value known.enter-kept.ensures.value) in
+    (omega only (known.bits.invariant.0, next),
+      subst (λ x. Keeps words x known.next_power-power.result) (next_power b e i bit known.has_bit.ensures.value) step)

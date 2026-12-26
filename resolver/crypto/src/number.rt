@@ -1,0 +1,146 @@
+//! Big numbers as slices of 64-bit words, the lowest first.
+//!
+//! `add_multiple` is the only inner loop. Products use it, and so does reducing them for RSA and the curves.
+
+/// Adds `factor * other` to `sum`, and returns what is carried out.
+pub(crate) fn add_multiple(sum: &mut [u64], factor: u64, other: &[u64]) -> u64
+    requires { length sum.old ≡ length other.now }
+    ensures length { length sum.new ≡ length sum.old }
+    ensures value {
+        specs.number.value sum.new + result * specs.number.weight (length sum.old)
+        ≡ specs.number.value sum.old + factor * specs.number.value other.now
+    }
+{
+    let mut carry = 0;
+    let mut i = 0;
+    'words: while i < sum.len() {
+        let (low, high) = factor.carrying_mul_add(other[i], sum[i], carry);
+        sum[i] = low;
+        carry = high;
+        i += 1;
+    }
+    carry
+}
+
+/// Whatever `product` held before is overwritten.
+pub(crate) fn multiply(a: &[u64], b: &[u64], product: &mut [u64])
+    requires { length product.old ≡ length a.now + length b.now }
+    ensures length { length product.new ≡ length product.old }
+    ensures value { specs.number.value product.new ≡ specs.number.value a.now * specs.number.value b.now }
+{
+    product.fill(0);
+    let mut i = 0;
+    'rows: while i < a.len() {
+        let carry = add_multiple(&mut product[i..i + b.len()], a[i], b);
+        product[i + b.len()] = carry;
+        i += 1;
+    }
+}
+
+/// Whether `a` is below `b`.
+pub(crate) fn is_less(a: &[u64], b: &[u64]) -> bool
+    requires { length a.now ≡ length b.now }
+    ensures { result ≡ true ↔ specs.number.value a.now < specs.number.value b.now }
+{
+    let mut i = a.len();
+    'words: while i > 0 {
+        i -= 1;
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    false
+}
+
+pub(crate) fn is_zero(a: &[u64]) -> bool
+    ensures { result ≡ true ↔ specs.number.value a.now ≡ 0 }
+{
+    for &word in a {
+        if word != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Adds `other` to `sum`, and tells whether a 1 is carried out.
+pub(crate) fn add(sum: &mut [u64], other: &[u64]) -> bool
+    requires { length sum.old ≡ length other.now }
+    ensures length { length sum.new ≡ length sum.old }
+    ensures value {
+        specs.number.value sum.new + cond result (specs.number.weight (length sum.old)) 0
+        ≡ specs.number.value sum.old + specs.number.value other.now
+    }
+{
+    let mut carry = false;
+    let mut i = 0;
+    'words: while i < sum.len() {
+        let (word, over) = sum[i].carrying_add(other[i], carry);
+        sum[i] = word;
+        carry = over;
+        i += 1;
+    }
+    carry
+}
+
+/// Subtracts `other` from `rest`, and tells whether a 1 was borrowed.
+pub(crate) fn subtract(rest: &mut [u64], other: &[u64]) -> bool
+    requires { length rest.old ≡ length other.now }
+    ensures length { length rest.new ≡ length rest.old }
+    ensures value {
+        specs.number.value rest.new + specs.number.value other.now
+        ≡ specs.number.value rest.old + cond result (specs.number.weight (length rest.old)) 0
+    }
+{
+    let mut borrow = false;
+    let mut i = 0;
+    'words: while i < rest.len() {
+        let (word, under) = rest[i].borrowing_sub(other[i], borrow);
+        rest[i] = word;
+        borrow = under;
+        i += 1;
+    }
+    borrow
+}
+
+/// Whether two numbers are equal.
+pub(crate) fn is_equal(a: &[u64], b: &[u64]) -> bool
+    requires { length a.now ≡ length b.now }
+    ensures { result ≡ true ↔ specs.number.value a.now ≡ specs.number.value b.now }
+{
+    !is_less(a, b) && !is_less(b, a)
+}
+
+/// Bit `i` of a number, the lowest first.
+pub(crate) fn has_bit(a: &[u64], i: usize) -> bool
+    requires { i < 64 * length a.now }
+    ensures { result ≡ true ↔ specs.number.value a.now / 2 ^ i % 2 ≡ 1 }
+{
+    (a[i / 64] >> (i % 64) as u32) % 2 == 1
+}
+
+/// The number that these bytes stand for, the highest first.
+pub(crate) fn from_bytes(bytes: &[u8], count: usize) -> Vec<u64>
+    requires { (length bytes.now ≤ 8 * count) × (count < 2 ^ 32) }
+    ensures length { length result ≡ count }
+    ensures value { specs.number.value result ≡ specs.bytes_value bytes.now }
+{
+    let mut padded: Vec<u8> = Vec::zeroed(8 * count - bytes.len());
+    padded.extend_from_slice(bytes);
+    let mut words = Vec::with_capacity(count);
+    let mut left = count;
+    'words: while left > 0 {
+        left -= 1;
+        words.push(word_at(&padded, 8 * left));
+    }
+    words
+}
+
+fn word_at(bytes: &[u8], i: usize) -> u64
+    requires { i + 8 ≤ length bytes.now }
+    ensures { result ≡ specs.bytes_value (take 8 (drop i bytes.now)) }
+{
+    u64::from_be_bytes([
+        bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7],
+    ])
+}

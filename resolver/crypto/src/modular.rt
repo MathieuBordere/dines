@@ -1,0 +1,264 @@
+//! Arithmetic modulo an odd number, after Montgomery: a number `x` is kept as `x * 2^(64 * n) mod m`, for `n` words.
+//! Numbers have as many words as the modulus and are below it, unless a function says otherwise.
+
+use crate::number::{add, add_multiple, has_bit, is_less, multiply, subtract};
+
+#[derive(Drop)]
+pub(crate) struct Modulus {
+    words: Vec<u64>,
+    /// -1 / words[0] modulo 2^64
+    inverse: u64,
+    /// 2^(128 * n) modulo the modulus
+    square: Vec<u64>,
+    ghost ready: { specs.modular.IsReady words inverse square },
+}
+
+impl Modulus {
+    /// The modulus has to be odd and above 1, and its highest word can't be 0.
+    pub(crate) fn new(words: Vec<u64>) -> Modulus
+        requires { specs.modular.IsModulus words }
+        ensures { result.words ≡ words }
+    {
+        let inverse = inverse_of(words[0]);
+        let square = square_of(&words, inverse);
+        Modulus { words, inverse, square }
+    }
+
+    pub(crate) fn words(&self) -> &[u64]
+        ensures { result.now ≡ self.now.words }
+    {
+        &self.words
+    }
+
+    /// The kept form of a number.
+    pub(crate) fn enter(&self, number: &[u64]) -> Vec<u64>
+        requires { specs.modular.IsReduced self.now.words number.now }
+        ensures { specs.modular.Keeps self.now.words (specs.number.value number.now) result }
+    {
+        times(&self.words, self.inverse, number, &self.square)
+    }
+
+    /// The number of a kept form.
+    pub(crate) fn leave(&self, kept: &[u64]) -> Vec<u64>
+        requires { specs.modular.IsReduced self.now.words kept.now }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value { (x : ℕ) → specs.modular.Keeps self.now.words x kept.now → specs.number.value result ≡ x % specs.number.value self.now.words }
+    {
+        let mut product = kept.to_vec();
+        let mut done = 0;
+        'zeros: while done < self.words.len() {
+            product.push(0);
+            done += 1;
+        }
+        reduce(&self.words, self.inverse, &mut product)
+    }
+
+    pub(crate) fn times(&self, a: &[u64], b: &[u64]) -> Vec<u64>
+        requires { specs.modular.IsReduced self.now.words a.now × specs.modular.IsReduced self.now.words b.now }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value {
+            (x y : ℕ) → specs.modular.Keeps self.now.words x a.now → specs.modular.Keeps self.now.words y b.now
+            → specs.modular.Keeps self.now.words (x * y) result
+        }
+    {
+        times(&self.words, self.inverse, a, b)
+    }
+
+    pub(crate) fn plus(&self, a: &[u64], b: &[u64]) -> Vec<u64>
+        requires { specs.modular.IsReduced self.now.words a.now × specs.modular.IsReduced self.now.words b.now }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value {
+            specs.number.value result
+            ≡ (specs.number.value a.now + specs.number.value b.now) % specs.number.value self.now.words
+        }
+    {
+        plus(&self.words, a, b)
+    }
+
+    pub(crate) fn minus(&self, a: &[u64], b: &[u64]) -> Vec<u64>
+        requires { specs.modular.IsReduced self.now.words a.now × specs.modular.IsReduced self.now.words b.now }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value {
+            (specs.number.value result + specs.number.value b.now) % specs.number.value self.now.words
+            ≡ specs.number.value a.now
+        }
+    {
+        let mut rest = a.to_vec();
+        if subtract(&mut rest, b) {
+            add(&mut rest, &self.words);
+        }
+        rest
+    }
+}
+
+impl Modulus {
+    /// `base ^ exponent` modulo the modulus. None of the three is in kept form.
+    pub(crate) fn power(&self, base: &[u64], exponent: &[u64]) -> Vec<u64>
+        requires {
+            specs.modular.IsReduced self.now.words base.now
+            × (0 < specs.number.value exponent.now)
+            × (length exponent.now < 2 ^ 32)
+        }
+        ensures reduced { specs.modular.IsReduced self.now.words result }
+        ensures value {
+            specs.number.value result
+            ≡ specs.number.value base.now ^ specs.number.value exponent.now % specs.number.value self.now.words
+        }
+    {
+        let kept = self.enter(base);
+        let mut i = highest_bit(exponent);
+        let mut power = kept.clone();
+        'bits: while i > 0 {
+            i -= 1;
+            power = self.next_power(&power, &kept, has_bit(exponent, i));
+        }
+        self.leave(&power)
+    }
+
+    /// The square of a power, times the base if the next bit of the exponent is 1.
+    fn next_power(&self, power: &[u64], base: &[u64], bit: bool) -> Vec<u64>
+        requires { specs.modular.IsReduced self.now.words power.now × specs.modular.IsReduced self.now.words base.now }
+        ensures {
+            (x y : ℕ) → specs.modular.Keeps self.now.words x power.now → specs.modular.Keeps self.now.words y base.now
+            → specs.modular.Keeps self.now.words (cond bit (x * x * y) (x * x)) result
+        }
+    {
+        let square = self.times(power, power);
+        if bit {
+            return self.times(&square, base);
+        }
+        square
+    }
+}
+
+/// The place of the highest 1.
+fn highest_bit(number: &[u64]) -> usize
+    requires { (0 < specs.number.value number.now) × (length number.now < 2 ^ 32) }
+    ensures { (result < 64 * length number.now) × (specs.number.value number.now / 2 ^ result ≡ 1) }
+{
+    let mut i = 64 * number.len();
+    'bits: while i > 0 {
+        i -= 1;
+        if has_bit(number, i) {
+            break;
+        }
+    }
+    i
+}
+
+/// -1 / `odd` modulo 2^64. If `odd * x + 1` is a multiple of 2^k, the next one is its square, so a multiple of 2^(2k).
+fn inverse_of(odd: u64) -> u64
+    requires { odd % 2 ≡ 1 }
+    ensures { (odd * result + 1) % 2 ^ 64 ≡ 0 }
+{
+    let mut inverse: u64 = 1;
+    let mut i: usize = 0;
+    'steps: while i < 6 {
+        inverse = inverse.wrapping_mul(odd.wrapping_mul(inverse).wrapping_add(2));
+        i += 1;
+    }
+    inverse
+}
+
+/// The kept form of 2^(64 * n).
+fn square_of(modulus: &[u64], inverse: u64) -> Vec<u64>
+    requires { specs.modular.IsModulus modulus.now × specs.modular.IsInverse modulus.now inverse }
+    ensures { specs.modular.Keeps modulus.now (specs.number.weight (length modulus.now)) result }
+{
+    // From the highest word's weight, 64 doublings give the kept form of 1, and n more that of 2^n.
+    let mut power: Vec<u64> = Vec::zeroed(modulus.len());
+    power[modulus.len() - 1] = 1;
+    let mut i = 0;
+    'doublings: while i < 64 + modulus.len() {
+        power = plus(modulus, &power, &power);
+        i += 1;
+    }
+    let mut i: usize = 0;
+    'squarings: while i < 6 {
+        power = times(modulus, inverse, &power, &power);
+        i += 1;
+    }
+    power
+}
+
+fn plus(modulus: &[u64], a: &[u64], b: &[u64]) -> Vec<u64>
+    requires { specs.modular.IsReduced modulus.now a.now × specs.modular.IsReduced modulus.now b.now }
+    ensures reduced { specs.modular.IsReduced modulus.now result }
+    ensures value {
+        specs.number.value result ≡ (specs.number.value a.now + specs.number.value b.now) % specs.number.value modulus.now
+    }
+{
+    let mut sum = a.to_vec();
+    let carry = add(&mut sum, b);
+    subtract_once(modulus, &mut sum, carry);
+    sum
+}
+
+/// The product, divided by 2^(64 * n).
+fn times(modulus: &[u64], inverse: u64, a: &[u64], b: &[u64]) -> Vec<u64>
+    requires {
+        specs.modular.IsInverse modulus.now inverse
+        × specs.modular.IsReduced modulus.now a.now
+        × specs.modular.IsReduced modulus.now b.now
+    }
+    ensures { specs.modular.IsDivided modulus.now (specs.number.value a.now * specs.number.value b.now) result }
+{
+    let mut product: Vec<u64> = Vec::zeroed(a.len() + b.len());
+    multiply(a, b, &mut product);
+    reduce(modulus, inverse, &mut product)
+}
+
+/// Divides by 2^(64 * n), and overwrites the product. It can have twice as many words as the modulus.
+fn reduce(modulus: &[u64], inverse: u64, product: &mut [u64]) -> Vec<u64>
+    requires {
+        specs.modular.IsInverse modulus.now inverse
+        × (length product.old ≡ 2 * length modulus.now)
+        × (specs.number.value product.old < specs.number.value modulus.now * specs.number.weight (length modulus.now))
+    }
+    ensures { specs.modular.IsDivided modulus.now (specs.number.value product.old) result }
+{
+    let mut over = false;
+    let mut i = 0;
+    'words: while i < modulus.len() {
+        over = clear_word(modulus, inverse, product, i, over);
+        i += 1;
+    }
+    let mut result = product[modulus.len()..].to_vec();
+    subtract_once(modulus, &mut result, over);
+    result
+}
+
+/// Adds a multiple of the modulus that makes word `i` 0. `over` is a 1 above the words done so far, before and after.
+fn clear_word(modulus: &[u64], inverse: u64, product: &mut [u64], i: usize, over: bool) -> bool
+    requires {
+        specs.modular.IsInverse modulus.now inverse
+        × (length product.old ≡ 2 * length modulus.now)
+        × (i < length modulus.now)
+        × (specs.number.value (take i product.old) ≡ 0)
+    }
+    ensures length { length product.new ≡ length product.old }
+    ensures value { specs.modular.IsCleared modulus.now product.old product.new i over result }
+{
+    let factor = product[i].wrapping_mul(inverse);
+    let carry = add_multiple(&mut product[i..i + modulus.len()], factor, modulus);
+    let (word, next) = product[i + modulus.len()].carrying_add(carry, over);
+    product[i + modulus.len()] = word;
+    next
+}
+
+/// Reduces a number below twice the modulus. `over` is a 1 above its words.
+fn subtract_once(modulus: &[u64], number: &mut [u64], over: bool)
+    requires {
+        (length number.old ≡ length modulus.now)
+        × (specs.number.value number.old + cond over (specs.number.weight (length modulus.now)) 0 < 2 * specs.number.value modulus.now)
+    }
+    ensures length { length number.new ≡ length modulus.now }
+    ensures value {
+        specs.number.value number.new
+        ≡ (specs.number.value number.old + cond over (specs.number.weight (length modulus.now)) 0) % specs.number.value modulus.now
+    }
+{
+    if over || !is_less(number, modulus) {
+        subtract(number, modulus);
+    }
+}

@@ -1,0 +1,240 @@
+-- The mathematics of Montgomery's reduction. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.crypto.crate.proofs.Comparing use AreWords
+from Rattle.crypto.crate.proofs.Congruence use plus_same, times_same
+from Rattle.crypto.crate.proofs.Values use replaced, value-append, weight-add, weight-suc
+from Rattle.crypto.specs.Modular use IsCleared, IsInverse
+from Rattle.crypto.specs.Number use value, weight
+from native.List use
+    drop, drop-drop, drop_left, get_elem?, get_or, length, length-drop, length-take_of_le, set, take, take-add,
+    take-append-drop, take-append_of_le, take-set_of_le, take_left
+from native.Nat use add-mul-mod_self_left, add-mul-mod_self_right, lt_of_mul-lt-mul_right, mod-eq_of_lt, mod-lt, mod-mod
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lowest words
+
+head_word : (x rest : ℕ) → (x + 2 ^ 64 * rest) % 2 ^ 64 ≡ x % 2 ^ 64
+head_word x rest = add-mul-mod_self_left x (2 ^ 64) rest
+
+lowest : (xs : List ℕ) → value xs % 2 ^ 64 ≡ get_or xs 0 0 % 2 ^ 64
+lowest [] = refl
+lowest (x ∷ xs) = head_word x (value xs)
+
+lowest_there : (xs : List ℕ) (i n : ℕ) {x : ℕ}
+    → get_elem? xs i ≡ some x → 0 < n → value (take n (drop i xs)) % 2 ^ 64 ≡ x % 2 ^ 64
+lowest_there xs i zero at some_words = absurd omega
+lowest_there xs i (suc n) {x} at some_words =
+    ap (λ l. value (take (suc n) l) % 2 ^ 64) (drop_next xs i at) ∙ head_word x (value (take n (drop (i + 1) xs)))
+
+first_only : (xs : List ℕ) → AreWords xs → value (take 1 xs) ≡ value xs % 2 ^ 64
+first_only [] _ = refl
+first_only (x ∷ xs) words =
+    let alone : x + 2 ^ 64 * 0 ≡ x = omega in
+    alone ∙ sym (mod-eq_of_lt (words 0 x refl)) ∙ sym (head_word x (value xs))
+
+high_words : (n carry : ℕ) → 0 < n → (x : ℕ) → (x + carry * weight n) % 2 ^ 64 ≡ x % 2 ^ 64
+high_words zero _ some_words _ = absurd omega
+high_words (suc n) carry _ x =
+    let size : n + 1 ≡ suc n = omega in
+    let high : carry * weight (suc n) ≡ 2 ^ 64 * (carry * weight n) =
+      ap (λ k. carry * weight k) (sym size) ∙ ap (λ w. carry * w) (weight-suc n) ∙ omega in
+    ap (λ h. (x + h) % 2 ^ 64) high ∙ add-mul-mod_self_left x (2 ^ 64) (carry * weight n)
+
+-- The factor is chosen so that the lowest word becomes 0.
+turns_zero : (modulus part : List ℕ) (inverse carry middle x : ℕ)
+    → AreWords part
+    → 0 < length modulus
+    → IsInverse modulus inverse
+    → middle % 2 ^ 64 ≡ x % 2 ^ 64
+    → value part + carry * weight (length modulus) ≡ middle + x * inverse % 2 ^ 64 * value modulus
+    → value (take 1 part) ≡ 0
+turns_zero modulus part inverse carry middle x words some_words (_, known) low row =
+    let w = 2 ^ 64 in
+    let m0 = get_or modulus 0 0 in
+    let product : (x * inverse % w * value modulus) % w ≡ (x * inverse * m0) % w =
+      times_same w (x * inverse % w) (value modulus) (x * inverse) m0 (mod-mod (x * inverse) w) (lowest modulus) in
+    let together : x + x * inverse * m0 ≡ x * (m0 * inverse + 1) = omega in
+    let nothing : x * 0 ≡ 0 = omega in
+    first_only part words
+    ∙ sym (high_words (length modulus) carry some_words (value part))
+    ∙ ap (λ n. n % w) row
+    ∙ plus_same w middle (x * inverse % w * value modulus) x (x * inverse * m0) low product
+    ∙ ap (λ n. n % w) together
+    ∙ times_same w x (m0 * inverse + 1) x 0 refl known
+    ∙ ap (λ n. n % w) nothing
+
+-- ---- What writes do to a value
+
+pub set_value : (xs : List ℕ) (i word : ℕ) {x : ℕ}
+    → get_elem? xs i ≡ some x → value (set xs i word) + weight i * x ≡ value xs + weight i * word
+set_value [] i word at = absurd (cc only at)
+set_value (y ∷ xs) zero word {x} at =
+    let same : y ≡ x = cc only at in
+    omega only same
+set_value (y ∷ xs) (suc i) word {x} at =
+    let rest = set_value xs i word at in
+    let size : i + 1 ≡ suc i = omega in
+    let next : weight (suc i) ≡ weight i * 2 ^ 64 = ap weight (sym size) ∙ weight-suc i in
+    rw (next) (omega only (ap (λ n. 2 ^ 64 * n) rest))
+
+replaced_value : (xs part : List ℕ) (i : ℕ)
+    → i + length part ≤ length xs
+    → value (replaced xs part i) + weight i * value (take (length part) (drop i xs)) ≡ value xs + weight i * value part
+replaced_value xs part i inside =
+    let n = length part in
+    let front : length (take i xs) ≡ i = length-take_of_le i xs (omega inside) in
+    let middle = take n (drop i xs) in
+    let rest = drop (i + n) xs in
+    let middle_size : length middle ≡ n = length-take_of_le n (drop i xs) (omega (length-drop i xs, inside)) in
+    let whole : xs ≡ take i xs ++ (middle ++ rest) =
+      sym (take-append-drop i xs)
+      ∙ ap (λ l. take i xs ++ l)
+          (sym (take-append-drop n (drop i xs)) ∙ ap (λ l. middle ++ l) (drop-drop n i xs)) in
+    let new : value (replaced xs part i) ≡ value (take i xs) + weight i * (value part + weight n * value rest) =
+      ap value (append_assoc (take i xs) part rest)
+      ∙ value-append (take i xs) (part ++ rest)
+      ∙ ap (λ k. value (take i xs) + weight k * value (part ++ rest)) front
+      ∙ ap (λ v. value (take i xs) + weight i * v) (value-append part rest) in
+    let old : value xs ≡ value (take i xs) + weight i * (value middle + weight n * value rest) =
+      ap value whole
+      ∙ value-append (take i xs) (middle ++ rest)
+      ∙ ap (λ k. value (take i xs) + weight k * value (middle ++ rest)) front
+      ∙ ap (λ v. value (take i xs) + weight i * v) (value-append middle rest)
+      ∙ ap (λ k. value (take i xs) + weight i * (value middle + weight k * value rest)) middle_size in
+    omega only (new, old)
+
+-- ---- One step
+
+clear_sum : (new kept old middle part carry w wn x word modulus factor before after : ℕ)
+    → new + w * wn * x ≡ kept + w * wn * word
+    → kept + w * middle ≡ old + w * part
+    → part + carry * wn ≡ middle + factor * modulus
+    → word + after ≡ x + carry + before
+    → new + w * wn * after ≡ old + w * wn * before + factor * modulus * w
+clear_sum new kept old middle part carry w wn x word modulus factor before after one two row sum =
+    omega only (one, two, ap (λ n. w * n) row, ap (λ n. w * wn * n) sum)
+
+scaled_by : (w k : ℕ) (c : Bool) → w * cond c k 0 ≡ cond c (w * k) 0
+scaled_by w k true = refl
+scaled_by w k false = omega
+
+pub clears : (modulus old part : List ℕ) (i inverse carry word : ℕ) (over next : Bool) {p x : ℕ}
+    → AreWords part
+    → 0 < length modulus
+    → IsInverse modulus inverse
+    → length part ≡ length modulus
+    → i + length modulus < length old
+    → value (take i old) ≡ 0
+    → get_elem? old i ≡ some p
+    → value part + carry * weight (length modulus)
+      ≡ value (take (length modulus) (drop i old)) + p * inverse % 2 ^ 64 * value modulus
+    → get_elem? (replaced old part i) (i + length modulus) ≡ some x
+    → word + cond next (2 ^ 64) 0 ≡ x + carry + cond over 1 0
+    → IsCleared modulus old (set (replaced old part i) (i + length modulus) word) i over next
+clears modulus old part i inverse carry word over next {p} {x} words some_words good size inside low at_p row at_x sum =
+    let n = length modulus in
+    let kept = replaced old part i in
+    let new = set kept (i + n) word in
+    let middle = value (take n (drop i old)) in
+    let factor = p * inverse % 2 ^ 64 in
+    let zero_word : value (take 1 part) ≡ 0 =
+      turns_zero modulus part inverse carry middle p words some_words good (lowest_there old i n at_p some_words) row in
+    let front : length (take i old) ≡ i = length-take_of_le i old (omega inside) in
+    let rest = drop (i + length part) old in
+    let same_front : take i kept ≡ take i old =
+      ap (take i) (append_assoc (take i old) part rest)
+      ∙ ap (λ k. take k (take i old ++ (part ++ rest))) (sym front) ∙ take_left (take i old) (part ++ rest) in
+    let same_back : drop i kept ≡ part ++ rest =
+      ap (drop i) (append_assoc (take i old) part rest)
+      ∙ ap (λ k. drop k (take i old ++ (part ++ rest))) (sym front) ∙ drop_left (take i old) (part ++ rest) in
+    let start : take (i + 1) new ≡ take i old ++ take 1 part =
+      take-set_of_le (i + 1) kept (i + n) word (omega some_words)
+      ∙ take-add i 1 kept
+      ∙ ap (λ l. l ++ take 1 (drop i kept)) same_front
+      ∙ ap (λ l. take i old ++ take 1 l) same_back
+      ∙ ap (λ l. take i old ++ l) (take-append_of_le 1 part rest (omega only (some_words, size))) in
+    let cleared : value (take (i + 1) new) ≡ 0 =
+      ap value start ∙ value-append (take i old) (take 1 part)
+      ∙ ap (λ v. v + weight (length (take i old)) * value (take 1 part)) low
+      ∙ ap (λ v. 0 + weight (length (take i old)) * v) zero_word
+      ∙ omega in
+    let two : value kept + weight i * middle ≡ value old + weight i * value part =
+      subst (λ k. value kept + weight i * value (take k (drop i old)) ≡ value old + weight i * value part) size
+        (replaced_value old part i (omega only (size, inside))) in
+    let place : weight (i + n) ≡ weight i * weight n = weight-add i n in
+    let one = subst (λ w. value new + w * x ≡ value kept + w * word) place (set_value kept (i + n) word at_x) in
+    let step =
+      clear_sum (value new) (value kept) (value old) middle (value part) carry (weight i) (weight n) x word
+        (value modulus) factor (cond over 1 0) (cond next (2 ^ 64) 0) one two row sum in
+    let above : weight (n + (i + 1)) ≡ weight i * weight n * 2 ^ 64 =
+      (let turned : n + (i + 1) ≡ i + n + 1 = omega in
+        ap weight turned ∙ weight-suc (i + n) ∙ ap (λ w. w * 2 ^ 64) place) in
+    let below : weight (n + i) ≡ weight i * weight n =
+      (let turned : n + i ≡ i + n = omega in ap weight turned ∙ place) in
+    let after : cond next (weight (n + (i + 1))) 0 ≡ weight i * weight n * cond next (2 ^ 64) 0 =
+      ap (λ w. cond next w 0) above ∙ sym (scaled_by (weight i * weight n) (2 ^ 64) next) in
+    let before : cond over (weight (n + i)) 0 ≡ weight i * weight n * cond over 1 0 =
+      ap (λ w. cond over w 0) (below ∙ omega) ∙ sym (scaled_by (weight i * weight n) 1 over) in
+    let bound : factor < 2 ^ 64 = mod-lt (p * inverse) omega in
+    (cleared, factor, bound, rw (after, before) step)
+
+-- ---- All steps
+
+-- The number is now what it was plus a multiple of the modulus, and its first `i` words are 0.
+abbrev pub IsReducing : (modulus old now : List ℕ) (i : ℕ) (over : Bool) → Type 0
+IsReducing modulus old now i over =
+    (length now ≡ length old)
+    × (i ≤ length modulus)
+    × (value (take i now) ≡ 0)
+    × (count : ℕ) × (count < weight i)
+    × (value now + cond over (weight (length modulus + i)) 0 ≡ value old + count * value modulus)
+
+pub reduces_nothing : (modulus old : List ℕ) → IsReducing modulus old old 0 false
+reduces_nothing modulus old = (refl, omega, refl, 0, omega, omega)
+
+pub reduces_on : (modulus old now new : List ℕ) (i : ℕ) (over next : Bool)
+    → i < length modulus
+    → length new ≡ length now
+    → IsCleared modulus now new i over next
+    → IsReducing modulus old now i over
+    → IsReducing modulus old new (i + 1) next
+reduces_on modulus old now new i over next below size (low, factor, small, step) (same, _, _, count, few, known) =
+    let w = weight i in
+    let more : factor * w + w ≤ 2 ^ 64 * w = grind only small in
+    let place = weight-suc i in
+    (size ∙ same, omega only below, low, count + factor * w,
+      subst (λ n. count + factor * w < n) (sym place) (omega only (few, more)),
+      step ∙ omega only known)
+
+pub reduced : (modulus old now : List ℕ) (over : Bool)
+    → length old ≡ 2 * length modulus
+    → value old < value modulus * weight (length modulus)
+    → IsReducing modulus old now (length modulus) over
+    → (length (drop (length modulus) now) ≡ length modulus)
+      × (value (drop (length modulus) now) + cond over (weight (length modulus)) 0 < 2 * value modulus)
+      × ((value (drop (length modulus) now) + cond over (weight (length modulus)) 0) * weight (length modulus) % value modulus
+        ≡ value old % value modulus)
+reduced modulus old now over size small (same, _, low, count, few, known) =
+    let n = length modulus in
+    let w = weight n in
+    let m = value modulus in
+    let high = value (drop n now) in
+    let front : length (take n now) ≡ n = length-take_of_le n now (omega only (same, size)) in
+    let split : value now ≡ w * high =
+      ap value (sym (take-append-drop n now)) ∙ value-append (take n now) (drop n now)
+      ∙ ap (λ v. v + weight (length (take n now)) * high) low
+      ∙ ap (λ k. 0 + weight k * high) front ∙ omega in
+    let above : cond over (weight (n + n)) 0 ≡ w * cond over w 0 =
+      ap (λ v. cond over v 0) (weight-add n n) ∙ sym (scaled_by w w over) in
+    let total : (high + cond over w 0) * w ≡ value old + count * m =
+      omega only (split, above, known) in
+    let bound : count * m + m ≤ w * m = grind only few in
+    let less : (high + cond over w 0) * w < 2 * m * w = omega only (total, small, bound) in
+    (length-drop n now ∙ omega only (same, size),
+      lt_of_mul-lt-mul_right w less,
+      ap (λ v. v % m) total ∙ add-mul-mod_self_right (value old) count m)

@@ -3,10 +3,15 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod checks;
+mod modular;
+mod number;
+mod rsa;
 mod sha1;
 mod sha256;
 mod sha512;
 
+pub use checks::{digest, fits};
 pub use sha1::sha1;
 pub use sha256::sha256;
 pub use sha512::{sha384, sha512};

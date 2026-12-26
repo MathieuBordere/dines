@@ -1,0 +1,191 @@
+-- Comparing, adding and subtracting big numbers. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, drop_next
+from Rattle.crypto.crate.proofs.Values use value-append, value_next, value_written, weight-suc
+from Rattle.crypto.specs.Number use value, weight
+from native.Bool use ltb
+from native.List use
+    drop, drop-drop, drop-set_of_lt, get_elem?, length, length-set, length-take_of_le, set, take,
+    take-append-drop, take-length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Each word has 64 bits.
+abbrev pub AreWords : List ℕ → Type 0
+AreWords xs = (i x : ℕ) → get_elem? xs i ≡ some x → x < 2 ^ 64
+
+pub value_fits : (xs : List ℕ) → AreWords xs → value xs < weight (length xs)
+value_fits [] _ = omega
+value_fits (x ∷ xs) words =
+    let rest = value_fits xs (λ i y at. words (suc i) y at) in
+    let first : x < 2 ^ 64 = words 0 x refl in
+    let next = weight-suc (length xs) in
+    let size : length xs + 1 ≡ suc (length xs) = omega in
+    subst (λ n. x + 2 ^ 64 * value xs < weight n) size (omega (rest, first, next))
+
+pub below_fits : (xs : List ℕ) (i : ℕ) → AreWords xs → value (take i xs) < weight i
+below_fits [] zero _ = omega
+below_fits [] (suc i) words = grind (below_fits [] i words, weight-suc i)
+below_fits (x ∷ xs) zero _ = omega
+below_fits (x ∷ xs) (suc i) words =
+    let rest = below_fits xs i (λ j y at. words (suc j) y at) in
+    let first : x < 2 ^ 64 = words 0 x refl in
+    let next = weight-suc i in
+    let size : i + 1 ≡ suc i = omega in
+    subst (λ n. x + 2 ^ 64 * value (take i xs) < weight n) size (omega (rest, first, next))
+
+-- A number by its lower words, one word and the higher ones.
+pub parted : (xs : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? xs i ≡ some x
+    → value xs ≡ value (take i xs) + weight i * (x + 2 ^ 64 * value (drop (i + 1) xs))
+parted xs i {x} at =
+    let inside = at_bound xs i at in
+    let size : length (take i xs) ≡ i = length-take_of_le i xs (omega inside) in
+    ap value (sym (take-append-drop i xs))
+    ∙ value-append (take i xs) (drop i xs)
+    ∙ ap (λ n. value (take i xs) + weight n * value (drop i xs)) size
+    ∙ ap (λ l. value (take i xs) + weight i * value l) (drop_next xs i at)
+
+lower : (a b w x y rest : ℕ) → a < w → x < y → a + w * (x + rest) < b + w * (y + rest)
+lower a b w x y rest small less =
+    let step : w * (x + 1) ≤ w * y = grind in
+    omega only (small, step)
+
+-- The highest words that differ decide.
+pub differ : (a b : List ℕ) (i : ℕ) {x y : ℕ}
+    → AreWords a
+    → get_elem? a i ≡ some x
+    → get_elem? b i ≡ some y
+    → drop (i + 1) a ≡ drop (i + 1) b
+    → x < y
+    → value a < value b
+differ a b i {x} {y} words at_a at_b same less =
+    rw (parted a i at_a, parted b i at_b, ap value same)
+      (lower (value (take i a)) (value (take i b)) (weight i) x y (2 ^ 64 * value (drop (i + 1) b))
+        (below_fits a i words) less)
+
+-- ---- Adding and subtracting: the first `i` words are done.
+
+abbrev pub IsSumming : (old new other : List ℕ) (i : ℕ) (carry : Bool) → Type 0
+IsSumming old new other i carry =
+    (length new ≡ length old)
+    × (i ≤ length old)
+    × (drop i new ≡ drop i old)
+    × (value (take i new) + cond carry (weight i) 0 ≡ value (take i old) + value (take i other))
+
+abbrev pub IsSubtracting : (old new other : List ℕ) (i : ℕ) (borrow : Bool) → Type 0
+IsSubtracting old new other i borrow =
+    (length new ≡ length old)
+    × (i ≤ length old)
+    × (drop i new ≡ drop i old)
+    × (value (take i new) + value (take i other) ≡ value (take i old) + cond borrow (weight i) 0)
+
+old_word : (old new : List ℕ) (i : ℕ) {x : ℕ}
+    → drop i new ≡ drop i old → get_elem? new i ≡ some x → get_elem? old i ≡ some x
+old_word old new i rest at = sym (at_drop old i) ∙ ap (λ l. get_elem? l 0) (sym rest) ∙ at_drop new i ∙ at
+
+rest_kept : (old new : List ℕ) (i word : ℕ) → drop i new ≡ drop i old → drop (i + 1) (set new i word) ≡ drop (i + 1) old
+rest_kept old new i word rest =
+    drop-set_of_lt (i + 1) new i word omega ∙ sym (drop-drop 1 i new) ∙ ap (drop 1) rest ∙ drop-drop 1 i old
+
+scaled : (w k : ℕ) (c : Bool) → w * cond c k 0 ≡ cond c (w * k) 0
+scaled w k true = refl
+scaled w k false = omega
+
+sum_step : (w new old other word x y before after : ℕ)
+    → word + after ≡ x + y + before
+    → new + w * before ≡ old + other
+    → new + w * word + w * after ≡ old + w * x + (other + w * y)
+sum_step w new old other word x y before after one known = omega only (ap (λ n. w * n) one, known)
+
+one_each : (w : ℕ) (c : Bool) → cond c w 0 ≡ w * cond c 1 0
+one_each w true = omega
+one_each w false = omega
+
+pub sums_on : (old new other : List ℕ) (i word : ℕ) (carry over : Bool) {x y : ℕ}
+    → get_elem? new i ≡ some x
+    → get_elem? other i ≡ some y
+    → word + cond over (2 ^ 64) 0 ≡ x + y + cond carry 1 0
+    → IsSumming old new other i carry
+    → IsSumming old (set new i word) other (i + 1) over
+sums_on old new other i word carry over {x} {y} at_x at_y one (same, _, rest, sum) =
+    let inside = at_bound new i at_x in
+    (length-set new i word ∙ same, omega (same, inside), rest_kept old new i word rest,
+      rw (value_written new i word inside, value_next old i (old_word old new i rest at_x), value_next other i at_y,
+          weight-suc i, sym (scaled (weight i) (2 ^ 64) over))
+        (sum_step (weight i) _ _ _ word x y (cond carry 1 0) (cond over (2 ^ 64) 0) one
+          (ap (λ n. value (take i new) + n) (sym (one_each (weight i) carry)) ∙ sum)))
+
+subtract_step : (w new old other word x y before after : ℕ)
+    → word + y + before ≡ x + after
+    → new + other ≡ old + w * before
+    → new + w * word + (other + w * y) ≡ old + w * x + w * after
+subtract_step w new old other word x y before after one known = omega only (ap (λ n. w * n) one, known)
+
+pub subtracts_on : (old new other : List ℕ) (i word : ℕ) (borrow under : Bool) {x y : ℕ}
+    → get_elem? new i ≡ some x
+    → get_elem? other i ≡ some y
+    → word + y + cond borrow 1 0 ≡ x + cond under (2 ^ 64) 0
+    → IsSubtracting old new other i borrow
+    → IsSubtracting old (set new i word) other (i + 1) under
+subtracts_on old new other i word borrow under {x} {y} at_x at_y one (same, _, rest, sum) =
+    let inside = at_bound new i at_x in
+    (length-set new i word ∙ same, omega (same, inside), rest_kept old new i word rest,
+      rw (value_written new i word inside, value_next old i (old_word old new i rest at_x), value_next other i at_y,
+          weight-suc i, sym (scaled (weight i) (2 ^ 64) under))
+        (subtract_step (weight i) _ _ _ word x y (cond borrow 1 0) (cond under (2 ^ 64) 0) one
+          (sum ∙ ap (λ n. value (take i old) + n) (one_each (weight i) borrow))))
+
+whole : (xs : List ℕ) (n : ℕ) → length xs ≡ n → take n xs ≡ xs
+whole xs n size = ap (λ k. take k xs) (sym size) ∙ take-length xs
+
+pub summed : (old new other : List ℕ) (i : ℕ) (carry : Bool)
+    → length old ≡ length other
+    → length new ≤ i
+    → IsSumming old new other i carry
+    → value new + cond carry (weight (length old)) 0 ≡ value old + value other
+summed old new other i carry size above (same, below, _, sum) =
+    let last : i ≡ length old = omega (above, same, below) in
+    let known = subst (λ n. value (take n new) + cond carry (weight n) 0 ≡ value (take n old) + value (take n other)) last sum in
+    rw (whole new (length old) same, whole old (length old) refl, whole other (length old) (sym size)) at known
+
+pub subtracted : (old new other : List ℕ) (i : ℕ) (borrow : Bool)
+    → length old ≡ length other
+    → length new ≤ i
+    → IsSubtracting old new other i borrow
+    → value new + value other ≡ value old + cond borrow (weight (length old)) 0
+subtracted old new other i borrow size above (same, below, _, sum) =
+    let last : i ≡ length old = omega (above, same, below) in
+    let known = subst (λ n. value (take n new) + value (take n other) ≡ value (take n old) + cond borrow (weight n) 0) last sum in
+    rw (whole new (length old) same, whole old (length old) refl, whole other (length old) (sym size)) at known
+
+-- One step down for `is_less`: what follows is the same from one place earlier on.
+pub same_down : (a b : List ℕ) (i : ℕ) {x y : ℕ}
+    → get_elem? a i ≡ some x
+    → get_elem? b i ≡ some y
+    → x ≡ y
+    → drop (i + 1) a ≡ drop (i + 1) b
+    → drop i a ≡ drop i b
+same_down a b i {x} {y} at_a at_b same rest =
+    drop_next a i at_a ∙ ap (λ w. w ∷ drop (i + 1) a) same ∙ ap (λ l. y ∷ l) rest ∙ sym (drop_next b i at_b)
+
+pub decided : (a b : List ℕ) (i : ℕ) {x y : ℕ}
+    → AreWords a
+    → AreWords b
+    → get_elem? a i ≡ some x
+    → get_elem? b i ≡ some y
+    → drop (i + 1) a ≡ drop (i + 1) b
+    → ¬ (x ≡ y)
+    → (ltb x y ≡ true) ↔ (value a < value b)
+decided a b i {x} {y} words_a words_b at_a at_b same apart =
+    let cases : (x < y) ⊎ (y < x) = grind only apart in
+    elim cases [
+      inl less ↦ (λ _. differ a b i words_a at_a at_b same less, λ _. grind only less)
+    | inr more ↦
+        let other = differ b a i words_b at_b at_a (sym same) more in
+        (λ is. absurd (grind only (is, more)), λ is. absurd (omega only (is, other)))
+    ]

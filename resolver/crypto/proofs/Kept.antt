@@ -1,0 +1,212 @@
+-- Numbers in kept form, and sums and differences modulo a number. Nothing here mentions the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.crypto.crate.proofs.Congruence use cancel, plus_same, times_same, weight_power
+from Rattle.crypto.crate.proofs.Reducing use set_value
+from Rattle.crypto.crate.proofs.Values use value-append, value-replicate, weight-suc
+from Rattle.crypto.specs.Modular use IsDivided, IsModulus, IsReduced, Keeps
+from Rattle.crypto.specs.Number use value, weight
+from native.List use get_elem?, length, length-replicate, length-set, replicate, set
+from native.Nat use add-mod_left, mod-eq_of_lt, mod-lt, mod-mod, pow-add
+from std.Bool use Bool, cond, false, true
+from std.List use List, ◌++◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub kept_reduced : (modulus kept : List ℕ) (x : ℕ) → 1 < value modulus → Keeps modulus x kept → IsReduced modulus kept
+kept_reduced modulus kept x above (size, is) =
+    (size, subst (λ n. n < value modulus) (sym is) (mod-lt (x * weight (length modulus)) (omega only above)))
+
+pub product_kept : (modulus a b result : List ℕ) (x y : ℕ)
+    → value modulus % 2 ≡ 1
+    → Keeps modulus x a
+    → Keeps modulus y b
+    → IsDivided modulus (value a * value b) result
+    → Keeps modulus (x * y) result
+product_kept modulus a b result x y odd (_, is_a) (_, is_b) ((size, small), known) =
+    let m = value modulus in
+    let w = weight (length modulus) in
+    let first : value a % m ≡ x * w % m = ap (λ n. n % m) is_a ∙ mod-mod (x * w) m in
+    let second : value b % m ≡ y * w % m = ap (λ n. n % m) is_b ∙ mod-mod (y * w) m in
+    let turned : x * w * (y * w) ≡ x * y * w * w = omega in
+    (size,
+      sym (mod-eq_of_lt small)
+      ∙ cancel m (value result) (x * y * w) (length modulus) odd
+          (known ∙ times_same m (value a) (value b) (x * w) (y * w) first second ∙ ap (λ n. n % m) turned))
+
+pub left_kept : (modulus kept result : List ℕ) (x : ℕ)
+    → value modulus % 2 ≡ 1
+    → Keeps modulus x kept
+    → IsDivided modulus (value kept) result
+    → value result ≡ x % value modulus
+left_kept modulus kept result x odd (_, is) ((_, small), known) =
+    let m = value modulus in
+    let w = weight (length modulus) in
+    sym (mod-eq_of_lt small)
+    ∙ cancel m (value result) x (length modulus) odd (known ∙ ap (λ n. n % m) is ∙ mod-mod (x * w) m)
+
+pub entered : (modulus number square result : List ℕ)
+    → value modulus % 2 ≡ 1
+    → Keeps modulus (weight (length modulus)) square
+    → IsDivided modulus (value number * value square) result
+    → Keeps modulus (value number) result
+entered modulus number square result odd (_, is) ((size, small), known) =
+    let m = value modulus in
+    let w = weight (length modulus) in
+    let second : value square % m ≡ w * w % m = ap (λ n. n % m) is ∙ mod-mod (w * w) m in
+    let turned : value number * (w * w) ≡ value number * w * w = omega in
+    (size,
+      sym (mod-eq_of_lt small)
+      ∙ cancel m (value result) (value number * w) (length modulus) odd
+          (known ∙ times_same m (value number) (value square) (value number) (w * w) refl second
+            ∙ ap (λ n. n % m) turned))
+
+pub zeros_after : (xs : List ℕ) (n : ℕ) → value (xs ++ replicate n 0) ≡ value xs
+zeros_after xs n =
+    value-append xs (replicate n 0) ∙ ap (λ v. value xs + weight (length xs) * v) (value-replicate n) ∙ omega
+
+pub weight_some : (n : ℕ) → 1 ≤ weight n
+weight_some zero = omega
+weight_some (suc n) =
+    let size : n + 1 ≡ suc n = omega in
+    subst (λ w. 1 ≤ w) (sym (weight-suc n) ∙ ap weight size) (omega only (weight_some n))
+
+pub below_product : (x m w : ℕ) → x < m → 1 ≤ w → x < m * w
+below_product x m w small some_weight =
+    let more : m * 1 ≤ m * w = grind only some_weight in
+    omega only (small, more)
+
+pub both_below : (a b m w : ℕ) → a < m → b < w → a * b < m * w
+both_below a b m w small_a small_b =
+    let first : (a + 1) * w ≤ m * w = grind only small_a in
+    let second : a * b ≤ a * w = grind only small_b in
+    omega only (first, second, small_b)
+
+-- ---- Sums and differences
+
+once_less : (m x : ℕ) → m ≤ x → x < 2 * m → x % m ≡ x - m
+once_less m x above below =
+    let split : x ≡ m + (x - m) = omega only above in
+    ap (λ n. n % m) split ∙ add-mod_left m (x - m) ∙ mod-eq_of_lt (omega only (above, below))
+
+pub once_over : (m w old new : ℕ) (borrow : Bool)
+    → m < w
+    → old + w < 2 * m
+    → new + m ≡ old + cond borrow w 0
+    → new ≡ (old + w) % m
+once_over m w old new true room small known =
+    let is : new ≡ old + w - m = omega only known in
+    is ∙ sym (once_less m (old + w) (omega only room) small)
+once_over m w old new false room small known = absurd (omega only (room, small, known))
+
+pub once_above : (m w old new : ℕ) (borrow : Bool)
+    → new < w
+    → old < 2 * m
+    → m ≤ old
+    → new + m ≡ old + cond borrow w 0
+    → new ≡ old % m
+once_above m w old new true room small above known = absurd (omega only (room, above, known))
+once_above m w old new false room small above known =
+    let is : new ≡ old - m = omega only known in
+    is ∙ sym (once_less m old above small)
+
+-- If a 1 was borrowed, adding the modulus gives it back.
+pub given_back_once : (m w a b rest sum : ℕ) (carry : Bool)
+    → a < m
+    → b < m
+    → m < w
+    → rest < w
+    → sum < w
+    → rest + b ≡ a + w
+    → sum + cond carry w 0 ≡ rest + m
+    → (sum < m) × ((sum + b) % m ≡ a)
+given_back_once m w a b rest sum false small_a small_b room rest_fits fits first second =
+    absurd (omega only (small_b, fits, first, second))
+given_back_once m w a b rest sum true small_a small_b room rest_fits fits first second =
+    let total : sum + b ≡ m + a = omega only (first, second) in
+    let below : a < b = omega only (rest_fits, first) in
+    (omega only (total, below), ap (λ n. n % m) total ∙ add-mod_left m a ∙ mod-eq_of_lt small_a)
+
+-- ---- The kept form of the weight itself
+
+even_weight : (n : ℕ) → weight (suc n) % 2 ≡ 0
+even_weight n =
+    let size : n + 1 ≡ suc n = omega in
+    let is : weight (suc n) ≡ 2 * (weight n * 2 ^ 63) = ap weight (sym size) ∙ weight-suc n ∙ omega in
+    omega only is
+
+starts_below : (n m : ℕ) → m % 2 ≡ 1 → 1 < m → weight n ≤ m → weight n < m
+starts_below zero m odd above low = above
+starts_below (suc n) m odd above low = omega only (odd, low, even_weight n)
+
+zero_there : (n i : ℕ) {x : ℕ} → get_elem? (replicate n 0) i ≡ some x → x ≡ 0
+unfolding replicate
+zero_there zero i at = absurd (cc only at)
+zero_there (suc n) zero at = cc only at
+zero_there (suc n) (suc i) at = zero_there n i at
+
+pub start_power : (modulus : List ℕ) {x : ℕ}
+    → IsModulus modulus
+    → get_elem? (replicate (length modulus) 0) (length modulus - 1) ≡ some x
+    → IsReduced modulus (set (replicate (length modulus) 0) (length modulus - 1) 1)
+      × (value (set (replicate (length modulus) 0) (length modulus - 1) 1)
+        ≡ weight (length modulus - 1) * 2 ^ 0 % value modulus)
+start_power modulus {x} (some_words, odd, above, high) at =
+    let n = length modulus in
+    let zeros = replicate n 0 in
+    let w = weight (n - 1) in
+    let set_is = set_value zeros (n - 1) 1 at in
+    let nothing = value-replicate n in
+    let is : value (set zeros (n - 1) 1) ≡ w = omega only (set_is, nothing, ap (λ v. w * v) (zero_there n (n - 1) at)) in
+    let below = starts_below (n - 1) (value modulus) odd above high in
+    let one : w ≡ w * 2 ^ 0 = omega in
+    ((length-set zeros (n - 1) 1 ∙ length-replicate n 0, subst (λ v. v < value modulus) (sym is) below),
+      is ∙ sym (mod-eq_of_lt below) ∙ ap (λ v. v % value modulus) one)
+
+pub doubled : (modulus power next : List ℕ) (i start : ℕ)
+    → value power ≡ start * 2 ^ i % value modulus
+    → value next ≡ (value power + value power) % value modulus
+    → value next ≡ start * 2 ^ (i + 1) % value modulus
+doubled modulus power next i start known is =
+    let m = value modulus in
+    let x = start * 2 ^ i in
+    let same : value power % m ≡ x % m = ap (λ n. n % m) known ∙ mod-mod x m in
+    let turned : x + x ≡ start * 2 ^ (i + 1) = omega only (ap (λ p. start * p) (pow-add 2 i 1)) in
+    is ∙ plus_same m (value power) (value power) x x same same ∙ ap (λ n. n % m) turned
+
+-- 64 doublings of the highest word's weight give the kept form of 1, and n more that of 2^n.
+pub doubled_enough : (modulus power : List ℕ)
+    → 0 < length modulus
+    → length power ≡ length modulus
+    → value power ≡ weight (length modulus - 1) * 2 ^ (64 + length modulus) % value modulus
+    → Keeps modulus (2 ^ (length modulus * 2 ^ 0)) power
+doubled_enough modulus power some_words size known =
+    let n = length modulus in
+    let last : n - 1 + 1 ≡ n = omega only some_words in
+    let top : weight n ≡ weight (n - 1) * 2 ^ 64 = ap weight (sym last) ∙ weight-suc (n - 1) in
+    let once : n * 2 ^ 0 ≡ n = omega in
+    let turned : weight (n - 1) * 2 ^ (64 + n) ≡ 2 ^ (n * 2 ^ 0) * weight n =
+      ap (λ p. weight (n - 1) * p) (pow-add 2 64 n)
+      ∙ omega only (ap (λ w. 2 ^ n * w) top)
+      ∙ ap (λ e. 2 ^ e * weight n) (sym once) in
+    (size, known ∙ ap (λ v. v % value modulus) turned)
+
+pub squared_once : (modulus power next : List ℕ) (i : ℕ)
+    → value modulus % 2 ≡ 1
+    → Keeps modulus (2 ^ (length modulus * 2 ^ i)) power
+    → IsDivided modulus (value power * value power) next
+    → Keeps modulus (2 ^ (length modulus * 2 ^ (i + 1))) next
+squared_once modulus power next i odd known step =
+    let n = length modulus in
+    let e = n * 2 ^ i in
+    let twice : e + e ≡ n * 2 ^ (i + 1) = omega only (ap (λ p. n * p) (pow-add 2 i 1)) in
+    subst (λ x. Keeps modulus x next) (sym (pow-add 2 e e) ∙ ap (λ k. 2 ^ k) twice)
+      (product_kept modulus power power next (2 ^ e) (2 ^ e) odd known known step)
+
+pub squared_enough : (modulus power : List ℕ)
+    → Keeps modulus (2 ^ (length modulus * 2 ^ 6)) power
+    → Keeps modulus (weight (length modulus)) power
+squared_enough modulus power known =
+    let n = length modulus in
+    let turned : n * 2 ^ 6 ≡ 64 * n = omega in
+    subst (λ x. Keeps modulus x power) (ap (λ e. 2 ^ e) turned ∙ sym (weight_power n)) known
