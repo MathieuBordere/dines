@@ -55,7 +55,7 @@ Also, however long a cache was used, whatever it finds was added under the same 
 
 **Tested:** `cachetest` compares random steps with a model in Go that was written from the rules, and has cases with fixed results for each rule except C6 and C7. In caches that are too small, it checks that whatever they give was added and is still valid. With `-speed`, it measures a cache of 8 MB: about 3 µs for adding an address and as much for finding one, on the computer where it was written.
 
-**Choices that the rules leave open,** for the owner to approve:
+**Choices that the rules leave open.** The owner approved them on 26 December 2026:
 
 - **Bogus data ranks below all other data, and failures come last.** So a failed validation never hides a valid answer, and the next valid answer replaces it.
 - **Bogus data lives by the TTLs of its records, from 1 second to 5 minutes,** and the end of its signature doesn't count. Otherwise data with an expired signature could never be remembered as failed.
