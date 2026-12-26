@@ -6,7 +6,7 @@ const A: u16 = 1;
 
 /// So many steps add one label each, and after `MOST_STEPS` the full name goes out (RFC 9156, section 2.3).
 const SINGLE_STEPS: u8 = 4;
-const MOST_STEPS: u8 = 10;
+pub const MOST_STEPS: u8 = 10;
 
 /// How many of the `total` labels to show next, to servers that were seen to have the last `known` ones in their zone.
 pub fn next_labels(total: usize, known: usize, steps: u8, minimise: bool) -> usize

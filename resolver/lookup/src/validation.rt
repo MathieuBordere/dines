@@ -1,0 +1,287 @@
+//! Decides what validation needs next. Nothing here has to be right for the labels to be true: those come from `trust`.
+
+use crate::reuse::{rebuilt, signer_of};
+use cache::{Label, Nature};
+use packet::{ending, is_same, is_within, labels, Name, Record};
+use trust::{is_free, judge_by, judge_free, judge_keys, Arrival, Budget, Cut, Heard, Judged, Rules, Vault, World, Zone};
+
+const SOA: u16 = 6;
+const DS: u16 = 43;
+const DNSKEY: u16 = 48;
+
+/// Choice O.
+const MOST_WALKED: usize = 20;
+
+#[keyed_by(World)]
+pub enum Verdict<W: World> {
+    Judged(Judged<W>),
+    /// These records are needed first. If `here`, the servers that gave the reply also know them.
+    Needs { name: Name, kind: u16, here: bool },
+    /// It should be secure, and isn't.
+    Bogus,
+}
+
+/// What was found about DS or DNSKEY records.
+#[derive(Drop)]
+#[keyed_by(World)]
+struct Known<W: World> {
+    name: Name,
+    kind: u16,
+    data: Judged<W>,
+}
+
+/// What one question learned so far.
+#[derive(Drop)]
+#[keyed_by(World)]
+pub struct Validation<W: World> {
+    budget: Budget,
+    zones: Vec<Zone<W>>,
+    cuts: Vec<Cut<W>>,
+    known: Vec<Known<W>>,
+}
+
+impl<W: World> Validation<W> {
+    pub fn new() -> Validation<W> {
+        Validation { budget: Budget::new(), zones: Vec::new(), cuts: Vec::new(), known: Vec::new() }
+    }
+
+    /// Finds the unsigned delegations at or above a name that are known already.
+    pub fn recall(&mut self, vault: &Vault<W>, now: u64, name: &Name) {
+        for count in 1..labels(name.bytes()).saturating_add(1) {
+            let above = ending(name, count);
+            if !self.has_cut(&above) {
+                if let Some(cut) = vault.cut(now, &above) {
+                    self.cuts.push(cut);
+                }
+            }
+        }
+    }
+
+    fn has_cut(&self, name: &Name) -> bool {
+        for i in 0..self.cuts.len() {
+            if is_same(self.cuts[i].name.bytes(), name.bytes()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Learns what was found about DS or DNSKEY records.
+    pub fn learn(&mut self, rules: &Rules<W>, name: Name, kind: u16, data: Judged<W>) {
+        if let Some(zone) = Zone::of(&data) {
+            self.zones.push(zone);
+        }
+        if let Some(cut) = Cut::of(&data, rules) {
+            self.cuts.push(cut);
+        }
+        self.known.push(Known { name, kind, data });
+    }
+
+    /// The label if nothing has to be asked for it.
+    pub fn judge_free(&self, rules: &Rules<W>, name: &Name, kind: u16, heard: &Heard) -> Option<Judged<W>> {
+        judge_free(rules, &self.cuts, name, kind, heard)
+    }
+
+    /// `zone` is that of the servers.
+    pub fn judge(
+        &mut self,
+        rules: &Rules<W>,
+        arrival: &Arrival<W>,
+        vault: &mut Vault<W>,
+        zone: &Name,
+        name: &Name,
+        kind: u16,
+        heard: &Heard,
+    ) -> Verdict<W> {
+        if let Some(judged) = self.judge_free(rules, name, kind, heard) {
+            return Verdict::Judged(judged);
+        }
+        if let (DNSKEY, Nature::Records) = (kind, heard.nature) {
+            return self.judge_keys(rules, arrival, name, heard);
+        }
+        match signer(rules, name, kind, heard) {
+            Some(signer) => self.judge_signed(rules, arrival, vault, &signer, name, kind, heard),
+            None => self.walk(rules, zone, name, kind, heard),
+        }
+    }
+
+    fn judge_keys(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, name: &Name, heard: &Heard) -> Verdict<W> {
+        let at = self.find(name, DS);
+        if at.is_none() && !dnssec::has_anchor(rules.settings(), name.bytes()) {
+            return Verdict::Needs { name: name.copy(), kind: DS, here: false };
+        }
+        let delegation = match at {
+            Some(at) => Some(&self.known[at].data),
+            None => None,
+        };
+        match judge_keys(&mut self.budget, rules, arrival, delegation, name, heard) {
+            Some(judged) => Verdict::Judged(judged),
+            None => Verdict::Bogus,
+        }
+    }
+
+    /// Choice N.
+    fn judge_signed(
+        &mut self,
+        rules: &Rules<W>,
+        arrival: &Arrival<W>,
+        vault: &mut Vault<W>,
+        signer: &Name,
+        name: &Name,
+        kind: u16,
+        heard: &Heard,
+    ) -> Verdict<W> {
+        let Some(at) = self.find_zone(signer) else {
+            if self.find(signer, DNSKEY).is_some() {
+                return Verdict::Bogus;
+            }
+            return Verdict::Needs { name: signer.copy(), kind: DNSKEY, here: false };
+        };
+        let (judged, cut) = judge_by(&mut self.budget, rules, arrival, &self.zones[at], name, kind, heard);
+        if let Some(cut) = cut {
+            vault.add_cut(arrival.now(), &cut, &heard.proofs);
+            self.cuts.push(cut);
+        }
+        match judged {
+            Some(judged) => Verdict::Judged(judged),
+            None => Verdict::Bogus,
+        }
+    }
+
+    /// Choice U: an answer from proofs in the cache.
+    pub fn reuse(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, vault: &mut Vault<W>, name: &Name, kind: u16) -> Option<Judged<W>> {
+        if is_free(rules, &self.cuts, name, kind) {
+            return None;
+        }
+        let zone = self.closest_zone(rules, arrival, vault, name, kind)?;
+        let (its_kind, heard) = rebuilt(vault, self.budget.hashes(), rules.settings(), arrival.now(), &zone, name, kind)?;
+        let Verdict::Judged(judged) = self.judge_signed(rules, arrival, vault, &zone, name, its_kind, &heard) else {
+            return None;
+        };
+        // An opt-out gap must not serve for this (D15).
+        let Label::Secure = judged.label else {
+            return None;
+        };
+        Some(judged)
+    }
+
+    /// The deepest zone that may speak for this and whose keys are in the cache.
+    fn closest_zone(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, vault: &Vault<W>, name: &Name, kind: u16) -> Option<Name> {
+        let mut count = labels(name.bytes());
+        for _ in 0..count.saturating_add(1) {
+            let above = ending(name, count);
+            if rules.settings().may_speak(above.bytes(), name.bytes(), kind) {
+                if self.find_zone(&above).is_some() {
+                    return Some(above);
+                }
+                if let Some(data) = vault.answer(arrival.now(), DNSKEY, &above, false) {
+                    if let Some(zone) = Zone::of(&data) {
+                        self.zones.push(zone);
+                        return Some(above);
+                    }
+                }
+            }
+            count = count.saturating_sub(1);
+        }
+        None
+    }
+
+    /// Choice O: looks for the unsigned delegation above data without signatures.
+    fn walk(&mut self, rules: &Rules<W>, zone: &Name, name: &Name, kind: u16, heard: &Heard) -> Verdict<W> {
+        let anchor = rules.settings().closest_anchor(name.bytes(), kind).unwrap_or(0);
+        let above = labels(zone.bytes());
+        let base = above.max(anchor);
+        if above > anchor {
+            // The servers' zone may be unsigned itself.
+            match self.find(zone, DS) {
+                None => return Verdict::Needs { name: zone.copy(), kind: DS, here: false },
+                Some(at) if !is_secure(&self.known[at].data) => return Verdict::Bogus,
+                _ => {}
+            }
+        }
+        let total = labels(name.bytes());
+        let last = if kind == DS { total.saturating_sub(1) } else { total };
+        if let Some(hint) = start_of(&heard.proofs) {
+            let count = labels(hint.bytes());
+            if count > base && count <= last && is_within(name.bytes(), hint.bytes()) && self.find(&hint, DS).is_none() {
+                return Verdict::Needs { name: hint, kind: DS, here: true };
+            }
+        }
+        for count in base..last.min(base.saturating_add(MOST_WALKED)) {
+            let next = ending(name, count + 1);
+            match self.find(&next, DS) {
+                None => return Verdict::Needs { name: next, kind: DS, here: true },
+                // Then nothing below it exists either.
+                Some(at) if is_missing(&self.known[at].data) => return Verdict::Bogus,
+                _ => {}
+            }
+        }
+        Verdict::Bogus
+    }
+
+    fn find(&self, name: &Name, kind: u16) -> Option<usize>
+        ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length self.now.known ] }
+    {
+        for i in 0..self.known.len() {
+            if self.known[i].kind == kind && is_same(self.known[i].name.bytes(), name.bytes()) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn find_zone(&self, name: &Name) -> Option<usize>
+        ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length self.now.zones ] }
+    {
+        for i in 0..self.zones.len() {
+            if is_same(self.zones[i].name.bytes(), name.bytes()) {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
+fn is_secure<W: World>(data: &Judged<W>) -> bool {
+    match (data.label, data.nature) {
+        (Label::Secure, Nature::Records) => true,
+        _ => false,
+    }
+}
+
+fn is_missing<W: World>(data: &Judged<W>) -> bool {
+    match (data.label, data.nature) {
+        (Label::Secure, Nature::MissingName) => true,
+        _ => false,
+    }
+}
+
+/// The deepest zone that signed any of this and may speak for it.
+fn signer<W: World>(rules: &Rules<W>, name: &Name, kind: u16, heard: &Heard) -> Option<Name> {
+    let records = match heard.nature {
+        Nature::Records => &heard.records,
+        _ => &heard.proofs,
+    };
+    let mut best: Option<Name> = None;
+    for record in records {
+        if let Some(signer) = signer_of(record) {
+            let is_deeper = match &best {
+                Some(other) => labels(signer.bytes()) > labels(other.bytes()),
+                None => true,
+            };
+            if is_deeper && rules.settings().may_speak(signer.bytes(), name.bytes(), kind) {
+                best = Some(signer);
+            }
+        }
+    }
+    best
+}
+
+fn start_of(records: &[Record]) -> Option<Name> {
+    for record in records {
+        if record.kind == SOA {
+            return Some(record.owner.copy());
+        }
+    }
+    None
+}

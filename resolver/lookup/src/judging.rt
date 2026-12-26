@@ -1,0 +1,203 @@
+//! Decides whether a question may use what was said, and what it needs for that first.
+
+use crate::descent::{Descent, Pending, Role};
+use crate::question::{Memory, Question, Settings, Step, Turn, FAILURE_LIFE};
+use crate::reuse::keep;
+use crate::steps::MOST_STEPS as ALL_STEPS;
+use crate::validation::Verdict;
+use cache::{Label, Nature};
+use packet::{is_same, Name, Record};
+use trust::{copies, only, Heard, Judged, Vault, World};
+
+const A: u16 = 1;
+const DS: u16 = 43;
+/// DS and DNSKEY sets that one question may need.
+const MOST_GOALS: usize = 60;
+/// Choice P.
+const MOST_BOGUS: u8 = 3;
+
+impl<W: World> Question<W> {
+    /// Finds out whether a reply for the whole name may be used, and how sure it is.
+    pub fn judge(&mut self, top: Descent, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        let mut top = top;
+        let Some(pending) = top.pending.take() else {
+            self.stack.push(top);
+            return Step::Again;
+        };
+        // What follows is another exchange.
+        self.permitted = false;
+        let verdict = if self.asked.checking_disabled {
+            Verdict::Judged(unchecked(&top.name, pending.kind, &pending.heard))
+        } else {
+            self.verdict(&top, &pending, settings, &mut memory.vault)
+        };
+        match verdict {
+            Verdict::Judged(data) => {
+                let arrived = self.asked.arrived;
+                memory.vault.add(arrived, &data);
+                if let Label::Secure = data.label {
+                    keep(&mut memory.vault, arrived, &data);
+                }
+                if let Some(name) = &pending.between {
+                    if let Some(more) = self.validation.judge_free(&settings.rules, name, A, &pending.heard) {
+                        memory.vault.add(arrived, &more);
+                    }
+                }
+                self.finish(top, data.fresh(arrived), settings)
+            }
+            Verdict::Needs { name, kind, here } => {
+                if self.goals >= MOST_GOALS || self.is_goal(&name, kind) {
+                    return self.refuse(top, pending, turn, memory);
+                }
+                self.goals += 1;
+                let mut next = Descent::new(name, kind, Role::Evidence);
+                if here {
+                    next = next.at_servers_of(&top);
+                }
+                top.pending = Some(pending);
+                self.stack.push(top);
+                self.stack.push(next);
+                Step::Again
+            }
+            Verdict::Bogus => self.refuse(top, pending, turn, memory),
+        }
+    }
+
+    fn verdict(&mut self, top: &Descent, pending: &Pending, settings: &Settings<W>, vault: &mut Vault<W>) -> Verdict<W>
+        ensures same { specs.Same self.old self.new }
+    {
+        let rules = &settings.rules;
+        if let Role::Server = top.role {
+            return Verdict::Judged(match self.validation.judge_free(rules, &top.name, pending.kind, &pending.heard) {
+                Some(data) => data,
+                None => unchecked(&top.name, pending.kind, &pending.heard),
+            });
+        }
+        self.validation.judge(rules, &self.arrival, vault, &top.zone, &top.name, pending.kind, &pending.heard)
+    }
+
+    fn is_goal(&self, name: &Name, kind: u16) -> bool {
+        for one in &self.stack {
+            if let Role::Evidence = one.role {
+                if one.kind == kind && is_same(one.name.bytes(), name.bytes()) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Goes on after a bogus reply: with another server, or with the full name.
+    fn refuse(&mut self, top: Descent, pending: Pending, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        let mut top = top;
+        if pending.between.is_some() {
+            // It may only say too little about the full name.
+            top.steps = ALL_STEPS;
+            top.exchange = None;
+            self.stack.push(top);
+            return Step::Again;
+        }
+        if let Some(server) = pending.server {
+            if server < top.servers.len() {
+                top.servers[server].out = true;
+            }
+            top.rejected = Some(pending);
+            top.bogus = top.bogus.saturating_add(1);
+            if top.bogus >= MOST_BOGUS {
+                return self.abandon(top, true, turn, memory);
+            }
+        }
+        self.stack.push(top);
+        Step::Again
+    }
+
+    /// Ends the question, because something is bogus or can't be judged. Clients that don't want validation may still
+    /// get what arrived.
+    pub fn abandon(&mut self, top: Descent, is_bogus: bool, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+        ensures ends { specs.HasEnded result }
+    {
+        self.stack.push(top);
+        for i in 0..self.stack.len() {
+            let one = &self.stack[i];
+            let last = if one.pending.is_some() { &one.pending } else { &one.rejected };
+            if let Some(last) = last {
+                if is_bogus {
+                    memory.vault.add(self.asked.arrived, &bogus(&one.name, last.kind, &last.heard));
+                } else {
+                    memory.vault.add(self.asked.arrived, &unchecked(&one.name, last.kind, &last.heard));
+                    memory.vault.add_failure(turn.moment.calendar, one.kind, &one.name, FAILURE_LIFE);
+                }
+            }
+        }
+        self.fail()
+    }
+
+    /// Whether these records were looked for in vain a short time ago.
+    pub fn is_hopeless(&self, top: &Descent, vault: &Vault<W>) -> bool {
+        match vault.answer(self.asked.arrived, top.kind, &top.name, false) {
+            Some(data) => is_failure(&data),
+            None => false,
+        }
+    }
+}
+
+pub fn missing(nature: Nature, proofs: Vec<Record>) -> Heard {
+    Heard { nature, records: Vec::new(), proofs }
+}
+
+pub fn unchecked<W: World>(name: &Name, kind: u16, heard: &Heard) -> Judged<W> {
+    Judged::unchecked(name.copy(), kind, heard.nature, copies(&heard.records), copies(&heard.proofs))
+}
+
+fn bogus<W: World>(name: &Name, kind: u16, heard: &Heard) -> Judged<W> {
+    Judged::bogus(name.copy(), kind, heard.nature, copies(&heard.records), copies(&heard.proofs))
+}
+
+pub fn is_failure<W: World>(data: &Judged<W>) -> bool {
+    match data.nature {
+        Nature::Failure => true,
+        _ => false,
+    }
+}
+
+pub fn has_records<W: World>(data: &Judged<W>) -> bool {
+    match data.nature {
+        Nature::Records => true,
+        _ => false,
+    }
+}
+
+pub fn is_secure<W: World>(data: &Judged<W>) -> bool {
+    match data.label {
+        Label::Secure => has_records(data),
+        _ => false,
+    }
+}
+
+/// Judges data from the cache again, because its label alone doesn't say why it is so.
+pub fn offer<W: World>(top: &mut Descent, data: Judged<W>) {
+    if !top.tried && !is_failure(&data) {
+        top.tried = true;
+        let heard = Heard { nature: data.nature, records: copies(&data.answers), proofs: copies(&data.authority) };
+        top.pending = Some(Pending { kind: top.kind, heard, server: None, between: None });
+    }
+}
+
+/// Judges what the zone above said about DS records with its referral.
+pub fn offer_proofs(top: &mut Descent, records: Vec<Record>) {
+    if top.tried {
+        return;
+    }
+    top.tried = true;
+    let heard = if only(DS, &records).is_empty() {
+        missing(Nature::MissingType, records)
+    } else {
+        Heard { nature: Nature::Records, records, proofs: Vec::new() }
+    };
+    top.pending = Some(Pending { kind: DS, heard, server: None, between: None });
+}

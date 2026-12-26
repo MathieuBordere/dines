@@ -7,7 +7,9 @@ package lookuptest
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +19,13 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/MathieuBordere/dines/internal/dnstest"
 )
@@ -46,7 +53,9 @@ type shell struct {
 	sockets map[uint64]context.CancelFunc
 	timer   *time.Timer
 	most    int // The most sockets that were open at once.
-	faults  []error
+	// What the program needed, in real time: for all events, and for the costliest.
+	busy, worst time.Duration
+	faults      []error
 }
 
 func start(show string, config dnstest.ScenarioConfig, n network) (*shell, error) {
@@ -66,8 +75,13 @@ func start(show string, config dnstest.ScenarioConfig, n network) (*shell, error
 	if size == 0 {
 		size = 16 << 20
 	}
-	first := []byte{bit(!config.NoPrivate), bit(!config.NoIPv4), bit(!config.NoIPv6), bit(!config.NoMinimisation)}
+	first := []byte{bit(!config.NoPrivate), bit(!config.NoIPv4), bit(!config.NoIPv6), bit(!config.NoMinimisation), bit(config.SHA1Signatures)}
 	first = binary.BigEndian.AppendUint64(first, size)
+	trust, err := trusted(config)
+	if err != nil {
+		return nil, err
+	}
+	first = part(first, trust)
 	for _, root := range config.RootServers {
 		first = part(first, root.AsSlice())
 	}
@@ -75,6 +89,64 @@ func start(show string, config dnstest.ScenarioConfig, n network) (*shell, error
 	s.started = time.Now().Add(-time.Duration(rand.IntN(1e9)) * time.Millisecond)
 	_, err = s.in.Write(part(nil, first))
 	return s, err
+}
+
+// trusted packs the trust anchors as answers, and the insecure domains as
+// questions.
+func trusted(config dnstest.ScenarioConfig) ([]byte, error) {
+	m := &dnstest.Msg{}
+	for _, text := range config.InsecureDomains {
+		name, err := dnstest.ParseName(text)
+		if err != nil {
+			return nil, err
+		}
+		m.Question = append(m.Question, dnstest.Question{Name: name, Type: dnstest.TypeDS, Class: 1})
+	}
+	for _, text := range config.TrustAnchors {
+		anchor, err := parseAnchor(text)
+		if err != nil {
+			return nil, fmt.Errorf("trust anchor %q: %w", text, err)
+		}
+		m.Answer = append(m.Answer, anchor)
+	}
+	return m.Pack(), nil
+}
+
+// parseAnchor reads a DS or DNSKEY record. Both have three numbers, and then
+// data in hex or base64.
+func parseAnchor(text string) (rr dnstest.RR, err error) {
+	f := strings.Fields(strings.NewReplacer("(", " ", ")", " ").Replace(text))
+	kind := slices.IndexFunc(f, func(s string) bool { return s == "DS" || s == "DNSKEY" })
+	if kind < 1 || len(f) < kind+5 {
+		return rr, errors.New("not a DS or DNSKEY record")
+	}
+	if rr.Name, err = dnstest.ParseName(f[0]); err != nil {
+		return rr, err
+	}
+	rr.Type, rr.Class = dnstest.TypeDNSKEY, 1
+	decode := base64.StdEncoding.DecodeString
+	numbers := []int{16, 8, 8}
+	if f[kind] == "DS" {
+		rr.Type, decode = dnstest.TypeDS, hex.DecodeString
+	}
+	for i, bits := range numbers {
+		text := f[kind+1+i]
+		if text == "RSASHA1" {
+			text = "5"
+		}
+		n, err := strconv.ParseUint(text, 10, bits)
+		if err != nil {
+			return rr, err
+		}
+		if bits == 16 {
+			rr.Data = binary.BigEndian.AppendUint16(rr.Data, uint16(n))
+		} else {
+			rr.Data = append(rr.Data, byte(n))
+		}
+	}
+	data, err := decode(strings.Join(f[kind+4:], ""))
+	rr.Data = append(rr.Data, data...)
+	return rr, err
 }
 
 func (s *shell) stop() error {
@@ -119,7 +191,7 @@ func (s *shell) resolve(ctx context.Context, query []byte) []byte {
 	select {
 	case m := <-answer:
 		m.ID, m.Question = q.ID, q.Question
-		m.Flags = dnstest.FlagQR | dnstest.FlagRA | q.Flags&(dnstest.FlagRD|dnstest.FlagCD)
+		m.Flags = dnstest.FlagQR | dnstest.FlagRA | q.Flags&(dnstest.FlagRD|dnstest.FlagCD) | authentic(m, q)
 		if q.EDNS != nil {
 			m.EDNS = &dnstest.EDNS{Size: 1232, DO: q.EDNS.DO}
 		}
@@ -130,6 +202,14 @@ func (s *shell) resolve(ctx context.Context, query []byte) []byte {
 	case <-ctx.Done():
 		return nil
 	}
+}
+
+// authentic gives the AD flag, if the client wants to know (D13).
+func authentic(m, q *dnstest.Msg) uint16 {
+	if q.Flags&dnstest.FlagAD != 0 || q.EDNS != nil && q.EDNS.DO {
+		return m.Flags & dnstest.FlagAD
+	}
+	return 0
 }
 
 func withoutProofs(all []dnstest.RR, q *dnstest.Msg) []dnstest.RR {
@@ -152,6 +232,15 @@ func (s *shell) later(letter byte, rest []byte) {
 	s.event(letter, rest)
 }
 
+// clock is a real clock. That of the time package is simulated in tests.
+func clock() time.Duration {
+	var now syscall.Timespec
+	if _, _, e := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, 1, uintptr(unsafe.Pointer(&now)), 0); e != 0 {
+		panic(e)
+	}
+	return time.Duration(now.Nano())
+}
+
 // event tells the program about one event and does what it answers. The caller
 // holds the lock.
 func (s *shell) event(letter byte, rest []byte) {
@@ -162,6 +251,7 @@ func (s *shell) event(letter byte, rest []byte) {
 	b = binary.BigEndian.AppendUint64(b, uint64(time.Since(s.started).Milliseconds()))
 	b = binary.BigEndian.AppendUint64(b, uint64(time.Now().Unix()))
 	b = binary.BigEndian.AppendUint64(b, rand.Uint64())
+	began := clock()
 	if _, err := s.in.Write(part(nil, append(b, rest...))); err != nil {
 		s.fault(err)
 		return
@@ -176,6 +266,9 @@ func (s *shell) event(letter byte, rest []byte) {
 		s.fault(fmt.Errorf("lookupshow stopped: %w", err))
 		return
 	}
+	took := clock() - began
+	s.busy += took
+	s.worst = max(s.worst, took)
 	s.act(&reader{reply})
 }
 

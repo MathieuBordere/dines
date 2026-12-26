@@ -1,14 +1,39 @@
 //! The way down from a zone to the servers that know one name.
 
 use crate::servers::{add_addresses, unknown_servers, Server};
-use crate::steps::Exchange;
+use crate::steps::{Exchange, MOST_STEPS};
 use packet::{is_same, labels, Name, Record};
 use resolve::Reach;
+use trust::Heard;
+
+/// What a descent is for.
+#[derive(Clone, Copy)]
+pub enum Role {
+    /// The client's question, or the target of an alias.
+    Main,
+    /// The address of a server. Nobody has to vouch for it.
+    Server,
+    /// DS or DNSKEY records, to judge other data.
+    Evidence,
+}
+
+/// A reply that isn't judged yet, for the whole name.
+#[derive(Drop)]
+pub struct Pending {
+    /// CNAME if it is an alias.
+    pub kind: u16,
+    pub heard: Heard,
+    /// The place of the server that said it. `None` if it comes from the cache.
+    pub server: Option<usize>,
+    /// It was said of a name in between, that this doesn't exist.
+    pub between: Option<Name>,
+}
 
 #[derive(Drop)]
 pub struct Descent {
     pub name: Name,
     pub kind: u16,
+    pub role: Role,
     /// What the servers are known to be responsible for.
     pub zone: Name,
     /// Whether `zone` and its servers are filled in.
@@ -28,14 +53,23 @@ pub struct Descent {
     pub glue: Vec<Record>,
     /// What the servers of this zone are asked now.
     pub exchange: Option<Exchange>,
+    /// The servers are given, so the way down is skipped.
+    pub direct: bool,
+    /// What the cache has to offer without a verdict was tried.
+    pub tried: bool,
+    pub pending: Option<Pending>,
+    /// Choice P: so many replies of this exchange were bogus, and this is the last one.
+    pub bogus: u8,
+    pub rejected: Option<Pending>,
 }
 
 impl Descent {
-    pub fn new(name: Name, kind: u16) -> Descent {
+    pub fn new(name: Name, kind: u16, role: Role) -> Descent {
         let zone = name.copy();
         Descent {
             name,
             kind,
+            role,
             zone,
             ready: false,
             servers: Vec::new(),
@@ -47,7 +81,28 @@ impl Descent {
             retried: false,
             glue: Vec::new(),
             exchange: None,
+            direct: false,
+            tried: false,
+            pending: None,
+            bogus: 0,
+            rejected: None,
         }
+    }
+
+    /// Asks the servers of another descent for the whole name.
+    pub fn at_servers_of(mut self, other: &Descent) -> Descent {
+        for server in &other.servers {
+            if !server.out {
+                let mut copy = Server::new(server.address, server.spare);
+                copy.plain = server.plain;
+                self.servers.push(copy);
+            }
+        }
+        self.zone = other.zone.copy();
+        self.known = other.known;
+        self.steps = MOST_STEPS;
+        self.direct = true;
+        self
     }
 
     /// Goes on with the servers of this zone.
@@ -80,5 +135,10 @@ impl Descent {
         self.zone = root;
         self.ready = true;
         self.exchange = None;
+    }
+
+    /// Adds servers that get their turn a round later.
+    pub fn add_spares(&mut self, addresses: &[Record], reach: &Reach) {
+        add_addresses(addresses, reach, true, &mut self.servers);
     }
 }

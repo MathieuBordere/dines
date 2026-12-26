@@ -1,0 +1,61 @@
+//! What the resolver notes for itself in the cache, and where a way down begins.
+
+use crate::descent::Descent;
+use crate::question::Settings;
+use packet::{ending, is_same, labels, new_record, Name, Record};
+use trust::{Vault, World};
+
+const NS: u16 = 2;
+
+/// Sorts of notes. The first one tells that all servers of a zone failed.
+pub const ALL_FAILED: u16 = 0;
+/// The servers of a zone answered for this name, so no other zone starts there.
+pub const SAME_ZONE: u16 = 1;
+/// What the zone above said about the DS records of a zone, with its referral. Nobody checked it.
+pub const EVIDENCE: u16 = 2;
+
+pub fn note<W: World>(sort: u16, name: &Name, zone: &Name, seconds: u32, calendar: u64, vault: &mut Vault<W>) {
+    if let Some(record) = new_record(zone.copy(), NS, seconds, &[0]) {
+        let mut records = Vec::new();
+        records.push(record);
+        vault.add_note(calendar, sort, name, records);
+    }
+}
+
+/// Whether there is such a note about this very zone, and not about one above or below it.
+pub fn is_noted<W: World>(sort: u16, name: &Name, zone: &Name, calendar: u64, vault: &Vault<W>) -> bool {
+    let Some(item) = vault.note(calendar, sort, name) else {
+        return false;
+    };
+    match item.answers.first() {
+        Some(record) => is_same(record.owner.bytes(), zone.bytes()),
+        None => false,
+    }
+}
+
+/// Looks for a zone above this server that has an address for it.
+pub fn find_glue<W: World>(top: &mut Descent, arrived: u64, vault: &Vault<W>) {
+    let mut from = top.name.copy();
+    for _ in 0..labels(top.name.bytes()) {
+        let Some((above, item)) = vault.referral(arrived, &from) else {
+            return;
+        };
+        top.keep_glue(&item.authority);
+        let count = labels(from.bytes());
+        if !top.glue.is_empty() || above >= count {
+            return;
+        }
+        from = ending(&from, count - above).above();
+    }
+}
+
+pub fn enter_closest<W: World>(top: &mut Descent, from: &Name, arrived: u64, settings: &Settings<W>, vault: &Vault<W>) {
+    if let Some((above, item)) = vault.referral(arrived, from) {
+        let count = labels(from.bytes());
+        let zone = ending(from, if above <= count { count - above } else { 0 });
+        top.enter(zone, &item.answers, &item.authority, &settings.reach);
+    } else {
+        let root = ending(from, 0);
+        top.enter_root(root, &settings.reach);
+    }
+}

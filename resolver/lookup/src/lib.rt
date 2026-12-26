@@ -5,14 +5,21 @@
 #![total]
 
 mod descent;
+mod ending;
+mod judging;
 mod log;
+mod notes;
+mod planning;
 mod query;
 mod question;
 mod records;
+mod replies;
+mod reuse;
 mod servers;
 mod steps;
 mod table;
+mod validation;
 
-pub use question::{End, Finished, Found, Moment, Settings};
+pub use question::{Finished, Moment, Settings};
 pub use query::{Origin, Query};
 pub use table::{Actions, Table};

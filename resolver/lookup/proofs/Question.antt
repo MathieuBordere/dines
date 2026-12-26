@@ -2,6 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Question {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.lookup.crate.needs {𝓁} as needs
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.lookup.specs.Queries use HasAt
 from Rattle.lookup.types use servers-Server as Server
@@ -23,15 +25,15 @@ inside {servers} found is same =
     within (_ ∷ _) {at = zero} _ = omega
     within (_ ∷ others) {at = suc at} has = omega (within others has)
 
-pub question-impl-Question-next_server-in_bounds-value : needs.question-impl-Question-next_server-in_bounds-value-goal
-question-impl-Question-next_server-in_bounds-value known =
+pub planning-impl-Question-W-next_server-in_bounds-value : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.planning-impl-Question-W-next_server-in_bounds-value-goal
+planning-impl-Question-W-next_server-in_bounds-value W known =
     inside known.choose-chosen.ensures.value known.in-Some.is (known.deref-in-Some.ensures.value ∙ sym known.deref.ensures.value)
 
-pub question-impl-Question-next_server-in_bounds-value-2 : needs.question-impl-Question-next_server-in_bounds-value-2-goal
-question-impl-Question-next_server-in_bounds-value-2 known =
+pub planning-impl-Question-W-next_server-in_bounds-value-2 : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.planning-impl-Question-W-next_server-in_bounds-value-2-goal
+planning-impl-Question-W-next_server-in_bounds-value-2 W known =
     inside known.choose-chosen.ensures.value known.in-Some-chosen.is (known.deref_mut.ensures.before ∙ sym known.deref.ensures.value)
 
-pub question-impl-Question-next_server-send-requires : needs.question-impl-Question-next_server-send-requires-goal
-question-impl-Question-next_server-send-requires known =
+pub planning-impl-Question-W-next_server-send-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.planning-impl-Question-W-next_server-send-requires-goal
+planning-impl-Question-W-next_server-send-requires W known =
     let before = inside known.choose-chosen.ensures.value known.in-Some-chosen.is (known.deref_mut.ensures.before ∙ sym known.deref.ensures.value) in
     omega (before, known.deref_mut.range-last_length, ap length known.deref_mut.ensures.after)

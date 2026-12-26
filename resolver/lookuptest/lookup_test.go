@@ -18,8 +18,7 @@ import (
 
 var show = flag.String("show", "", "the program lookupshow")
 
-// recorder collects what a case complains about. Nothing is validated yet, so
-// it can't complain that an answer isn't authenticated.
+// recorder collects what a case complains about.
 type recorder struct {
 	testing.TB
 	errs []string
@@ -28,10 +27,7 @@ type recorder struct {
 var errFatal = errors.New("fatal")
 
 func (r *recorder) Errorf(format string, args ...any) {
-	text := fmt.Sprintf(format, args...)
-	if !strings.Contains(text, "authenticated") {
-		r.errs = append(r.errs, text)
-	}
+	r.errs = append(r.errs, fmt.Sprintf(format, args...))
 }
 
 func (r *recorder) Fatalf(format string, args ...any) {
@@ -56,7 +52,7 @@ func path(t *testing.T) string {
 // that is meant to be out of reach.
 func judge(t *testing.T, errs []string) {
 	_, name, _ := strings.Cut(t.Name(), "/")
-	later := slices.Contains(needValidation, name) || slices.Contains(needProgram, name)
+	later := slices.Contains(needReports, name) || slices.Contains(needProgram, name)
 	if later && len(errs) == 0 {
 		t.Error("this passes, so it doesn't belong on the list of those that can't")
 	}
@@ -125,11 +121,6 @@ func TestScenarios(t *testing.T) {
 			scenario, err := dnstest.ParseScenario(f)
 			if err != nil {
 				t.Fatal(err)
-			}
-			for _, step := range scenario.Steps {
-				if step.Kind == dnstest.StepCheckAnswer {
-					step.Entry.Msg.Flags &^= dnstest.FlagAD
-				}
 			}
 			synctest.Test(t, func(t *testing.T) {
 				if !scenario.Config.Start.IsZero() {

@@ -1,0 +1,172 @@
+//! What a reply to a question changes.
+
+use crate::descent::{Descent, Pending};
+use crate::judging::{missing, unchecked};
+use crate::notes::{note, EVIDENCE, SAME_ZONE};
+use crate::query::{reply_to, Open, Origin};
+use crate::question::{Memory, Question, Settings, Step, Turn};
+use crate::records::names_outside;
+use cache::Nature;
+use packet::{Message, Name};
+use resolve::{code, said, Address, Said};
+use trust::{Heard, Vault, World};
+
+const CNAME: u16 = 5;
+/// How long to believe that a name lies in a zone, in seconds. If it changes, the servers just see one label more.
+const SAME_ZONE_LIFE: u32 = 3_600;
+const FORMAT_ERROR: u32 = 1;
+const MOST_REFERRALS: u8 = 20;
+
+impl<W: World> Question<W> {
+    /// A packet arrived. If it isn't the reply, the query stays open.
+    pub fn hear(&mut self, origin: &Origin, packet: &[u8], settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+        ensures strange { specs.IsStrange self.old origin.now packet.now → (self.new ≡ self.old) × (result ≡ types.Wait) × (memory.new ≡ memory.old) }
+    {
+        let Some(at) = self.open_at(origin.token) else {
+            return Step::Wait;
+        };
+        let open = self.queries[at];
+        let reply = match self.asks() {
+            Some((name, kind)) => reply_to(&open, &name, kind, origin, packet),
+            None => None,
+        };
+        let Some(reply) = reply else {
+            if open.tcp {
+                return self.broken(origin.token, settings, turn, memory);
+            }
+            return Step::Wait;
+        };
+        let Some(top) = self.stack.pop() else {
+            return self.fail();
+        };
+        self.use_reply(top, open, reply, settings, turn, memory)
+    }
+
+    pub fn use_reply(&mut self, top: Descent, open: Open, reply: Message, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    {
+        let mut top = top;
+        let Some(server) = server_at(&top, open.address) else {
+            self.stack.push(top);
+            return Step::Wait;
+        };
+        if reply.flags / 512 % 2 == 1 {
+            // Truncated.
+            if !open.tcp {
+                self.close_token(open.token);
+                return self.or_work(top, server, true, settings, turn, memory);
+            }
+            return self.useless(top, server, open.token, settings, turn, memory);
+        }
+        if code(&reply) == FORMAT_ERROR && !top.servers[server].plain {
+            top.servers[server].plain = true;
+            self.close_token(open.token);
+            return self.or_work(top, server, open.tcp, settings, turn, memory);
+        }
+        let Some(exchange) = top.exchange.take() else {
+            self.stack.push(top);
+            return Step::Wait;
+        };
+        let (kind, heard) = match said(&top.zone, &exchange.name, exchange.kind, &reply) {
+            Said::Records { records, proofs } => (exchange.kind, Heard { nature: Nature::Records, records, proofs }),
+            Said::Alias { target: _, records, proofs } | Said::TooLong { records, proofs } => {
+                (CNAME, Heard { nature: Nature::Records, records, proofs })
+            }
+            Said::MissingType { proofs } => (exchange.kind, missing(Nature::MissingType, proofs)),
+            Said::MissingName { proofs } => (exchange.kind, missing(Nature::MissingName, proofs)),
+            Said::Referral { zone, servers, addresses, proofs } => {
+                self.close_all();
+                if top.referrals >= MOST_REFERRALS {
+                    return self.finish_failed(top, settings, turn, memory);
+                }
+                top.referrals += 1;
+                top.remembered = false;
+                top.enter(zone.copy(), &servers, &addresses, &settings.reach);
+                memory.vault.add_note(self.asked.arrived, EVIDENCE, &zone, proofs);
+                memory.vault.add_referral(self.asked.arrived, &zone, servers, addresses);
+                self.stack.push(top);
+                return self.work(settings, turn, memory);
+            }
+            Said::Nothing => {
+                // Without an SOA record this isn't remembered, but some servers never send one. If the reply names the
+                // servers of another zone instead, then this server doesn't know the name.
+                if reply.flags / 1024 % 2 == 1 && !names_outside(&reply.authority, &top.zone) {
+                    (exchange.kind, missing(Nature::MissingType, Vec::new()))
+                } else {
+                    top.exchange = Some(exchange);
+                    return self.useless(top, server, open.token, settings, turn, memory);
+                }
+            }
+            Said::Failure => {
+                top.exchange = Some(exchange);
+                return self.useless(top, server, open.token, settings, turn, memory);
+            }
+        };
+        self.close_all();
+        let mut between = None;
+        if !exchange.whole {
+            let is_missing = match heard.nature {
+                Nature::MissingName => true,
+                _ => false,
+            };
+            if !is_missing {
+                self.remember_between(&exchange.name, kind, heard, settings, &mut memory.vault);
+                note(SAME_ZONE, &exchange.name, &top.zone, SAME_ZONE_LIFE, turn.moment.calendar, &mut memory.vault);
+                top.known = exchange.labels;
+                top.steps = top.steps.saturating_add(1);
+                self.stack.push(top);
+                return self.work(settings, turn, memory);
+            }
+            // Then nothing exists below it either (RFC 8020).
+            between = Some(exchange.name.copy());
+        }
+        let kind = if between.is_some() { top.kind } else { kind };
+        top.pending = Some(Pending { kind, heard, server: Some(server), between });
+        top.exchange = Some(exchange);
+        self.stack.push(top);
+        self.work(settings, turn, memory)
+    }
+
+    /// Without a reason to do so, nobody fetches keys for names in between.
+    fn remember_between(&self, name: &Name, kind: u16, heard: Heard, settings: &Settings<W>, vault: &mut Vault<W>) {
+        let data = match self.validation.judge_free(&settings.rules, name, kind, &heard) {
+            Some(data) => data,
+            None => unchecked(name, kind, &heard),
+        };
+        vault.add(self.asked.arrived, &data);
+    }
+
+    /// This server isn't asked again in this exchange.
+    fn useless(&mut self, top: Descent, server: usize, token: u64, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    {
+        let mut top = top;
+        if server < top.servers.len() {
+            top.servers[server].out = true;
+        }
+        self.stack.push(top);
+        self.give_up(token, settings, turn, memory)
+    }
+
+    fn or_work(&mut self, top: Descent, server: usize, tcp: bool, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        requires { server < length top.servers }
+        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    {
+        match self.send(top, server, tcp, settings, turn, memory) {
+            Step::Again => self.work(settings, turn, memory),
+            other => other,
+        }
+    }
+}
+
+fn server_at(top: &Descent, address: Address) -> Option<usize>
+    ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length top.now.servers ] }
+{
+    for i in 0..top.servers.len() {
+        if top.servers[i].address.number == address.number {
+            return Some(i);
+        }
+    }
+    None
+}

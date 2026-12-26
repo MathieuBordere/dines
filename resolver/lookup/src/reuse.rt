@@ -1,0 +1,265 @@
+//! What the cache has for other questions than the one that brought it (D15). These are only hints: a reply is built from
+//! them, and then judged like that of a server.
+
+use cache::Nature;
+use dnssec::{is_expanded, judge_name, judge_type, proofs_of, Hashes, Proof, Settings};
+use packet::{ending, is_same, label_count, labels, name, whole_name, Name, Record};
+use crypto::Standard;
+use trust::{copies, Heard, Judged, Vault, World};
+
+const CNAME: u16 = 5;
+const SOA: u16 = 6;
+const RRSIG: u16 = 46;
+const NSEC: u16 = 47;
+const NSEC3: u16 = 50;
+
+/// An honest reply has at most 4 proofs and an SOA record, each with a signature or two.
+const MOST_KEPT: usize = 32;
+/// Rounds of hashing that `dnssec` accepts.
+const MOST_ROUNDS: usize = 50;
+
+/// Keeps the proofs of a secure answer, and the data of a wildcard under its own name.
+pub fn keep<W: World>(vault: &mut Vault<W>, now: u64, data: &Judged<W>) {
+    for i in 0..data.authority.len().min(MOST_KEPT) {
+        let record = &data.authority[i];
+        if record.kind == SOA || record.kind == NSEC || record.kind == NSEC3 {
+            let mut all = Vec::new();
+            all.push(record.copy());
+            if let Some(zone) = add_signatures(record, &data.authority, &mut all) {
+                vault.add_proof(now, &zone, record.kind, &record.owner, all);
+            }
+        }
+    }
+    if let Nature::Records = data.nature {
+        if let Some((zone, star)) = wildcard_of(data) {
+            vault.add_proof(now, &zone, data.kind, &star, renamed(&data.answers, &star));
+        }
+    }
+}
+
+/// Adds the signatures of a record, and gives the zone that signed it.
+fn add_signatures(record: &Record, all: &[Record], out: &mut Vec<Record>) -> Option<Name> {
+    let mut zone = None;
+    for i in 0..all.len().min(MOST_KEPT) {
+        let one = &all[i];
+        if one.kind == RRSIG && covers(one, record.kind) && is_same(one.owner.bytes(), record.owner.bytes()) {
+            zone = signer_of(one);
+            out.push(one.copy());
+        }
+    }
+    zone
+}
+
+fn covers(signature: &Record, kind: u16) -> bool {
+    signature.rdata.len() >= 2 && signature.rdata[0] as u16 * 256 + signature.rdata[1] as u16 == kind
+}
+
+/// The zone that signed something.
+pub fn signer_of(record: &Record) -> Option<Name> {
+    if record.kind != RRSIG {
+        return None;
+    }
+    let (signer, _) = name(&record.rdata, 18)?;
+    Some(signer)
+}
+
+/// The wildcard that data came from, and its zone.
+fn wildcard_of<W: World>(data: &Judged<W>) -> Option<(Name, Name)> {
+    for i in 0..data.answers.len().min(MOST_KEPT) {
+        let one = &data.answers[i];
+        if one.kind == RRSIG && is_expanded(data.name.bytes(), one) && one.rdata.len() > 3 {
+            let star = star_over(&ending(&data.name, one.rdata[3] as usize))?;
+            return Some((signer_of(one)?, star));
+        }
+    }
+    None
+}
+
+/// `*` below this name.
+fn star_over(name: &Name) -> Option<Name> {
+    below(b"*", name)
+}
+
+fn below(label: &[u8], name: &Name) -> Option<Name> {
+    // A label has at most 63 bytes.
+    if label.len() > 63 {
+        return None;
+    }
+    let mut wire = Vec::new();
+    wire.push(label.len() as u8);
+    wire.extend_from_slice(label);
+    wire.extend_from_slice(name.bytes());
+    whole_name(&wire)
+}
+
+fn renamed(records: &[Record], owner: &Name) -> Vec<Record> {
+    let mut out = Vec::new();
+    for record in records {
+        let mut copy = record.copy();
+        copy.owner = owner.copy();
+        out.push(copy);
+    }
+    out
+}
+
+/// A reply about a name and a type in this zone, from what is in the cache, with its type. That is CNAME for an alias.
+pub fn rebuilt<W: World>(
+    vault: &Vault<W>,
+    hashes: &mut Hashes<Standard>,
+    settings: &Settings,
+    now: u64,
+    zone: &Name,
+    name: &Name,
+    kind: u16,
+) -> Option<(u16, Heard)> {
+    let mut found = Found { proofs: Vec::new(), encloser: None };
+    find_spans(vault, now, zone, name, &mut found);
+    if found.proofs.is_empty() {
+        find_arcs(vault, hashes, now, zone, name, kind, &mut found);
+    }
+    if found.proofs.is_empty() {
+        return None;
+    }
+    let guess = proofs_of(zone, &found.proofs);
+    let nature = if let Proof::Holds = judge_type(hashes, settings, &guess, name, kind) {
+        Nature::MissingType
+    } else if let Proof::Holds = judge_name(hashes, settings, &guess, name, kind) {
+        Nature::MissingName
+    } else {
+        return from_wildcard(vault, now, zone, name, kind, found);
+    };
+    // A client needs the SOA record to know how long this is so.
+    let mut proofs = found.proofs;
+    add(vault.proof(now, zone, SOA, zone), &mut proofs)?;
+    Some((kind, Heard { nature, records: Vec::new(), proofs }))
+}
+
+#[derive(Drop)]
+struct Found {
+    proofs: Vec<Record>,
+    /// The closest name above that exists, if the proofs show it.
+    encloser: Option<Name>,
+}
+
+/// Adds what the cache gave, and tells the owner.
+fn add(item: Option<cache::Item>, out: &mut Vec<Record>) -> Option<Name> {
+    let item = item?;
+    let first = item.answers.first()?;
+    let owner = first.owner.copy();
+    for one in out.iter() {
+        if one.kind == first.kind && is_same(one.owner.bytes(), owner.bytes()) {
+            return Some(owner);
+        }
+    }
+    for record in &item.answers {
+        out.push(record.copy());
+    }
+    Some(owner)
+}
+
+/// The NSEC records before the name, and before the wildcard next to it.
+fn find_spans<W: World>(vault: &Vault<W>, now: u64, zone: &Name, name: &Name, found: &mut Found) {
+    let Some(owner) = add(vault.proof(now, zone, NSEC, name), &mut found.proofs) else {
+        return;
+    };
+    if is_same(owner.bytes(), name.bytes()) {
+        return;
+    }
+    let mut count = shared(name, &owner);
+    if let Some(first) = found.proofs.first() {
+        if let Some((next, _)) = packet::name(&first.rdata, 0) {
+            count = count.max(shared(name, &next));
+        }
+    }
+    let encloser = ending(name, count);
+    if let Some(star) = star_over(&encloser) {
+        add(vault.proof(now, zone, NSEC, &star), &mut found.proofs);
+    }
+    found.encloser = Some(encloser);
+}
+
+/// How many of the last labels are the same.
+fn shared(one: &Name, other: &Name) -> usize {
+    let most = labels(one.bytes()).min(labels(other.bytes()));
+    let mut count = 0;
+    for next in 1..most.saturating_add(1) {
+        if !is_same(ending(one, next).bytes(), ending(other, next).bytes()) {
+            return count;
+        }
+        count = next;
+    }
+    count
+}
+
+/// The NSEC3 records before the hashes of the name and those above it, up to one that exists.
+fn find_arcs<W: World>(
+    vault: &Vault<W>,
+    hashes: &mut Hashes<Standard>,
+    now: u64,
+    zone: &Name,
+    name: &Name,
+    kind: u16,
+    found: &mut Found,
+) -> Option<()> {
+    // Nothing in the zone comes after this name, so the record is the last one that the cache has.
+    let last = below(&[255], zone)?;
+    let sample = vault.proof(now, zone, NSEC3, &last)?;
+    let rdata = &sample.answers.first()?.rdata;
+    let rounds = *rdata.get(2)? as usize * 256 + *rdata.get(3)? as usize;
+    let end = *rdata.get(4)? as usize + 5;
+    if rounds > MOST_ROUNDS || rdata.len() < end {
+        return None;
+    }
+    let salt = &rdata[5..end];
+    let top = labels(zone.bytes());
+    let mut count = labels(name.bytes());
+    for _ in 0..count.saturating_sub(top).saturating_add(1) {
+        let above = ending(name, count);
+        // The answer of a wildcard doesn't come with a record for the closest encloser (RFC 5155, section 7.2.6).
+        if count < labels(name.bytes()) && has_data(vault, now, zone, &star_over(&above)?, kind) {
+            found.encloser = Some(above);
+            return Some(());
+        }
+        let hash = below(&hashes.hash(salt, rounds as u16, above.bytes())?, zone)?;
+        let owner = match add(vault.proof(now, zone, NSEC3, &hash), &mut found.proofs) {
+            Some(owner) => owner,
+            // The hashes form a circle.
+            None => add(vault.proof(now, zone, NSEC3, &last), &mut found.proofs)?,
+        };
+        if is_same(owner.bytes(), hash.bytes()) {
+            if count < labels(name.bytes()) {
+                let star = star_over(&above)?;
+                let hash = below(&hashes.hash(salt, rounds as u16, star.bytes())?, zone)?;
+                if add(vault.proof(now, zone, NSEC3, &hash), &mut found.proofs).is_none() {
+                    add(vault.proof(now, zone, NSEC3, &last), &mut found.proofs);
+                }
+                found.encloser = Some(above);
+            }
+            return Some(());
+        }
+        count = count.saturating_sub(1);
+    }
+    None
+}
+
+/// The data of the wildcard below the closest encloser, under this name.
+fn from_wildcard<W: World>(vault: &Vault<W>, now: u64, zone: &Name, name: &Name, kind: u16, found: Found) -> Option<(u16, Heard)> {
+    let star = star_over(&found.encloser?)?;
+    let (kind, item) = match data_at(vault, now, zone, &star, kind) {
+        Some(item) => (kind, item),
+        None => (CNAME, data_at(vault, now, zone, &star, CNAME)?),
+    };
+    Some((kind, Heard { nature: Nature::Records, records: renamed(&item, name), proofs: found.proofs }))
+}
+
+fn has_data<W: World>(vault: &Vault<W>, now: u64, zone: &Name, star: &Name, kind: u16) -> bool {
+    data_at(vault, now, zone, star, kind).is_some() || data_at(vault, now, zone, star, CNAME).is_some()
+}
+
+fn data_at<W: World>(vault: &Vault<W>, now: u64, zone: &Name, star: &Name, kind: u16) -> Option<Vec<Record>> {
+    let item = vault.proof(now, zone, kind, star)?;
+    if !is_same(item.answers.first()?.owner.bytes(), star.bytes()) {
+        return None;
+    }
+    Some(copies(&item.answers))
+}

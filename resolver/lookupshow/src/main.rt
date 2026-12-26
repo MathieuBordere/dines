@@ -1,9 +1,10 @@
 //! Runs `lookup` for `lookuptest`, which plays the internet and the clocks.
 //!
 //! Every message on standard input and output has its size in front, in 4 bytes. The first one has the settings: a byte
-//! each for private servers, IPv4, IPv6 and minimising, the size of the cache in 8 bytes, and the root servers. Each
-//! other one is an event: a letter, the monotonic clock in milliseconds, the calendar in seconds and a random number, in
-//! 8 bytes each, and then:
+//! each for private servers, IPv4, IPv6, minimising and signatures with SHA-1, the size of the cache in 8 bytes, a packet
+//! with the trust anchors as answers and the insecure domains as questions, and the root servers. Each other one is an
+//! event: a letter, the monotonic clock in milliseconds, the calendar in seconds and a random number, in 8 bytes each,
+//! and then:
 //!
 //! - `Q`: the number of a client in 8 bytes, a byte for the CD flag, and a packet with the question
 //! - `P`: a packet for the socket in 8 bytes, a byte for TCP, the port in 2 bytes, the address, and the packet
@@ -11,14 +12,17 @@
 //! - `W`: a timer
 //!
 //! Addresses and packets have their size in front. The reply has the next timer in 8 bytes, then a list of sockets to
-//! close, one of queries and one of answers, each with its length in 4 bytes.
+//! close, one of queries and one of answers, each with its length in 4 bytes. Secure answers have the AD flag.
 
 #![targets("x86_64-linux")]
 
-use lookup::{Actions, End, Moment, Origin, Settings, Table};
+use cache::Label;
+use lookup::{Actions, Moment, Origin, Settings, Table};
 use packet::{message, write, Message, Record};
 use resolve::{Address, Reach};
 use std::io::{self, Read, Write};
+use std::marker::Brand;
+use trust::{copies, End, Rules, World};
 
 #[unconfined]
 #[partial]
@@ -27,7 +31,28 @@ fn main() {
     let Some(first) = next(&mut input) else {
         stop("no settings");
     };
-    let Some(mut table) = open(&first) else {
+    let Some(rules) = rules(&first) else {
+        stop("damaged settings");
+    };
+    start(input, &first, rules)
+}
+
+/// The proofs choose the world here, from these settings.
+#[unconfined]
+#[partial]
+fn start(input: io::Stdin, first: &[u8], settings: dnssec::Settings) {
+    run::<Brand>(input, first, settings)
+}
+
+/// All labels refer to these settings.
+#[unconfined]
+#[partial]
+fn run<W: World>(input: io::Stdin, first: &[u8], settings: dnssec::Settings)
+    requires settings { settings ≡ W-World.settings }
+    requires moments { (now : ℕ) → W-World.happens now }
+{
+    let mut input = input;
+    let Some(mut table) = open::<W>(first, Rules::new(settings)) else {
         stop("damaged settings");
     };
     loop {
@@ -71,12 +96,24 @@ fn next(input: &mut io::Stdin) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn open(input: &[u8]) -> Option<Table> {
+fn rules(input: &[u8]) -> Option<dnssec::Settings> {
+    let sha1 = *input.get(4)? != 0;
+    let (packet, _) = take(input.get(13..)?)?;
+    let given = message(packet)?;
+    let mut insecure = Vec::new();
+    for question in &given.questions {
+        insecure.push(question.owner.copy());
+    }
+    Some(dnssec::Settings { anchors: given.answers, insecure, sha1 })
+}
+
+fn open<W: World>(input: &[u8], rules: Rules<W>) -> Option<Table<W>> {
     let private = *input.first()? != 0;
     let four = *input.get(1)? != 0;
     let six = *input.get(2)? != 0;
     let minimise = *input.get(3)? != 0;
-    let (size, rest) = number(input.get(4..)?)?;
+    let (size, rest) = number(input.get(5..)?)?;
+    let (_, rest) = take(rest)?;
     let mut rest = rest;
     let mut roots = Vec::new();
     while !rest.is_empty() {
@@ -84,10 +121,12 @@ fn open(input: &[u8]) -> Option<Table> {
         roots.push(Address::new(address)?);
         rest = more;
     }
-    Some(Table::new(Settings { reach: Reach { roots, private, four, six }, minimise }, size as usize))
+    Some(Table::new(Settings { rules, reach: Reach { roots, private, four, six }, minimise }, size as usize))
 }
 
-fn handle(table: &mut Table, event: &[u8]) -> Option<Actions> {
+fn handle<W: World>(table: &mut Table<W>, event: &[u8]) -> Option<Actions<W>>
+    requires { (now : ℕ) → W-World.happens now }
+{
     let letter = *event.first()?;
     let (now, rest) = number(event.get(1..)?)?;
     let (calendar, rest) = number(rest)?;
@@ -118,7 +157,7 @@ fn handle(table: &mut Table, event: &[u8]) -> Option<Actions> {
     Some(table.arrived(moment, origin, packet))
 }
 
-fn show(actions: Actions, out: &mut Vec<u8>) {
+fn show<W: World>(actions: Actions<W>, out: &mut Vec<u8>) {
     size(actions.closes.len(), out);
     for token in &actions.closes {
         out.extend_from_slice(&token.to_be_bytes());
@@ -142,12 +181,17 @@ fn show(actions: Actions, out: &mut Vec<u8>) {
             End::MissingName => 3,
             End::TooLong => 6,
         };
-        part(&packet(code, done.found.answers, done.found.authority), out);
+        let is_secure = match done.found.label {
+            Label::Secure => true,
+            _ => false,
+        };
+        part(&packet(code, is_secure, copies(&done.found.answers), copies(&done.found.authority)), out);
     }
 }
 
-fn packet(code: u16, answers: Vec<Record>, authority: Vec<Record>) -> Vec<u8> {
-    let reply = Message { id: 0, flags: 0x8080 | code, questions: Vec::new(), answers, authority, additional: Vec::new() };
+fn packet(code: u16, is_secure: bool, answers: Vec<Record>, authority: Vec<Record>) -> Vec<u8> {
+    let flags = if is_secure { 0x80a0 } else { 0x8080 };
+    let reply = Message { id: 0, flags: flags | code, questions: Vec::new(), answers, authority, additional: Vec::new() };
     match write(&reply) {
         Some(packet) => packet,
         None => Vec::new(),

@@ -2,8 +2,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌
-from Rattle.lookup.crate.given use log-times-given, question-impl-Question-look-given, question-impl-Question-work-given, servers-choose-given, table-due-given, table-has_place-given, table-hurry-given,
+from Rattle.lookup.crate.given use log-times-given, question-impl-Question-W-look-given, question-impl-Question-W-work-given, servers-choose-given, table-due-given, table-has_place-given, table-hurry-given,
     table-oldest-given, table-soonest-given
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.lookup.specs.Queries use HasAt, Sent, times
 from Rattle.lookup.specs.Questions use Same
 from Rattle.lookup.specs.Tables use IsOldest, IsSoonest, NoneDue, overdue, people, views
@@ -22,13 +24,13 @@ log-times = record {
       × (now.count + length now.one-iterator ≤ length now.args.sent.now);
 }
 
-abbrev pub question-impl-Question-work {𝓁} : question-impl-Question-work-given {𝓁, _}
-question-impl-Question-work = record {
+abbrev pub question-impl-Question-W-work {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → (generics : _) → question-impl-Question-W-work-given {𝓁, _} generics
+question-impl-Question-W-work generics = record {
   steps = λ now. Same now.args.self.old now.self.old;
 }
 
-abbrev pub question-impl-Question-look {𝓁} : question-impl-Question-look-given {𝓁, _}
-question-impl-Question-look = record {
+abbrev pub question-impl-Question-W-look {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → (generics : _) → question-impl-Question-W-look-given {𝓁, _} generics
+question-impl-Question-W-look generics = record {
   steps = λ now. Same now.args.self.old now.self.old;
 }
 
@@ -43,32 +45,32 @@ servers-choose = record {
       ];
 }
 
-abbrev pub table-soonest {𝓁} : table-soonest-given {𝓁, _}
-table-soonest = record {
+abbrev pub table-soonest {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (generics : _) → table-soonest-given {𝓁, _} generics
+table-soonest generics = record {
   loop-i = λ now. elim now.best [ none ↦ now.i ≡ 0 | some at ↦ IsSoonest now.questions.now at now.i ];
 }
 
-abbrev pub table-hurry {𝓁} : table-hurry-given {𝓁, _}
-table-hurry = record {
+abbrev pub table-hurry {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (generics : _) → table-hurry-given {𝓁, _} generics
+table-hurry generics = record {
   loop-i = λ now.
       (length now.questions.old ≡ length now.args.questions.old)
       × (views now.questions.old ≡ views now.args.questions.old)
       × (overdue now.args.now now.questions.old ≤ overdue now.args.now now.args.questions.old);
 }
 
-abbrev pub table-due {𝓁} : table-due-given {𝓁, _}
-table-due = record {
+abbrev pub table-due {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (generics : _) → table-due-given {𝓁, _} generics
+table-due generics = record {
   loop-i = λ now. NoneDue now.now now.questions.now now.i;
 }
 
-abbrev pub table-oldest {𝓁} : table-oldest-given {𝓁, _}
-table-oldest = record {
+abbrev pub table-oldest {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (generics : _) → table-oldest-given {𝓁, _} generics
+table-oldest generics = record {
   loop-i = λ now. elim now.best [ none ↦ now.i ≡ 0 | some at ↦ IsOldest now.questions.now at now.i ];
 }
 
 -- What is left counts down from 4000, and never reaches 0.
-abbrev pub table-has_place {𝓁} : table-has_place-given {𝓁, _}
-table-has_place = record {
+abbrev pub table-has_place {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (generics : _) → table-has_place-given {𝓁, _} generics
+table-has_place generics = record {
   loop-question = λ now.
       (0 < now.left) × (length (people (views now.args.questions.now)) + now.left
         ≡ 4000 + length (people (views now.question-iterator)))

@@ -116,7 +116,7 @@ both true false _ = refl
 both false true _ = refl
 both false false _ = refl
 
-pub same_overdue : (now : ℕ) {one other : List Question} → Permᴰ one other → overdue now one ≡ overdue now other
+pub same_overdue : {W : Type 0} (now : ℕ) {one other : List (Question W)} → Permᴰ one other → overdue now one ≡ overdue now other
 unfolding overdue count
 same_overdue now Permᴰ.nil = refl
 same_overdue now (Permᴰ.cons is moves) = λ i. count ((is i).timer ≤? now) (same_overdue now moves i)
@@ -125,25 +125,25 @@ same_overdue now (Permᴰ.swap {a} {b} {l} first second) =
     ∙ λ i. count ((second i).timer ≤? now) (count ((first i).timer ≤? now) (overdue now l))
 same_overdue now (Permᴰ.trans first second) = same_overdue now first ∙ same_overdue now second
 
-pub is_due : (now : ℕ) (one : Question) (others : List Question) → one.timer ≤ now
+pub is_due : {W : Type 0} (now : ℕ) (one : Question W) (others : List (Question W)) → one.timer ≤ now
     → overdue now (one ∷ others) ≡ suc (overdue now others)
 unfolding overdue if◌then◌else◌
 is_due now one others due = grind_qf
 
-pub not_due : (now : ℕ) (one : Question) (others : List Question) → now < one.timer
+pub not_due : {W : Type 0} (now : ℕ) (one : Question W) (others : List (Question W)) → now < one.timer
     → overdue now (one ∷ others) ≡ overdue now others
 unfolding overdue if◌then◌else◌
 not_due now one others early = grind_qf
 
 -- ---- One question changes its timer
 
-pub set_views : (list : List Question) (i : ℕ) (x y : Question) → HasAt list i x → view y ≡ view x
+pub set_views : {W : Type 0} (list : List (Question W)) (i : ℕ) (x y : Question W) → HasAt list i x → view y ≡ view x
     → views (set list i y) ≡ views list
 set_views [] _ _ _ _ _ = refl
 set_views (_ ∷ others) zero _ _ has is = ap (λ v. v ∷ views others) (is ∙ ap view (sym (same_some has)))
 set_views (first ∷ others) (suc i) x y has is = ap (λ l. view first ∷ l) (set_views others i x y has is)
 
-pub set_overdue : (now : ℕ) (list : List Question) (i : ℕ) (x y : Question) → HasAt list i x
+pub set_overdue : {W : Type 0} (now : ℕ) (list : List (Question W)) (i : ℕ) (x y : Question W) → HasAt list i x
     → (now < x.timer → now < y.timer) → overdue now (set list i y) ≤ overdue now list
 unfolding overdue if◌then◌else◌
 set_overdue now [] _ _ _ _ _ = omega
@@ -159,17 +159,17 @@ set_overdue now (first ∷ others) (suc i) x y has early =
 
 -- ---- Questions go in and out
 
-pub same_view : (before after : Question) → Same before after → view after ≡ view before
+pub same_view : {W : Type 0} (before after : Question W) → Same before after → view after ≡ view before
 same_view _ _ (asked, log) = λ i. record { asked = asked i; sent = log i }
 
-pub put_back : (others new : List Question) (one : Question) {it : View} → new ≡ others ++ [ one ] → view one ≡ it
+pub put_back : {W : Type 0} (others new : List (Question W)) (one : Question W) {it : View} → new ≡ others ++ [ one ] → view one ≡ it
     → Permᴰ (views new) (it ∷ views others)
 put_back others new one is same =
     subst (λ l. Permᴰ (views l) _) (sym is)
       (subst (λ v. Permᴰ (views (others ++ [ one ])) (v ∷ views others)) same
         (Permᴰ.map view (Permᴰ.append_comm others [ one ])))
 
-pub put_back_early : (now : ℕ) (others new : List Question) (one : Question) → new ≡ others ++ [ one ] → now < one.timer
+pub put_back_early : {W : Type 0} (now : ℕ) (others new : List (Question W)) (one : Question W) → new ≡ others ++ [ one ] → now < one.timer
     → overdue now new ≡ overdue now others
 put_back_early now others new one is early =
     ap (overdue now) is ∙ same_overdue now (Permᴰ.append_comm others [ one ]) ∙ not_due now one others early
@@ -177,7 +177,7 @@ put_back_early now others new one is early =
 abbrev pub Fits : List View → Type 0
 Fits list = (length list ≤ 500) × (length (people list) ≤ 4000)
 
-pub length_views : (list : List Question) → length (views list) ≡ length list
+pub length_views : {W : Type 0} (list : List (Question W)) → length (views list) ≡ length list
 length_views [] = refl
 length_views (_ ∷ others) = ap suc (length_views others)
 
@@ -197,8 +197,8 @@ fits {left} {one} moves (few, few_clients) =
     (omega (few, same_length moves),
       omega (few_clients, same_length (same_people moves), length-append one.asked.clients (people left)))
 
-pub view_at : (list : List Question) (i : ℕ) (other : View) → HasAt (views list) i other
-    → (one : Question) × HasAt list i one × (view one ≡ other)
+pub view_at : {W : Type 0} (list : List (Question W)) (i : ℕ) (other : View) → HasAt (views list) i other
+    → (one : Question W) × HasAt list i one × (view one ≡ other)
 view_at [] _ _ never = absurd (cc only never)
 view_at (first ∷ _) zero _ has = (first, refl, same_some has)
 view_at (_ ∷ others) (suc i) other has = view_at others i other has

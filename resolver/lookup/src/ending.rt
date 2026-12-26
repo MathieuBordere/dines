@@ -1,0 +1,113 @@
+//! How a part of a question ends, and the question itself.
+
+use crate::descent::{Descent, Role};
+use crate::judging::has_records;
+use crate::question::{Question, Settings, Step};
+use crate::records::has_dname;
+use crate::servers::add_addresses;
+use cache::Nature;
+use trust::{leads_to, size, Found, Judged, Path, World};
+
+const A: u16 = 1;
+const CNAME: u16 = 5;
+const AAAA: u16 = 28;
+const MOST_ALIASES: u8 = 16;
+/// The size of a message over TCP.
+const MOST_BYTES: usize = 65_535;
+
+impl<W: World> Question<W> {
+    /// Ends the descent that was worked on.
+    pub fn finish(&mut self, top: Descent, data: Judged<W>, settings: &Settings<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        self.close_all();
+        match top.role {
+            Role::Main => return self.conclude(data),
+            Role::Evidence => {
+                self.validation.learn(&settings.rules, top.name, top.kind, data);
+                return Step::Again;
+            }
+            Role::Server => {}
+        }
+        let Some(mut lower) = self.stack.pop() else {
+            return self.fail();
+        };
+        // It was for the address of a server. That isn't an alias (RFC 2181, section 10.3), so none is followed.
+        let lacks_address = match data.nature {
+            Nature::Records if data.kind == top.kind => {
+                let before = lower.servers.len();
+                add_addresses(&data.answers, &settings.reach, false, &mut lower.servers);
+                lower.servers.len() == before
+            }
+            Nature::MissingType => true,
+            _ => false,
+        };
+        add_addresses(&top.glue, &settings.reach, true, &mut lower.servers);
+        self.stack.push(lower);
+        if lacks_address && top.kind == A && settings.reach.six {
+            self.stack.push(Descent::new(top.name, AAAA, Role::Server));
+        }
+        Step::Again
+    }
+
+    /// Ends the question, or goes on with the target of an alias.
+    fn conclude(&mut self, data: Judged<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        let empty = Path::new(self.asked.name.copy(), self.asked.kind, self.asked.checking_disabled);
+        let path = std::mem::replace(&mut self.path, empty);
+        if data.kind == CNAME && has_records(&data) {
+            let is_long = leads_to(path.last(), &data.answers).is_none();
+            if is_long && has_dname(&data.answers) {
+                return self.end(path.finish_long(data));
+            }
+            if !is_long && self.asked.kind != CNAME {
+                return self.follow(path, data);
+            }
+        }
+        self.end(path.finish(data))
+    }
+
+    fn follow(&mut self, path: Path<W>, data: Judged<W>) -> Step<W>
+        requires {
+            (path.name ≡ self.old.asked.name) × (path.kind ≡ self.old.asked.kind)
+            × (path.checking_disabled ≡ self.old.asked.checking_disabled)
+        }
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        if self.aliases >= MOST_ALIASES {
+            return self.fail();
+        }
+        self.aliases += 1;
+        let Some(path) = path.follow(data) else {
+            return self.fail();
+        };
+        // Nobody could get this answer. Without a limit, long chains would fill the memory.
+        if path.size() > MOST_BYTES {
+            return self.fail();
+        }
+        self.stack.push(Descent::new(path.last().copy(), self.asked.kind, Role::Main));
+        self.path = path;
+        Step::Again
+    }
+
+    fn end(&mut self, found: Found<W>) -> Step<W>
+        requires { specs.IsOf self.old.asked found }
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+        ensures ends { specs.HasEnded result }
+    {
+        if size(&found.answers).saturating_add(size(&found.authority)) > MOST_BYTES {
+            return self.fail();
+        }
+        self.close_all();
+        Step::End(found)
+    }
+
+    pub fn fail(&mut self) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+        ensures ends { specs.HasEnded result }
+    {
+        self.close_all();
+        Step::End(Found::failure(self.asked.name.copy(), self.asked.kind, self.asked.checking_disabled))
+    }
+}

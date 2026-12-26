@@ -3,9 +3,12 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "lookupshow",
     deps = [
+        "//cache",
+        "//dnssec",
         "//lookup",
         "//packet",
         "//resolve",
+        "//trust",
         "@rattle//library/std",
     ],
 )

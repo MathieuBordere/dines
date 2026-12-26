@@ -1,0 +1,270 @@
+//! What a question does next, and whom it asks.
+
+use crate::descent::{Descent, Pending, Role};
+use crate::judging::{missing, is_failure, has_records, is_secure, offer, offer_proofs};
+use crate::notes::{enter_closest, find_glue, is_noted, note, ALL_FAILED, EVIDENCE, SAME_ZONE};
+use crate::question::{Memory, Question, Settings, Step, Turn, FAILURE_LIFE};
+use crate::records::loopback;
+use crate::servers::{choose, renew, MOST_LOOKUPS};
+use crate::steps::next_exchange;
+use cache::Nature;
+use packet::{is_same, labels, Name};
+use resolve::{special, Special};
+use trust::{copies, Judged, Vault, World};
+
+const A: u16 = 1;
+const CNAME: u16 = 5;
+const AAAA: u16 = 28;
+const DS: u16 = 43;
+const DNSKEY: u16 = 48;
+/// Servers whose address is looked up to find that of another.
+const MOST_DEPTH: usize = 3;
+
+impl<W: World> Question<W> {
+    /// What needs no server.
+    pub fn plan(&mut self, top: Descent, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        if top.pending.is_some() {
+            return self.judge(top, settings, turn, memory);
+        }
+        if !top.ready {
+            if let Role::Evidence = top.role {
+                if self.is_hopeless(&top, &memory.vault) {
+                    return self.abandon(top, false, turn, memory);
+                }
+            }
+            return self.start(top, settings, &mut memory.vault);
+        }
+        if top.exchange.is_none() {
+            return self.prepare(top, settings, turn.moment.calendar, &memory.vault);
+        }
+        self.begin(top)
+    }
+
+    /// Looks in the cache, and for the closest zone that is known.
+    fn start(&mut self, top: Descent, settings: &Settings<W>, vault: &mut Vault<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        let mut top = top;
+        if let Some(data) = local(&top.name, top.kind) {
+            return self.finish(top, data, settings);
+        }
+        let is_server = match top.role {
+            Role::Server => true,
+            _ => false,
+        };
+        if is_server {
+            // The cache may know a bad address or a failure of this server.
+            find_glue(&mut top, self.asked.arrived, vault);
+        }
+        let any = self.asked.checking_disabled || is_server;
+        if let Role::Evidence = top.role {
+            if let Some(data) = vault.answer(self.asked.arrived, top.kind, &top.name, false) {
+                if is_secure(&data) {
+                    return self.finish(top, data, settings);
+                }
+                offer(&mut top, data);
+            } else if top.kind == DS {
+                if let Some(item) = vault.note(self.asked.arrived, EVIDENCE, &top.name) {
+                    offer_proofs(&mut top, item.answers);
+                }
+            }
+        } else {
+            if let Some(data) = vault.answer(self.asked.arrived, top.kind, &top.name, any) {
+                return self.finish(top, data, settings);
+            }
+            if top.kind != CNAME {
+                if let Some(data) = vault.answer(self.asked.arrived, CNAME, &top.name, any) {
+                    if is_failure(&data) || has_records(&data) {
+                        return self.finish(top, data, settings);
+                    }
+                }
+            }
+        }
+        if !any {
+            self.validation.recall(vault, self.asked.arrived, &top.name);
+            if top.pending.is_none() && top.kind != DNSKEY {
+                if let Some(data) = self.validation.reuse(&settings.rules, &self.arrival, vault, &top.name, top.kind) {
+                    vault.add(self.asked.arrived, &data);
+                    return self.finish(top, data.fresh(self.asked.arrived), settings);
+                }
+            }
+        }
+        if !top.direct {
+            // The DS records of a zone belong to the zone above it.
+            let from = if top.kind == DS { top.name.above() } else { top.name.copy() };
+            enter_closest(&mut top, &from, self.asked.arrived, settings, vault);
+            top.remembered = true;
+        }
+        top.ready = true;
+        self.stack.push(top);
+        Step::Again
+    }
+
+    /// Decides what to ask the servers of this zone.
+    fn prepare(&mut self, top: Descent, settings: &Settings<W>, calendar: u64, vault: &Vault<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        let mut top = top;
+        renew(&mut top.servers);
+        let exchange = next_exchange(&top.name, top.kind, top.known, top.steps, settings.minimise);
+        if exchange.whole {
+            top.exchange = Some(exchange);
+            self.stack.push(top);
+            return Step::Again;
+        }
+        if let Some(data) = vault.answer(self.asked.arrived, A, &exchange.name, self.asked.checking_disabled) {
+            if let Nature::MissingName = data.nature {
+                let heard = missing(Nature::MissingName, copies(&data.authority));
+                top.pending = Some(Pending { kind: top.kind, heard, server: None, between: Some(exchange.name) });
+                self.stack.push(top);
+                return Step::Again;
+            }
+        }
+        // Other data of the name may come from a zone that starts there. Then these servers don't get to see more.
+        if is_noted(SAME_ZONE, &exchange.name, &top.zone, calendar, vault) {
+            top.known = exchange.labels;
+            self.stack.push(top);
+            return Step::Again;
+        }
+        top.exchange = Some(exchange);
+        self.stack.push(top);
+        Step::Again
+    }
+
+    fn begin(&mut self, top: Descent) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        let mut top = top;
+        if !self.permitted {
+            self.stack.push(top);
+            return Step::Begin;
+        }
+        self.permitted = false;
+        self.waited = false;
+        if let Some(mut exchange) = top.exchange.take() {
+            exchange.begun = true;
+            top.exchange = Some(exchange);
+        }
+        self.stack.push(top);
+        Step::Again
+    }
+
+    /// Gives the next server its turn. After each had one, servers without an address are looked up.
+    pub fn next_server(&mut self, top: Descent, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    {
+        let mut top = top;
+        if self.log.is_full() {
+            return self.finish_failed(top, settings, turn, memory);
+        }
+        let random = (turn.moment.random / 65536) as usize;
+        let chosen = choose(&top.servers, &memory.bad, turn.moment.now, self.last_four, random);
+        let is_new = match chosen {
+            Some(server) => top.servers[server].turns == 0,
+            None => false,
+        };
+        if !is_new && self.lookups < MOST_LOOKUPS && self.depth(&top) < MOST_DEPTH {
+            if let Some(name) = top.unknown.pop() {
+                let is_known = is_same(name.bytes(), top.name.bytes()) || self.is_looked_up(&name);
+                self.stack.push(top);
+                if !is_known {
+                    self.lookups += 1;
+                    self.close_all();
+                    let kind = if settings.reach.four { A } else { AAAA };
+                    self.stack.push(Descent::new(name, kind, Role::Server));
+                }
+                return Step::Again;
+            }
+        }
+        let Some(server) = chosen else {
+            return self.no_server(top, settings, turn, memory);
+        };
+        top.servers[server].turns += 1;
+        self.send(top, server, false, settings, turn, memory)
+    }
+
+    /// How many servers are looked up now, one for the other.
+    fn depth(&self, top: &Descent) -> usize {
+        let mut depth: usize = match top.role {
+            Role::Server => 1,
+            _ => 0,
+        };
+        for one in &self.stack {
+            if let Role::Server = one.role {
+                depth = depth.saturating_add(1);
+            }
+        }
+        depth
+    }
+
+    fn is_looked_up(&self, name: &Name) -> bool {
+        for one in &self.stack {
+            let is_evidence = match one.role {
+                Role::Evidence => true,
+                _ => false,
+            };
+            if !is_evidence && is_same(one.name.bytes(), name.bytes()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// All servers failed. If the cache knew them, the zone above may know better ones by now.
+    fn no_server(&mut self, top: Descent, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
+    {
+        let mut top = top;
+        let calendar = turn.moment.calendar;
+        let can_retry = top.remembered && !top.retried && labels(top.zone.bytes()) > 0;
+        if !can_retry || is_noted(ALL_FAILED, &top.zone, &top.zone, calendar, &memory.vault) {
+            return self.finish_failed(top, settings, turn, memory);
+        }
+        note(ALL_FAILED, &top.zone, &top.zone, FAILURE_LIFE, calendar, &mut memory.vault);
+        self.close_all();
+        let from = top.zone.above();
+        enter_closest(&mut top, &from, self.asked.arrived, settings, &memory.vault);
+        top.steps = 0;
+        top.retried = true;
+        self.stack.push(top);
+        Step::Again
+    }
+
+    pub fn finish_failed(&mut self, top: Descent, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+        ensures quiet { specs.GoesQuietly self.old self.new result }
+    {
+        if top.rejected.is_some() {
+            return self.abandon(top, true, turn, memory);
+        }
+        memory.vault.add_failure(turn.moment.calendar, top.kind, &top.name, FAILURE_LIFE);
+        match top.role {
+            Role::Server => {
+                self.close_all();
+                if let Some(mut lower) = self.stack.pop() {
+                    lower.add_spares(&top.glue, &settings.reach);
+                    self.stack.push(lower);
+                }
+                Step::Again
+            }
+            _ => self.abandon(top, false, turn, memory),
+        }
+    }
+}
+
+/// An answer for a name that never leaves the computer.
+fn local<W: World>(name: &Name, kind: u16) -> Option<Judged<W>> {
+    let mut answers = Vec::new();
+    let nature = match special(name.bytes())? {
+        Special::Missing => Nature::MissingName,
+        Special::Loopback => match loopback(name.copy(), kind) {
+            Some(record) => {
+                answers.push(record);
+                Nature::Records
+            }
+            None => Nature::MissingType,
+        },
+    };
+    Judged::local(name.copy(), kind, nature, answers)
+}

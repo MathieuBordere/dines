@@ -5,8 +5,11 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//cache",
+        "//crypto",
+        "//dnssec",
         "//packet",
         "//resolve",
+        "//trust",
         "@rattle//library/std",
     ],
 )

@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.lookupshow.crate.given use start-given
+
+-- The settings of the run are the ones that came first. The calendar is part of the input, so any moment can happen.
+abbrev pub start {𝓁} : start-given {𝓁}
+start = record {
+  Brand-World = λ args. record { settings = args.settings; happens = λ _. Unit; is-large = tt; };
+}

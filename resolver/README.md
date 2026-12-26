@@ -15,7 +15,8 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `resolve` | Understands replies, addresses and special names |
 | `replyshow` | Prints what `resolve` makes of those, for the next one |
 | `replytest` | Go program that tests `resolve` |
-| `lookup` | Finds answers by asking name servers, by [this design](lookup/DESIGN.md) |
+| `trust` | Decides which label data gets, and remembers only data whose label is right |
+| `lookup` | Finds answers by asking name servers, and validates them, by [this design](lookup/DESIGN.md) |
 | `lookupshow` | Runs `lookup` on events, for the next one |
 | `lookuptest` | Go tests of `lookup` with simulated time and servers |
 | `dnssec` | Judges signatures, keys and proofs that something is missing, by [this design](dnssec/DESIGN.md) |
@@ -122,7 +123,7 @@ All of it ends without a panic, and the proofs have no axioms.
 
 ## Sending queries
 
-`Table` keeps the open questions. Each event goes to one of four functions: `ask`, `arrived`, `broken` or `wake`. They return which sockets to close, which queries to send, and which clients get an answer. Until validation exists, everything counts as insecure.
+`Table` keeps the open questions. Each event goes to one of four functions: `ask`, `arrived`, `broken` or `wake`. They return which sockets to close, which queries to send, and which clients get an answer.
 
 **Proven:** these functions end without a panic, do what [`specs`](lookup/specs) say, and use no axioms. [`Rules.antt`](lookup/proofs/Rules.antt) derives from those contracts:
 
@@ -133,24 +134,24 @@ All of it ends without a panic, and the proofs have no axioms.
 - **R9:** a question never sends more than 150 queries, nor the same one to an address more than 3 times over UDP and 3 times over TCP.
 - **N4:** at most 500 questions are open, for at most 4,000 clients together, and each has at most 4 queries open. A question only gives way if there are 500 questions or 4,000 clients, and then only the oldest one, if it is at least 2 seconds old.
 
-Each query has the ID that comes from the random bytes of its event (N3), and one ordinary question.
+Each query has the ID that comes from the random bytes of its event (N3), and one ordinary question. Each answer has the name, type and CD flag of its question.
 
 **Not proven:**
 
-- That an existing answer is found, and that an answer has the right records.
+- That an existing answer is found, and that the records of an insecure answer are what the zone has.
 - For R7, that a server's reply showed that a name lies in its zone before it sees more of the name.
 - That the cache only gets what `said` gave, and that each socket is closed.
 - What the caller has to do: give each query a new socket with a random port, pass on every event with the right time, call `wake` when `next_timer` says so, and give each client a new number.
 
-**Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need validation or the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
+**Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
 
-**Speed:** the costliest event that we measured takes 3.6 ms, for a reply with 2,200 addresses, on the computer where it was written.
+**Speed:** the costliest event that we measured takes 90 ms, for a reply of 64 KB with wrong P-256 signatures, on the computer where it was written. Nearly all of that is the 60 checks that a question may cost. Without them, replies of that size took up to 24 ms. How long a question takes that gets many of those wasn't measured.
 
 **Choices that the rules leave open** are in [the design](lookup/DESIGN.md).
 
 ## Validation
 
-The functions of `dnssec` get records, keys and the time, and tell what follows by the rules D1 to D11. They ask no server and remember nothing. `lookup` doesn't use them yet.
+The functions of `dnssec` get records, keys and the time, and tell what follows by the rules D1 to D11. They ask no server and remember nothing.
 
 - `keys_hold` tells whether trust anchors or DS records vouch for the keys of a zone (D4, D5).
 - `gather` collects the NSEC and NSEC3 records that a zone signed.
@@ -168,13 +169,34 @@ The proofs have no axioms. They hold for any crypto that does what the trait `Cr
 **Not proven:**
 
 - That valid data is never called bogus.
-- That the caller passes the keys of a secure zone, and puts the steps together as `Judge.antt` asks. That comes with `lookup`.
+- That the caller passes the keys of a secure zone, and puts the steps together as `Judge.antt` asks. `trust` does, see below.
 
 **Tested:** `dnssectest` shows records of random zones, some of them damaged or forged, and compares the results with a model in Go that was written from the rules, and with what the zone really has. Undamaged records must prove all that is missing. More questions have signed records that no honest zone has. Cases with fixed results come from RFC 4035 (appendix B), and from each rule and limit. With `-speed`, it measures replies of nearly 64 KB: at most 3 ms for 420 signed NSEC records, on the computer where it was written, without real crypto.
 
+## Labels
+
+Only `trust` can make data that has a label. `lookup` decides what to ask and when to give up, and a mistake there can cost an answer, but can't make a label wrong.
+
+**Proven:** without the CD flag, every answer that isn't a failure is secure or insecure, and [`Paths.antt`](trust/specs/Paths.antt) and [`Right.antt`](trust/specs/Right.antt) say what that means:
+
+- **Secure:** each alias on the way and the data at its end have a complete chain of signatures from a trust anchor, by the formulas of `crypto`. So has each record in the answer and authority sections, apart from signatures, and CNAME records that follow from a secure DNAME record (D13).
+- **Insecure:** at least one step has one of the reasons of D11 or is a local name such as `localhost`, and none is bogus (D14).
+- **The cache** only gives answers and unsigned delegations that are right in this sense. Proofs that serve again (D15) promise nothing there, and are checked again each time.
+
+It rests on the settings that the program started with, and on the calendar times that it was given: each check goes by the moment at which its question arrived.
+
+**Not proven:**
+
+- That valid data is never called bogus.
+- That a question has only one budget of 60 checks and 300 hashes (D16). That each budget is kept is proven.
+- That data ends with the signatures of its zone's keys. It ends with its own signatures, and with those of the proofs that came with it.
+- That signatures in an answer are valid. They are only passed on.
+
+**Tested:** `lookuptest` has signed zones with NSEC, NSEC3, wildcards and opt-out. In 60 of its worlds, a third of the replies are damaged, forged or belong to another question, and clients only get the truth or SERVFAIL.
+
 ## Crypto
 
-`Standard` implements the trait `Crypto` of `dnssec`, for algorithms 5, 7, 8, 10, 13, 14 and 15 and digests 1, 2 and 4. `lookup` doesn't use it yet.
+`Standard` implements the trait `Crypto` of `dnssec`, for algorithms 5, 7, 8, 10, 13, 14 and 15 and digests 1, 2 and 4.
 
 **Proven:** for all bytes, `fits` says yes exactly if the formulas in [`specs`](crypto/specs) do, and `digest` gives exactly what they define (K1 to K6). That includes every check on lengths, ranges, padding and keys. Both end without a panic. The proofs have no axioms.
 

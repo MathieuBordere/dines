@@ -1,50 +1,30 @@
 //! One question of one or more clients, until it is answered.
 
-use crate::descent::Descent;
+use crate::descent::{Descent, Role};
 use crate::log::Log;
-use crate::query::{query_packet, reply_to, Open, Origin, Query};
-use crate::records::{add_new, copies, has_dname, leads_to, loopback, made_alias, names_outside, size};
-use crate::servers::{add_addresses, choose, renew, Bad, MOST_LOOKUPS};
-use crate::steps::next_exchange;
-use cache::{fresh, Cache, Item, Label, Nature};
-use packet::{ending, is_same, labels, new_record, Message, Name, Record};
-use resolve::{code, said, special, Address, Reach, Said, Special};
-
-const A: u16 = 1;
-const NS: u16 = 2;
-const CNAME: u16 = 5;
-const AAAA: u16 = 28;
-const DS: u16 = 43;
-/// Sorts of notes in the cache. The first one tells that all servers of a zone failed.
-const ALL_FAILED: u16 = 0;
-/// The servers of a zone answered for this name, so no other zone starts there.
-const SAME_ZONE: u16 = 1;
-/// How long to believe that, in seconds. If it changes, the servers just see one label more.
-const SAME_ZONE_LIFE: u32 = 3_600;
-
-const FORMAT_ERROR: u32 = 1;
+use crate::query::{query_packet, Open, Query};
+use crate::servers::Bad;
+use crate::validation::Validation;
+use packet::{is_same, Name};
+use resolve::{Address, Reach};
+use trust::{Arrival, Found, Path, Rules, Vault, World};
 
 /// Milliseconds. Clients get an answer within 15 seconds, so this leaves two for everything else.
 const PATIENCE: u64 = 13_000;
 const TCP_WAIT: u64 = 3_000;
 /// How long to wait for another question that asks the same.
 const SHARED_WAIT: u64 = 2_000;
-
 /// Seconds that a failure is remembered.
-const FAILURE_LIFE: u32 = 10;
-
-const MOST_ALIASES: u8 = 16;
-const MOST_REFERRALS: u8 = 20;
-const MOST_DEPTH: usize = 4;
-/// The size of a message over TCP.
-const MOST_BYTES: usize = 65_535;
+pub const FAILURE_LIFE: u32 = 10;
 /// Queries of one question that may be open at once.
 const MOST_OPEN: usize = 4;
 /// Ends the work on one event in any case.
 const MOST_STEPS: usize = 400;
 
 #[derive(Drop)]
-pub struct Settings {
+#[keyed_by(World)]
+pub struct Settings<W: World> {
+    pub rules: Rules<W>,
     pub reach: Reach,
     /// `qname-minimisation`
     pub minimise: bool,
@@ -60,58 +40,31 @@ pub struct Moment {
     pub random: u64,
 }
 
-#[derive(Clone, Copy)]
-pub enum End {
-    Records,
-    MissingType,
-    MissingName,
-    /// A DNAME record gave a name that is too long.
-    TooLong,
-    Failure,
-}
-
-/// `answers` starts with the aliases that lead from the name to the rest.
 #[derive(Drop)]
-pub struct Found {
-    pub end: End,
-    pub answers: Vec<Record>,
-    pub authority: Vec<Record>,
-}
-
-#[derive(Drop)]
-pub struct Finished {
+#[keyed_by(World)]
+pub struct Finished<W: World> {
     pub clients: Vec<u64>,
-    pub found: Found,
+    pub found: Found<W>,
 }
 
 /// What a question needs next.
 #[derive(Drop)]
-pub enum Step {
+#[keyed_by(World)]
+pub enum Step<W: World> {
     Again,
     /// Nothing until a reply arrives or the time is over.
     Wait,
     /// To ask something new. Another question may be asking it already.
     Begin,
     Ask(Query),
-    End(Found),
-}
-
-/// How a descent ended.
-#[derive(Drop)]
-enum Outcome {
-    Records { records: Vec<Record>, proofs: Vec<Record> },
-    Alias { target: Name, records: Vec<Record>, proofs: Vec<Record> },
-    TooLong { records: Vec<Record>, proofs: Vec<Record> },
-    MissingType { proofs: Vec<Record> },
-    MissingName { proofs: Vec<Record> },
-    Loopback,
-    Failure,
+    End(Found<W>),
 }
 
 /// What questions learn from each other.
 #[derive(Drop)]
-pub struct Memory {
-    pub cache: Cache,
+#[keyed_by(World)]
+pub struct Memory<W: World> {
+    pub vault: Vault<W>,
     pub bad: Bad,
 }
 
@@ -137,31 +90,40 @@ pub struct Asked {
 }
 
 #[derive(Drop)]
-pub struct Question {
+#[keyed_by(World)]
+pub struct Question<W: World> {
     pub asked: Asked,
     /// When to go on, even if nothing arrives.
     pub timer: u64,
     pub log: Log,
     /// The last one is worked on. Those before it wait for the address of a server.
-    stack: Vec<Descent>,
+    pub stack: Vec<Descent>,
     pub queries: Vec<Open>,
     /// Sockets that aren't needed anymore.
     pub closed: Vec<u64>,
-    answers: Vec<Record>,
-    authority: Vec<Record>,
-    aliases: u8,
-    lookups: usize,
-    last_four: bool,
+    /// The aliases so far.
+    pub path: Path<W>,
+    pub arrival: Arrival<W>,
+    pub validation: Validation<W>,
+    /// DS and DNSKEY sets that were needed.
+    pub goals: usize,
+    pub aliases: u8,
+    pub lookups: usize,
+    pub last_four: bool,
     /// The next exchange may begin.
     pub permitted: bool,
     /// Another question asks the same.
     pub waits: bool,
     pub waited: bool,
     ghost sound: { (timer ≤ asked.deadline) × (asked.deadline ≤ asked.started + 13000) × (length queries ≤ 4) },
+    ghost mine: {
+        (path.name ≡ asked.name) × (path.kind ≡ asked.kind) × (path.checking_disabled ≡ asked.checking_disabled)
+    },
 }
 
-impl Question {
-    pub fn new(name: Name, kind: u16, checking_disabled: bool, client: u64, moment: Moment) -> Question
+impl<W: World> Question<W> {
+    pub fn new(name: Name, kind: u16, checking_disabled: bool, client: u64, moment: Moment) -> Question<W>
+        requires { W-World.happens moment.calendar }
         ensures log { result.log ≡ [] }
         ensures client { result.asked.clients ≡ [ client ] }
         ensures about { (result.asked.name ≡ name) × (result.asked.kind ≡ kind) × (result.asked.checking_disabled ≡ checking_disabled) }
@@ -171,7 +133,8 @@ impl Question {
         let mut clients = Vec::new();
         clients.push(client);
         let mut stack = Vec::new();
-        stack.push(Descent::new(name.copy(), kind));
+        stack.push(Descent::new(name.copy(), kind, Role::Main));
+        let path = Path::new(name.copy(), kind, checking_disabled);
         Question {
             asked: Asked {
                 name,
@@ -187,8 +150,10 @@ impl Question {
             stack,
             queries: Vec::new(),
             closed: Vec::new(),
-            answers: Vec::new(),
-            authority: Vec::new(),
+            path,
+            arrival: Arrival::new(moment.calendar),
+            validation: Validation::new(),
+            goals: 0,
             aliases: 0,
             lookups: 0,
             last_four: false,
@@ -241,7 +206,7 @@ impl Question {
         self.open_at(token).is_some()
     }
 
-    fn open_at(&self, token: u64) -> Option<usize>
+    pub fn open_at(&self, token: u64) -> Option<usize>
         ensures {
             elim result [
               | None ↦ ⊤
@@ -259,7 +224,7 @@ impl Question {
     }
 
     /// Works until something has to happen outside.
-    pub fn work(&mut self, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
+    pub fn work(&mut self, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
         'steps: for _ in 0..MOST_STEPS {
@@ -272,14 +237,14 @@ impl Question {
     }
 
     /// Works as far as it gets without a server, so a new question may get its answer before it has a place.
-    pub fn look(&mut self, settings: &Settings, calendar: u64, cache: &Cache) -> Step
+    pub fn look(&mut self, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         ensures quiet { specs.GoesQuietly self.old self.new result }
     {
         'steps: for _ in 0..MOST_STEPS {
             let Some(top) = self.stack.pop() else {
                 return self.fail();
             };
-            match self.plan(top, settings, calendar, cache) {
+            match self.plan(top, settings, turn, memory) {
                 Step::Again => {}
                 other => return other,
             }
@@ -288,13 +253,13 @@ impl Question {
     }
 
     /// The time that `timer` says has come.
-    pub fn wake(&mut self, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
+    pub fn wake(&mut self, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
         ensures late { turn.moment.now < self.old.asked.deadline ⊎ specs.HasEnded result }
     {
         let now = turn.moment.now;
         if now >= self.asked.deadline {
-            memory.cache.add_failure(turn.moment.calendar, self.asked.kind, &self.asked.name, FAILURE_LIFE);
+            memory.vault.add_failure(turn.moment.calendar, self.asked.kind, &self.asked.name, FAILURE_LIFE);
             return self.fail();
         }
         if self.waits {
@@ -320,7 +285,7 @@ impl Question {
     }
 
     /// The other side refused or broke off the connection.
-    pub fn broken(&mut self, token: u64, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
+    pub fn broken(&mut self, token: u64, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
         let Some(at) = self.open_at(token) else {
@@ -331,7 +296,7 @@ impl Question {
     }
 
     /// Stops waiting for this query. If it was the last one, the next server gets its turn.
-    fn give_up(&mut self, token: u64, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
+    pub fn give_up(&mut self, token: u64, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
         let is_last = match self.queries.last() {
@@ -345,138 +310,7 @@ impl Question {
         Step::Wait
     }
 
-    /// A packet arrived. If it isn't the reply, the query stays open.
-    pub fn hear(&mut self, origin: &Origin, packet: &[u8], settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-        ensures strange { specs.IsStrange self.old origin.now packet.now → (self.new ≡ self.old) × (result ≡ types.Wait) × (memory.new ≡ memory.old) }
-    {
-        let Some(at) = self.open_at(origin.token) else {
-            return Step::Wait;
-        };
-        let open = self.queries[at];
-        let reply = match self.asks() {
-            Some((name, kind)) => reply_to(&open, &name, kind, origin, packet),
-            None => None,
-        };
-        let Some(reply) = reply else {
-            if open.tcp {
-                return self.broken(origin.token, settings, turn, memory);
-            }
-            return Step::Wait;
-        };
-        let Some(top) = self.stack.pop() else {
-            return self.fail();
-        };
-        self.use_reply(top, open, reply, settings, turn, memory)
-    }
-
-    fn use_reply(&mut self, top: Descent, open: Open, reply: Message, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-    {
-        let mut top = top;
-        let Some(server) = server_at(&top, open.address) else {
-            self.stack.push(top);
-            return Step::Wait;
-        };
-        if reply.flags / 512 % 2 == 1 {
-            // Truncated.
-            if !open.tcp {
-                self.close_token(open.token);
-                return self.or_work(top, server, true, settings, turn, memory);
-            }
-            return self.useless(top, server, open.token, settings, turn, memory);
-        }
-        if code(&reply) == FORMAT_ERROR && !top.servers[server].plain {
-            top.servers[server].plain = true;
-            self.close_token(open.token);
-            return self.or_work(top, server, open.tcp, settings, turn, memory);
-        }
-        let Some(exchange) = top.exchange.take() else {
-            self.stack.push(top);
-            return Step::Wait;
-        };
-        let found = match said(&top.zone, &exchange.name, exchange.kind, &reply) {
-            Said::Records { records, proofs } => Outcome::Records { records, proofs },
-            Said::Alias { target, records, proofs } => Outcome::Alias { target, records, proofs },
-            Said::TooLong { records, proofs } => Outcome::TooLong { records, proofs },
-            Said::MissingType { proofs } => Outcome::MissingType { proofs },
-            Said::MissingName { proofs } => Outcome::MissingName { proofs },
-            Said::Referral { zone, servers, addresses, proofs: _ } => {
-                self.close_all();
-                if top.referrals >= MOST_REFERRALS {
-                    return self.finish_or_work(top, Outcome::Failure, settings, turn, memory);
-                }
-                top.referrals += 1;
-                top.remembered = false;
-                top.enter(zone.copy(), &servers, &addresses, &settings.reach);
-                memory.cache.add_referral(self.asked.arrived, &zone, servers, addresses);
-                self.stack.push(top);
-                return self.work(settings, turn, memory);
-            }
-            Said::Nothing => {
-                // Without an SOA record this isn't remembered, but some servers never send one. If the reply names the
-                // servers of another zone instead, then this server doesn't know the name.
-                if reply.flags / 1024 % 2 == 1 && !names_outside(&reply.authority, &top.zone) {
-                    Outcome::MissingType { proofs: Vec::new() }
-                } else {
-                    top.exchange = Some(exchange);
-                    return self.useless(top, server, open.token, settings, turn, memory);
-                }
-            }
-            Said::Failure => {
-                top.exchange = Some(exchange);
-                return self.useless(top, server, open.token, settings, turn, memory);
-            }
-        };
-        self.close_all();
-        self.remember(&exchange.name, exchange.kind, &found, &mut memory.cache);
-        if !exchange.whole {
-            if let Outcome::MissingName { proofs } = found {
-                // Then nothing exists below it either (RFC 8020).
-                return self.finish_or_work(top, Outcome::MissingName { proofs }, settings, turn, memory);
-            }
-            note(SAME_ZONE, &exchange.name, &top.zone, SAME_ZONE_LIFE, turn.moment.calendar, &mut memory.cache);
-            top.known = exchange.labels;
-            top.steps = top.steps.saturating_add(1);
-            self.stack.push(top);
-            return self.work(settings, turn, memory);
-        }
-        let found = self.renewed(found);
-        self.finish_or_work(top, found, settings, turn, memory)
-    }
-
-    /// This server isn't asked again in this exchange.
-    fn useless(&mut self, top: Descent, server: usize, token: u64, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-    {
-        let mut top = top;
-        if server < top.servers.len() {
-            top.servers[server].out = true;
-        }
-        self.stack.push(top);
-        self.give_up(token, settings, turn, memory)
-    }
-
-    fn or_work(&mut self, top: Descent, server: usize, tcp: bool, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        requires { server < length top.servers }
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-    {
-        match self.send(top, server, tcp, settings, turn, memory) {
-            Step::Again => self.work(settings, turn, memory),
-            other => other,
-        }
-    }
-
-    fn finish_or_work(&mut self, top: Descent, found: Outcome, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-    {
-        match self.finish(top, found, settings) {
-            Step::Again => self.work(settings, turn, memory),
-            other => other,
-        }
-    }
-
-    fn advance(&mut self, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
+    fn advance(&mut self, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
         let Some(top) = self.stack.pop() else {
@@ -486,196 +320,13 @@ impl Question {
             Some(exchange) => exchange.begun,
             None => false,
         };
-        if !top.ready || !has_begun {
-            return self.plan(top, settings, turn.moment.calendar, &memory.cache);
+        if top.pending.is_some() || !top.ready || !has_begun {
+            return self.plan(top, settings, turn, memory);
         }
         self.next_server(top, settings, turn, memory)
     }
 
-    /// What comes before the first query of an exchange. This can't change the cache.
-    fn plan(&mut self, top: Descent, settings: &Settings, calendar: u64, cache: &Cache) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        if !top.ready {
-            return self.start(top, settings, cache);
-        }
-        if top.exchange.is_none() {
-            return self.prepare(top, settings, calendar, cache);
-        }
-        self.begin(top)
-    }
-
-    /// Looks in the cache, and for the closest zone that is known.
-    fn start(&mut self, top: Descent, settings: &Settings, cache: &Cache) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        let mut top = top;
-        match special(top.name.bytes()) {
-            Some(Special::Loopback) => return self.finish(top, Outcome::Loopback, settings),
-            Some(Special::Missing) => {
-                return self.finish(top, Outcome::MissingName { proofs: Vec::new() }, settings);
-            }
-            None => {}
-        }
-        if !self.stack.is_empty() {
-            // The cache may know a bad address or a failure of this server.
-            find_glue(&mut top, self.asked.arrived, cache);
-        }
-        if let Some(item) = cache.answer(self.asked.arrived, top.kind, &top.name, self.asked.checking_disabled) {
-            if top.kind == CNAME && has_dname(&item.answers) {
-                // The CNAME record still has to be made.
-                if let Some(target) = leads_to(&top.name, &item.answers) {
-                    let found = Outcome::Alias { target, records: item.answers, proofs: item.authority };
-                    return self.finish(top, found, settings);
-                }
-            }
-            return self.finish_with(top, item, settings);
-        }
-        if top.kind != CNAME {
-            if let Some(item) = cache.answer(self.asked.arrived, CNAME, &top.name, self.asked.checking_disabled) {
-                if let Some(target) = leads_to(&top.name, &item.answers) {
-                    let found = Outcome::Alias { target, records: item.answers, proofs: item.authority };
-                    return self.finish(top, found, settings);
-                }
-            }
-        }
-        // The DS records of a zone belong to the zone above it.
-        let from = if top.kind == DS { top.name.above() } else { top.name.copy() };
-        enter_closest(&mut top, &from, self.asked.arrived, settings, cache);
-        top.remembered = true;
-        self.stack.push(top);
-        Step::Again
-    }
-
-    fn finish_with(&mut self, top: Descent, item: Item, settings: &Settings) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        let found = match item.nature {
-            Nature::Records => Outcome::Records { records: item.answers, proofs: item.authority },
-            Nature::MissingType => Outcome::MissingType { proofs: item.authority },
-            Nature::MissingName => Outcome::MissingName { proofs: item.authority },
-            Nature::Failure => Outcome::Failure,
-        };
-        self.finish(top, found, settings)
-    }
-
-    /// Decides what to ask the servers of this zone.
-    fn prepare(&mut self, top: Descent, settings: &Settings, calendar: u64, cache: &Cache) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        let mut top = top;
-        renew(&mut top.servers);
-        let exchange = next_exchange(&top.name, top.kind, top.known, top.steps, settings.minimise);
-        if exchange.whole {
-            top.exchange = Some(exchange);
-            self.stack.push(top);
-            return Step::Again;
-        }
-        if let Some(item) = cache.answer(self.asked.arrived, A, &exchange.name, self.asked.checking_disabled) {
-            if let Nature::MissingName = item.nature {
-                return self.finish(top, Outcome::MissingName { proofs: item.authority }, settings);
-            }
-        }
-        // Other data of the name may come from a zone that starts there. Then these servers don't get to see more.
-        if is_noted(SAME_ZONE, &exchange.name, &top.zone, calendar, cache) {
-            top.known = exchange.labels;
-            self.stack.push(top);
-            return Step::Again;
-        }
-        top.exchange = Some(exchange);
-        self.stack.push(top);
-        Step::Again
-    }
-
-    fn begin(&mut self, top: Descent) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        let mut top = top;
-        if !self.permitted {
-            self.stack.push(top);
-            return Step::Begin;
-        }
-        self.permitted = false;
-        self.waited = false;
-        if let Some(mut exchange) = top.exchange.take() {
-            exchange.begun = true;
-            top.exchange = Some(exchange);
-        }
-        self.stack.push(top);
-        Step::Again
-    }
-
-    /// Gives the next server its turn. After each had one, servers without an address are looked up.
-    fn next_server(&mut self, top: Descent, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-    {
-        let mut top = top;
-        if self.log.is_full() {
-            return self.finish_failed(top, settings, turn, memory);
-        }
-        let random = (turn.moment.random / 65536) as usize;
-        let chosen = choose(&top.servers, &memory.bad, turn.moment.now, self.last_four, random);
-        let is_new = match chosen {
-            Some(server) => top.servers[server].turns == 0,
-            None => false,
-        };
-        if !is_new && self.lookups < MOST_LOOKUPS && self.stack.len() + 1 < MOST_DEPTH {
-            if let Some(name) = top.unknown.pop() {
-                let is_known = is_same(name.bytes(), top.name.bytes()) || self.is_looked_up(&name);
-                self.stack.push(top);
-                if !is_known {
-                    self.lookups += 1;
-                    self.close_all();
-                    let kind = if settings.reach.four { A } else { AAAA };
-                    self.stack.push(Descent::new(name, kind));
-                }
-                return Step::Again;
-            }
-        }
-        let Some(server) = chosen else {
-            return self.no_server(top, settings, turn, memory);
-        };
-        top.servers[server].turns += 1;
-        self.send(top, server, false, settings, turn, memory)
-    }
-
-    fn is_looked_up(&self, name: &Name) -> bool {
-        for one in &self.stack {
-            if is_same(one.name.bytes(), name.bytes()) {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// All servers failed. If the cache knew them, the zone above may know better ones by now.
-    fn no_server(&mut self, top: Descent, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
-    {
-        let mut top = top;
-        let calendar = turn.moment.calendar;
-        let can_retry = top.remembered && !top.retried && labels(top.zone.bytes()) > 0;
-        if !can_retry || is_noted(ALL_FAILED, &top.zone, &top.zone, calendar, &memory.cache) {
-            return self.finish_failed(top, settings, turn, memory);
-        }
-        note(ALL_FAILED, &top.zone, &top.zone, FAILURE_LIFE, calendar, &mut memory.cache);
-        self.close_all();
-        let from = top.zone.above();
-        enter_closest(&mut top, &from, self.asked.arrived, settings, &memory.cache);
-        top.steps = 0;
-        top.retried = true;
-        self.stack.push(top);
-        Step::Again
-    }
-
-    fn finish_failed(&mut self, top: Descent, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        memory.cache.add_failure(turn.moment.calendar, top.kind, &top.name, FAILURE_LIFE);
-        self.finish(top, Outcome::Failure, settings)
-    }
-
-    fn send(&mut self, top: Descent, server: usize, tcp: bool, settings: &Settings, turn: Turn, memory: &mut Memory) -> Step
+    pub fn send(&mut self, top: Descent, server: usize, tcp: bool, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         requires { server < length top.servers }
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
@@ -733,7 +384,7 @@ impl Question {
         }
     }
 
-    fn close_token(&mut self, token: u64)
+    pub fn close_token(&mut self, token: u64)
         ensures same { specs.Same self.old self.new }
     {
         if let Some(at) = self.open_at(token) {
@@ -748,152 +399,6 @@ impl Question {
             self.closed.push(open.token);
         }
         self.queries.clear();
-    }
-
-    /// Ends the descent that was worked on.
-    fn finish(&mut self, top: Descent, found: Outcome, settings: &Settings) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        self.close_all();
-        let Some(mut lower) = self.stack.pop() else {
-            return self.conclude(top, found);
-        };
-        // It was for the address of a server. That isn't an alias (RFC 2181, section 10.3), so none is followed.
-        let lacks_address = match found {
-            Outcome::Records { records, proofs: _ } => {
-                let before = lower.servers.len();
-                add_addresses(&records, &settings.reach, false, &mut lower.servers);
-                lower.servers.len() == before
-            }
-            Outcome::MissingType { proofs: _ } => true,
-            _ => false,
-        };
-        add_addresses(&top.glue, &settings.reach, true, &mut lower.servers);
-        self.stack.push(lower);
-        if lacks_address && top.kind == A && settings.reach.six {
-            self.stack.push(Descent::new(top.name, AAAA));
-        }
-        Step::Again
-    }
-
-    /// Ends the question, or goes on with the target of an alias.
-    fn conclude(&mut self, top: Descent, found: Outcome) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-    {
-        match found {
-            Outcome::Records { records, proofs } => {
-                add_new(records, &mut self.answers);
-                add_new(proofs, &mut self.authority);
-                self.end(End::Records)
-            }
-            Outcome::Alias { target, records, proofs } => {
-                if self.aliases >= MOST_ALIASES {
-                    return self.fail();
-                }
-                self.aliases += 1;
-                let made = made_alias(&top.name, &target, &records);
-                add_new(records, &mut self.answers);
-                if let Some(record) = made {
-                    self.answers.push(record);
-                }
-                add_new(proofs, &mut self.authority);
-                // Nobody could get this answer. Without a limit, long chains would fill the memory.
-                if size(&self.answers).saturating_add(size(&self.authority)) > MOST_BYTES {
-                    return self.fail();
-                }
-                if self.asked.kind == CNAME {
-                    // The record that was made is the answer (RFC 6672, section 3.1).
-                    return self.end(End::Records);
-                }
-                self.stack.push(Descent::new(target, self.asked.kind));
-                Step::Again
-            }
-            Outcome::TooLong { records, proofs } => {
-                add_new(records, &mut self.answers);
-                add_new(proofs, &mut self.authority);
-                self.end(End::TooLong)
-            }
-            Outcome::MissingType { proofs } => {
-                add_new(proofs, &mut self.authority);
-                self.end(End::MissingType)
-            }
-            Outcome::MissingName { proofs } => {
-                add_new(proofs, &mut self.authority);
-                self.end(End::MissingName)
-            }
-            Outcome::Loopback => match loopback(top.name, self.asked.kind) {
-                Some(record) => {
-                    self.answers.push(record);
-                    self.end(End::Records)
-                }
-                None => self.end(End::MissingType),
-            },
-            Outcome::Failure => self.fail(),
-        }
-    }
-
-    fn end(&mut self, end: End) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-        ensures ends { specs.HasEnded result }
-    {
-        self.close_all();
-        let answers = std::mem::replace(&mut self.answers, Vec::new());
-        let authority = std::mem::replace(&mut self.authority, Vec::new());
-        Step::End(Found { end, answers, authority })
-    }
-
-    pub fn fail(&mut self) -> Step
-        ensures quiet { specs.GoesQuietly self.old self.new result }
-        ensures ends { specs.HasEnded result }
-    {
-        self.close_all();
-        Step::End(Found { end: End::Failure, answers: Vec::new(), authority: Vec::new() })
-    }
-
-    /// Puts it in the cache. Until validation exists, everything counts as insecure.
-    fn remember(&self, name: &Name, kind: u16, found: &Outcome, cache: &mut Cache) {
-        match found {
-            Outcome::Records { records, proofs } => {
-                cache.add(self.asked.arrived, Label::Insecure, Nature::Records, kind, name, copies(records), copies(proofs));
-            }
-            Outcome::Alias { target: _, records, proofs } => {
-                cache.add(self.asked.arrived, Label::Insecure, Nature::Records, CNAME, name, copies(records), copies(proofs));
-            }
-            Outcome::MissingType { proofs } => {
-                cache.add(self.asked.arrived, Label::Insecure, Nature::MissingType, kind, name, Vec::new(), copies(proofs));
-            }
-            Outcome::MissingName { proofs } => {
-                cache.add(self.asked.arrived, Label::Insecure, Nature::MissingName, kind, name, Vec::new(), copies(proofs));
-            }
-            _ => {}
-        }
-    }
-
-    /// Gives new data the same TTL as if it came from the cache.
-    fn renewed(&self, found: Outcome) -> Outcome {
-        match found {
-            Outcome::Records { records, proofs } => {
-                let item = fresh(self.asked.arrived, Label::Insecure, Nature::Records, records, proofs);
-                Outcome::Records { records: item.answers, proofs: item.authority }
-            }
-            Outcome::Alias { target, records, proofs } => {
-                let item = fresh(self.asked.arrived, Label::Insecure, Nature::Records, records, proofs);
-                Outcome::Alias { target, records: item.answers, proofs: item.authority }
-            }
-            Outcome::TooLong { records, proofs } => {
-                let item = fresh(self.asked.arrived, Label::Insecure, Nature::Records, records, proofs);
-                Outcome::TooLong { records: item.answers, proofs: item.authority }
-            }
-            Outcome::MissingType { proofs } => {
-                let item = fresh(self.asked.arrived, Label::Insecure, Nature::MissingType, Vec::new(), proofs);
-                Outcome::MissingType { proofs: item.authority }
-            }
-            Outcome::MissingName { proofs } => {
-                let item = fresh(self.asked.arrived, Label::Insecure, Nature::MissingName, Vec::new(), proofs);
-                Outcome::MissingName { proofs: item.authority }
-            }
-            other => other,
-        }
     }
 
     /// Waits until another question got the reply that this one needs.
@@ -926,52 +431,6 @@ impl Question {
     }
 }
 
-fn note(sort: u16, name: &Name, zone: &Name, seconds: u32, calendar: u64, cache: &mut Cache) {
-    if let Some(record) = new_record(zone.copy(), NS, seconds, &[0]) {
-        let mut records = Vec::new();
-        records.push(record);
-        cache.add_note(calendar, sort, name, records);
-    }
-}
-
-/// Whether there is such a note about this very zone, and not about one above or below it.
-fn is_noted(sort: u16, name: &Name, zone: &Name, calendar: u64, cache: &Cache) -> bool {
-    let Some(item) = cache.note(calendar, sort, name) else {
-        return false;
-    };
-    match item.answers.first() {
-        Some(record) => is_same(record.owner.bytes(), zone.bytes()),
-        None => false,
-    }
-}
-
-/// Looks for a zone above this server that has an address for it.
-fn find_glue(top: &mut Descent, arrived: u64, cache: &Cache) {
-    let mut from = top.name.copy();
-    for _ in 0..labels(top.name.bytes()) {
-        let Some((above, item)) = cache.referral(arrived, &from) else {
-            return;
-        };
-        top.keep_glue(&item.authority);
-        let count = labels(from.bytes());
-        if !top.glue.is_empty() || above >= count {
-            return;
-        }
-        from = ending(&from, count - above).above();
-    }
-}
-
-fn enter_closest(top: &mut Descent, from: &Name, arrived: u64, settings: &Settings, cache: &Cache) {
-    if let Some((above, item)) = cache.referral(arrived, from) {
-        let count = labels(from.bytes());
-        let zone = ending(from, if above <= count { count - above } else { 0 });
-        top.enter(zone, &item.answers, &item.authority, &settings.reach);
-    } else {
-        let root = ending(from, 0);
-        top.enter_root(root, &settings.reach);
-    }
-}
-
 fn turn_length(turns: u8) -> u64 {
     match turns {
         0 | 1 => 500,
@@ -980,13 +439,3 @@ fn turn_length(turns: u8) -> u64 {
     }
 }
 
-fn server_at(top: &Descent, address: Address) -> Option<usize>
-    ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length top.now.servers ] }
-{
-    for i in 0..top.servers.len() {
-        if top.servers[i].address.number == address.number {
-            return Some(i);
-        }
-    }
-    None
-}

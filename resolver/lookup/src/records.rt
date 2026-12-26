@@ -1,58 +1,14 @@
 //! Small things about records.
 
-use packet::{is_same, is_within, moved, new_record, whole_name, Name, Record};
+use packet::{is_within, new_record, Name, Record};
 
 const A: u16 = 1;
 const NS: u16 = 2;
-const CNAME: u16 = 5;
 const AAAA: u16 = 28;
 const DNAME: u16 = 39;
 
 /// Seconds. The address of `localhost` never changes.
 const LOCAL_LIFE: u32 = 86_400;
-
-/// Each record is compared with so many others, which bounds the work for a reply with thousands of them.
-const MOST_COMPARED: usize = 256;
-
-/// Adds the records that aren't there yet (RFC 2181, section 5). After the first 256, others may come twice.
-pub fn add_new(records: Vec<Record>, out: &mut Vec<Record>) {
-    for record in records {
-        if !is_there(&record, out) {
-            out.push(record);
-        }
-    }
-}
-
-fn is_there(record: &Record, records: &[Record]) -> bool {
-    let mut count = 0;
-    for one in records {
-        if count >= MOST_COMPARED {
-            return false;
-        }
-        count += 1;
-        if is_twin(one, record) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Whether two records only differ in their TTL.
-fn is_twin(one: &Record, other: &Record) -> bool {
-    one.kind == other.kind
-        && one.class == other.class
-        && one.rdata == other.rdata
-        && is_same(one.owner.bytes(), other.owner.bytes())
-}
-
-/// The least that these need in a message, where a compressed name has 2 bytes and the other fields have 10.
-pub fn size(records: &[Record]) -> usize {
-    let mut size: usize = 0;
-    for record in records {
-        size = size.saturating_add(record.rdata.len()).saturating_add(12);
-    }
-    size
-}
 
 /// Whether one of these names a server of a zone that isn't `zone` or below it.
 pub fn names_outside(records: &[Record], zone: &Name) -> bool {
@@ -73,29 +29,6 @@ pub fn has_dname(records: &[Record]) -> bool {
     false
 }
 
-/// Where an alias in the cache leads: with a CNAME record of the name, or a DNAME record above it.
-pub fn leads_to(name: &Name, records: &[Record]) -> Option<Name> {
-    for record in records {
-        if record.kind == CNAME {
-            return whole_name(&record.rdata);
-        }
-        if record.kind == DNAME {
-            return moved(name.bytes(), record.owner.bytes(), &record.rdata);
-        }
-    }
-    None
-}
-
-/// The CNAME record that goes with a DNAME record (RFC 6672, section 3.1).
-pub fn made_alias(name: &Name, target: &Name, records: &[Record]) -> Option<Record> {
-    for record in records {
-        if record.kind == DNAME {
-            return new_record(name.copy(), CNAME, record.ttl, target.bytes());
-        }
-    }
-    None
-}
-
 /// The address of the computer itself.
 pub fn loopback(name: Name, kind: u16) -> Option<Record> {
     if kind == A {
@@ -105,12 +38,4 @@ pub fn loopback(name: Name, kind: u16) -> Option<Record> {
         return new_record(name, kind, LOCAL_LIFE, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
     }
     None
-}
-
-pub fn copies(records: &[Record]) -> Vec<Record> {
-    let mut out = Vec::new();
-    for record in records {
-        out.push(record.copy());
-    }
-    out
 }

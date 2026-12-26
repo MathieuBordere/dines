@@ -1,10 +1,10 @@
 //! All open questions, and who waits for them.
 
 use crate::query::{Origin, Query};
-use crate::question::{End, Finished, Found, Memory, Moment, Question, Settings, Step, Turn};
+use crate::question::{Finished, Memory, Moment, Question, Settings, Step, Turn};
 use crate::servers::Bad;
-use cache::Cache;
 use packet::Name;
+use trust::{Found, Vault, World};
 
 const MOST_QUESTIONS: usize = 500;
 const MOST_CLIENTS: usize = 4000;
@@ -13,12 +13,13 @@ const OLD: u64 = 2_000;
 
 /// What has to happen outside, in this order.
 #[derive(Drop)]
-pub struct Actions {
+#[keyed_by(World)]
+pub struct Actions<W: World> {
     /// The tokens of sockets that aren't needed anymore.
     pub closes: Vec<u64>,
     /// Each needs a socket of its own, with a random port for UDP.
     pub queries: Vec<Query>,
-    pub finished: Vec<Finished>,
+    pub finished: Vec<Finished<W>>,
 }
 
 /// Where a new client goes.
@@ -31,22 +32,23 @@ enum Place {
 }
 
 #[derive(Drop)]
-pub struct Table {
-    settings: Settings,
-    memory: Memory,
-    questions: Vec<Question>,
+#[keyed_by(World)]
+pub struct Table<W: World> {
+    settings: Settings<W>,
+    memory: Memory<W>,
+    questions: Vec<Question<W>>,
     /// Of the next query. No two are equal within centuries.
     token: u64,
     ghost few: { length questions ≤ 500 },
     ghost few_clients: { length (specs.people (specs.views questions)) ≤ 4000 },
 }
 
-impl Table {
+impl<W: World> Table<W> {
     /// `cache_size` is in bytes.
-    pub fn new(settings: Settings, cache_size: usize) -> Table
+    pub fn new(settings: Settings<W>, cache_size: usize) -> Table<W>
         ensures { (result.settings ≡ settings) × (result.questions ≡ []) }
     {
-        let memory = Memory { cache: Cache::new(cache_size), bad: Bad::new() };
+        let memory = Memory { vault: Vault::new(cache_size), bad: Bad::new() };
         Table { settings, memory, questions: Vec::new(), token: 0 }
     }
 
@@ -59,7 +61,8 @@ impl Table {
     }
 
     /// A client asks something. Whoever calls this makes sure that the number of the client is new.
-    pub fn ask(&mut self, moment: Moment, client: u64, name: Name, kind: u16, checking_disabled: bool) -> Actions
+    pub fn ask(&mut self, moment: Moment, client: u64, name: Name, kind: u16, checking_disabled: bool) -> Actions<W>
+        requires { W-World.happens moment.calendar }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures asks {
             specs.Asks moment client name kind checking_disabled self.old.settings.reach self.old.token
@@ -67,14 +70,15 @@ impl Table {
         }
     {
         let mut out = none();
+        let turn = self.turn(moment);
         let mut question = Question::new(name.copy(), kind, checking_disabled, client, moment);
-        if let Some(found) = self.find_known(&mut question, moment) {
+        if let Some(found) = self.find_known(&mut question, turn) {
             out.finished.push(Finished { clients: question.asked.clients, found });
             return out;
         }
         match self.find_place(moment, &name, kind, checking_disabled, &mut out) {
             Place::Full => {
-                out.finished.push(refused(client));
+                out.finished.push(refused(client, name, kind, checking_disabled));
                 return out;
             }
             Place::At(at) => {
@@ -83,13 +87,12 @@ impl Table {
             }
             Place::New => {}
         }
-        let turn = self.turn(moment);
         self.go_on(question, Step::Begin, turn, &mut out);
         out
     }
 
     /// A packet came in at the socket of a query. Over TCP, it is without the length in front.
-    pub fn arrived(&mut self, moment: Moment, origin: Origin, packet: &[u8]) -> Actions
+    pub fn arrived(&mut self, moment: Moment, origin: Origin, packet: &[u8]) -> Actions<W>
         ensures same { self.new.settings ≡ self.old.settings }
         ensures moves {
             specs.Moves (specs.views self.old.questions) (specs.views self.new.questions) self.old.settings.reach
@@ -114,7 +117,7 @@ impl Table {
     }
 
     /// The connection of a query failed.
-    pub fn broken(&mut self, moment: Moment, token: u64) -> Actions
+    pub fn broken(&mut self, moment: Moment, token: u64) -> Actions<W>
         ensures same { self.new.settings ≡ self.old.settings }
         ensures moves {
             specs.Moves (specs.views self.old.questions) (specs.views self.new.questions) self.old.settings.reach
@@ -134,7 +137,7 @@ impl Table {
     }
 
     /// Goes on with one question whose time has come. Call it until it gives `None`.
-    pub fn wake(&mut self, moment: Moment) -> Option<Actions>
+    pub fn wake(&mut self, moment: Moment) -> Option<Actions<W>>
         ensures same { self.new.settings ≡ self.old.settings }
         ensures moves {
             elim result [
@@ -167,24 +170,28 @@ impl Table {
     }
 
     /// The answer, if no server is needed for it. This takes no place, so a flood of slow questions doesn't stop it.
-    fn find_known(&self, question: &mut Question, moment: Moment) -> Option<Found>
-        ensures { specs.Same question.old question.new }
+    fn find_known(&mut self, question: &mut Question<W>, turn: Turn) -> Option<Found<W>>
+        ensures question { specs.Same question.old question.new }
+        ensures found { (it : _) → result ≡ Some it → specs.IsOf question.old.asked it }
+        ensures same {
+            (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) × (self.new.questions ≡ self.old.questions)
+        }
     {
         let asked = &question.asked;
         if let Place::At(_) = place(&self.questions, &asked.name, asked.kind, asked.checking_disabled) {
             return None;
         }
-        match question.look(&self.settings, moment.calendar, &self.memory.cache) {
+        match question.look(&self.settings, turn, &mut self.memory) {
             Step::End(found) => Some(found),
             _ => None,
         }
     }
 
     /// Finds a place for one more client. If there is none, an old question gives way.
-    fn find_place(&mut self, moment: Moment, name: &Name, kind: u16, checking_disabled: bool, out: &mut Actions) -> Place
+    fn find_place(&mut self, moment: Moment, name: &Name, kind: u16, checking_disabled: bool, out: &mut Actions<W>) -> Place
         ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
         ensures evicts {
-            (finished : List types.question-Finished) × (out.new.finished ≡ out.old.finished ++ finished)
+            (finished : List (types.question-Finished W)) × (out.new.finished ≡ out.old.finished ++ finished)
             × specs.Evicts moment.now (specs.views self.old.questions) (specs.views self.new.questions) finished
         }
         ensures quiet { out.new.queries ≡ out.old.queries }
@@ -199,11 +206,11 @@ impl Table {
     }
 
     /// Ends the oldest question, unless it is still young.
-    fn make_room(&mut self, moment: Moment, out: &mut Actions)
+    fn make_room(&mut self, moment: Moment, out: &mut Actions<W>)
         requires { specs.IsFull (specs.views self.old.questions) }
         ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
         ensures evicts {
-            (finished : List types.question-Finished) × (out.new.finished ≡ out.old.finished ++ finished)
+            (finished : List (types.question-Finished W)) × (out.new.finished ≡ out.old.finished ++ finished)
             × specs.Evicts moment.now (specs.views self.old.questions) (specs.views self.new.questions) finished
         }
         ensures quiet { out.new.queries ≡ out.old.queries }
@@ -220,13 +227,14 @@ impl Table {
     }
 
     /// Lets the question ask something new, unless another one is asking that already.
-    fn go_on(&mut self, question: Question, step: Step, turn: Turn, out: &mut Actions)
+    fn go_on(&mut self, question: Question<W>, step: Step<W>, turn: Turn, out: &mut Actions<W>)
         requires few { length self.old.questions < 500 }
         requires few_clients { length (specs.people (specs.views self.old.questions)) + length question.asked.clients ≤ 4000 }
+        requires own { specs.Answers question.asked step }
         ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
         ensures moves {
             (before : List specs.Sent) → specs.Logged before question.log self.old.settings.reach turn step
-            → (queries : List types.query-Query) × (finished : List types.question-Finished)
+            → (queries : List types.query-Query) × (finished : List (types.question-Finished W))
               × specs.Adds out.old out.new queries finished
               × specs.GoesOn (record { asked = question.asked; sent = before; }) (specs.views self.old.questions)
                   (specs.views self.new.questions) self.old.settings.reach turn queries finished
@@ -257,13 +265,14 @@ impl Table {
     }
 
     /// Puts a question back, or ends it.
-    fn settle(&mut self, question: Question, step: Step, now: u64, out: &mut Actions)
+    fn settle(&mut self, question: Question<W>, step: Step<W>, now: u64, out: &mut Actions<W>)
         requires few { length self.old.questions < 500 }
         requires few_clients { length (specs.people (specs.views self.old.questions)) + length question.asked.clients ≤ 4000 }
+        requires own { specs.Answers question.asked step }
         ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
         ensures memory { self.new.memory ≡ self.old.memory }
         ensures settles {
-            (queries : List types.query-Query) × (finished : List types.question-Finished)
+            (queries : List types.query-Query) × (finished : List (types.question-Finished W))
             × specs.Adds out.old out.new queries finished
             × specs.Settles (specs.view question) step (specs.views self.old.questions) (specs.views self.new.questions)
                 queries finished
@@ -311,7 +320,7 @@ impl Table {
 }
 
 /// Lets those go on that wait for another question to get a reply to this.
-fn hurry(questions: &mut Vec<Question>, name: &Name, kind: u16, now: u64)
+fn hurry<W: World>(questions: &mut Vec<Question<W>>, name: &Name, kind: u16, now: u64)
     ensures views { specs.views questions.new ≡ specs.views questions.old }
     ensures prompt { specs.overdue now questions.new ≤ specs.overdue now questions.old }
 {
@@ -323,7 +332,7 @@ fn hurry(questions: &mut Vec<Question>, name: &Name, kind: u16, now: u64)
 }
 
 /// Takes out a question. The others may change places.
-fn take_out(questions: &mut Vec<Question>, at: usize) -> Question
+fn take_out<W: World>(questions: &mut Vec<Question<W>>, at: usize) -> Question<W>
     requires { at < length questions.old }
     ensures perm { specs.SameQuestions questions.old (result ∷ questions.new) }
     ensures at { specs.HasAt questions.old at result }
@@ -331,12 +340,12 @@ fn take_out(questions: &mut Vec<Question>, at: usize) -> Question
     questions.swap_remove(at)
 }
 
-fn find(questions: &[Question], name: &Name, kind: u16, checking_disabled: bool) -> Option<usize>
+fn find<W: World>(questions: &[Question<W>], name: &Name, kind: u16, checking_disabled: bool) -> Option<usize>
     ensures {
         elim result [
           | None ↦ ⊤
           | Some at ↦
-              (it : specs.Question) × specs.HasAt questions.now at it × specs.IsFor it.asked name.now kind checking_disabled
+              (it : specs.Question W) × specs.HasAt questions.now at it × specs.IsFor it.asked name.now kind checking_disabled
         ]
     }
 {
@@ -348,7 +357,7 @@ fn find(questions: &[Question], name: &Name, kind: u16, checking_disabled: bool)
     None
 }
 
-fn asking(questions: &[Question], token: u64) -> Option<usize>
+fn asking<W: World>(questions: &[Question<W>], token: u64) -> Option<usize>
     ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length questions.now ] }
 {
     for i in 0..questions.len() {
@@ -359,11 +368,11 @@ fn asking(questions: &[Question], token: u64) -> Option<usize>
     None
 }
 
-fn due(questions: &[Question], now: u64) -> Option<usize>
+fn due<W: World>(questions: &[Question<W>], now: u64) -> Option<usize>
     ensures {
         elim result [
           | None ↦ specs.NoneDue now questions.now (length questions.now)
-          | Some at ↦ (it : specs.Question) × specs.HasAt questions.now at it × (it.timer ≤ now)
+          | Some at ↦ (it : specs.Question W) × specs.HasAt questions.now at it × (it.timer ≤ now)
         ]
     }
 {
@@ -376,7 +385,7 @@ fn due(questions: &[Question], now: u64) -> Option<usize>
 }
 
 /// The question that has to go on first.
-fn soonest(questions: &[Question]) -> Option<usize>
+fn soonest<W: World>(questions: &[Question<W>]) -> Option<usize>
     ensures {
         elim result [
           | None ↦ length questions.now ≡ 0
@@ -397,7 +406,7 @@ fn soonest(questions: &[Question]) -> Option<usize>
     best
 }
 
-fn oldest(questions: &[Question]) -> Option<usize>
+fn oldest<W: World>(questions: &[Question<W>]) -> Option<usize>
     ensures { elim result [ None ↦ ⊤ | Some at ↦ specs.IsOldest questions.now at (length questions.now) ] }
 {
     let mut best: Option<usize> = None;
@@ -414,7 +423,7 @@ fn oldest(questions: &[Question]) -> Option<usize>
 }
 
 /// Whether a question is waiting for a reply to this.
-fn is_asked(questions: &[Question], asked: Option<(Name, u16)>) -> bool {
+fn is_asked<W: World>(questions: &[Question<W>], asked: Option<(Name, u16)>) -> bool {
     let Some((name, kind)) = asked else {
         return false;
     };
@@ -427,7 +436,7 @@ fn is_asked(questions: &[Question], asked: Option<(Name, u16)>) -> bool {
 }
 
 /// Where one more client fits, if there is a place now.
-fn place(questions: &[Question], name: &Name, kind: u16, checking_disabled: bool) -> Place
+fn place<W: World>(questions: &[Question<W>], name: &Name, kind: u16, checking_disabled: bool) -> Place
     ensures { specs.IsPlace questions.now name.now kind checking_disabled result }
 {
     let same = find(questions, name, kind, checking_disabled);
@@ -441,7 +450,7 @@ fn place(questions: &[Question], name: &Name, kind: u16, checking_disabled: bool
 }
 
 /// Whether one more client fits, and also one more question if it `is_new`.
-fn has_place(questions: &[Question], is_new: bool) -> bool
+fn has_place<W: World>(questions: &[Question<W>], is_new: bool) -> bool
     ensures {
         result ≡ true
         → (length (specs.people (specs.views questions.now)) < 4000) × (is_new ≡ true → length questions.now < 500)
@@ -462,16 +471,19 @@ fn has_place(questions: &[Question], is_new: bool) -> bool
     true
 }
 
-fn none() -> Actions
+fn none<W: World>() -> Actions<W>
     ensures { (result.closes ≡ []) × (result.queries ≡ []) × (result.finished ≡ []) }
 {
     Actions { closes: Vec::new(), queries: Vec::new(), finished: Vec::new() }
 }
 
-fn refused(client: u64) -> Finished
-    ensures { result.clients ≡ [ client ] }
+fn refused<W: World>(client: u64, name: Name, kind: u16, checking_disabled: bool) -> Finished<W>
+    ensures clients { result.clients ≡ [ client ] }
+    ensures found {
+        (result.found.name ≡ name) × (result.found.kind ≡ kind) × (result.found.checking_disabled ≡ checking_disabled)
+    }
 {
     let mut clients = Vec::new();
     clients.push(client);
-    Finished { clients, found: Found { end: End::Failure, answers: Vec::new(), authority: Vec::new() } }
+    Finished { clients, found: Found::failure(name, kind, checking_disabled) }
 }

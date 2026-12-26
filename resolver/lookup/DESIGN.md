@@ -1,6 +1,6 @@
 # Design: finding answers
 
-How `lookup` works, for the rules R1 and R6 to R10. The owner approved the choices A to M and the details at the end on 26 December 2026.
+How `lookup` works, for the rules R1 and R6 to R10. How it validates is in [the design of `dnssec`](../dnssec/DESIGN.md), choices N to Y. The owner approved the choices A to M and the details at the end on 26 December 2026.
 
 An event goes in: a question, a packet, a broken connection, or the time for which a timer was set. A new state and a list of actions come out: sockets to close, queries to send, and answers for clients. Each event brings the monotonic time, the calendar, and random bytes from the kernel. Nothing here opens a socket, reads a clock or waits, so the proofs and the tests see everything.
 
@@ -8,7 +8,7 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 
 1. **Exchange:** one name and type, at the servers of one zone. Several queries for it may be open.
 2. **Descent:** from the closest zone that the cache knows down to the name, with minimal names and referrals. For DS records it starts above the name.
-3. **Question:** follows aliases, and has a stack of descents. The last one is worked on; those before it wait for the address of a server. All its queries pass one log, which enforces R6, R9 and R10. Validation will come here, because it needs descents of its own.
+3. **Question:** follows aliases, and has a stack of descents. The last one is worked on; those before it wait for the address of a server. All its queries pass one log, which enforces R6, R9 and R10. Keys and DS records that validation needs are goals of the same question, with descents of their own.
 4. **Table:** the open questions by name, type and CD flag, with their clients.
 
 ## Choices
@@ -39,4 +39,12 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 - If a server has no IPv4 address that may be asked, its IPv6 address is looked up. An alias of a server's name isn't followed, because it may not have one (RFC 2181, section 10.3).
 - A question that has more to do goes on 1 ms later, not in the same moment. So calling `wake` until it gives `None` always ends.
 
-Until validation exists, everything counts as insecure, as in a resolver without trust anchors.
+## Details that came up with validation
+
+The owner hasn't seen these yet.
+
+- A negative answer whose SOA record isn't signed well is bogus, even if its proofs are right.
+- A question looks for at most 60 sets of keys and DS records. A reply that needs more counts as bogus.
+- The limit of choice E on depth counts lookups of servers' addresses, and not those for keys and DS records.
+- The addresses of servers aren't validated. A wrong one only leads to data that is validated itself.
+- That a delegation is unsigned is remembered for up to 3 hours, so names below it need no further proofs.
