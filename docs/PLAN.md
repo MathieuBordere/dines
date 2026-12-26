@@ -93,6 +93,7 @@ About **26 hours** of Claude's working time, and between 12 and 46. That include
 - **Cache, measured:** 75 minutes with four reviews, for 1,070 lines of code and 4,172 of specifications and proofs.
 - **Resolving, measured:** 2 hours and 20 minutes with four reviews, for about 2,700 lines of code and 3,700 of specifications and proofs. That an answer has the right records is only tested.
 - **The rules for DNSSEC, measured:** 53 minutes with two reviews, for 1,792 lines of code and 2,174 of specifications and proofs. Fetching keys and DS records comes on top.
+- **Validation in the lookup, measured:** 1 hour and 35 minutes with three reviews, for about 2,100 lines of code and 2,700 of specifications and proofs. That the right things are asked is only tested.
 - **Crypto, measured:** about 65 minutes with two reviews, for 1,851 lines of code and 5,349 of specifications and proofs. That includes most of step 4: a signature is accepted exactly when the standards' formulas accept it. That those formulas add points is taken from the literature.
 - **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
