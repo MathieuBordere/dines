@@ -4,7 +4,7 @@ use crate::arc::{arc_of, Arc};
 use crate::checker::{Checker, Crypto};
 use crate::proofs::Proofs;
 use crate::settings::Settings;
-use crate::signature::{is_expanded, signed_by};
+use crate::signature::signed_whole;
 use crate::span::{span_of, Span};
 use packet::{is_same, Name, Record};
 
@@ -150,14 +150,7 @@ fn is_plain<C: Crypto>(
     ensures costs { checker.new.checks ≤ checker.old.checks }
 {
     let set = set_of(records, at);
-    let mut start = 0;
-    'signatures: while let Some(n) = signed_by::<C>(checker, settings, now, zone, keys, &set, records, start) {
-        if !is_expanded(records[at].owner.bytes(), &records[n]) {
-            return true;
-        }
-        start = n + 1;
-    }
-    false
+    signed_whole::<C>(checker, settings, now, zone, keys, &set, records).is_some()
 }
 
 /// The record, and then all others with the same name and type.

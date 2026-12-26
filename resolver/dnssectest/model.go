@@ -154,7 +154,7 @@ func (s *settings) keysHold(zone path, vouchers, keys, signatures []dnstest.RR) 
 			vouched = append(vouched, key)
 		}
 	}
-	return slices.IndexFunc(signatures, func(sig dnstest.RR) bool { return s.valid(zone, vouched, keys, sig) })
+	return slices.IndexFunc(signatures, func(sig dnstest.RR) bool { return s.valid(zone, vouched, keys, sig) && !isExpanded(keys[0].Name, sig) })
 }
 
 func (s *settings) fits(zone path, voucher, key dnstest.RR, strong bool) bool {

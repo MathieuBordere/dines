@@ -3,7 +3,7 @@
 use crate::checker::{Checker, Crypto};
 use crate::fields::{byte_at, from, pair_at};
 use crate::settings::Settings;
-use crate::signature::{has_tag, may_sign, signed_by};
+use crate::signature::{has_tag, may_sign, signed_whole};
 use packet::{is_same, Record};
 
 const DS: u16 = 43;
@@ -30,7 +30,7 @@ pub fn keys_hold<C: Crypto>(
         return None;
     }
     let vouched = vouched::<C>(checker, settings, zone, vouchers, keys);
-    signed_by::<C>(checker, settings, now, zone, &vouched, keys, signatures, 0)
+    signed_whole::<C>(checker, settings, now, zone, &vouched, keys, signatures)
 }
 
 fn vouched<C: Crypto>(

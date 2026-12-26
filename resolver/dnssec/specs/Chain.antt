@@ -5,7 +5,7 @@ from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.specs.Arcs use arc_of
 from Rattle.dnssec.specs.Fields use byte_at, pair_at
 from Rattle.dnssec.specs.Settings use any, is_anchor
-from Rattle.dnssec.specs.Signatures use IsSigned, Primitives, has_tag, is_expanded, may_sign
+from Rattle.dnssec.specs.Signatures use IsSignedWhole, Primitives, has_tag, may_sign
 from Rattle.dnssec.specs.Spans use span_of
 from Rattle.dnssec.types use arc-Arc as Arc, proofs-Proofs as Proofs, settings-Settings as Settings, span-Span as Span
 from Rattle.packet.specs.Canonical use lower
@@ -61,13 +61,13 @@ abbrev pub are_keys : List Record → Bool
 are_keys [] = false
 are_keys (first ∷ _) = first.kind == 48
 
--- One of the keys is vouched for, and signed them all.
+-- One of the keys is vouched for, and signed them all. A key set never comes from a wildcard (D3).
 abbrev pub KeysHold : Primitives → Settings → (now : ℕ) (zone : List ℕ) (vouchers keys signatures : List Record)
     → (n : ℕ) → Type 0
 KeysHold does settings now zone vouchers keys signatures n =
     (are_keys keys ≡ true)
     × (vouched : List Record) × AreVouched does settings zone vouchers keys vouched
-    × IsSigned does settings now zone vouched keys signatures n
+    × IsSignedWhole does settings now zone vouched keys signatures n
 
 -- ---- The proofs that a zone signed
 
@@ -75,9 +75,7 @@ mod _ (does : Primitives) (settings : Settings) (now : ℕ) (zone : List ℕ) (k
   -- The zone signed a set that begins with this record, and under its own name instead of that of a wildcard.
   abbrev pub IsPlain : Record → Type 0
   IsPlain it =
-      (others : List Record) × (n : ℕ) × (signature : Record)
-      × IsSigned does settings now zone keys (it ∷ others) records n
-      × HasAt records n signature × (is_expanded it.owner signature ≡ false)
+      (others : List Record) × (n : ℕ) × IsSignedWhole does settings now zone keys (it ∷ others) records n
 
   abbrev pub SpanHolds : Span → Type 0
   SpanHolds span =

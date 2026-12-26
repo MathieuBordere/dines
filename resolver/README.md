@@ -158,6 +158,7 @@ The functions of `dnssec` get records, keys and the time, and tell what follows 
 
 - Nothing is secure where the configuration says that nothing is validated (D11.1).
 - Every chain begins at a trust anchor.
+- Insecure records are always a set for the name and type that they are called insecure for.
 
 The proofs have no axioms. They hold for any crypto that does what the trait `Crypto` says, and the toy in `dnssecshow` shows that this can be implemented.
 

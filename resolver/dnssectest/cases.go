@@ -355,6 +355,8 @@ func keys() []question {
 		{"D4: one key vouches for the other", []dnstest.RR{example.ds(2)}, both, []dnstest.RR{by(other, both), by(example, both)}, place(1, 1)},
 		{"D4: only a key without a voucher signed", []dnstest.RR{example.ds(2)}, both, []dnstest.RR{by(other, both)}, bad},
 		{"D4: a key that isn't in the set", []dnstest.RR{example.ds(2)}, both[1:], []dnstest.RR{by(example, both[1:])}, bad},
+		{"D3: a signature for a wildcard", []dnstest.RR{example.ds(2)}, both, []dnstest.RR{example.sign(both, 0, moment, moment)}, bad},
+		{"D2: one for a wildcard, and a good one", []dnstest.RR{example.ds(2)}, both, []dnstest.RR{example.sign(both, 0, moment, moment), by(example, both)}, place(1, 1)},
 		{"D4: nobody vouches", nil, both, []dnstest.RR{by(example, both)}, bad},
 		{"D4: a voucher for another zone", []dnstest.RR{foreign}, both, []dnstest.RR{by(example, both)}, bad},
 		{"D5: SHA-1", []dnstest.RR{example.ds(1)}, both, []dnstest.RR{by(example, both)}, good},

@@ -136,3 +136,11 @@ IsSigned does settings now zone keys (first ∷ others) signatures n =
 -- D3: the signature counts fewer labels than there are, so the data came from a wildcard.
 abbrev pub is_expanded : (owner : List ℕ) → (signature : Record) → Bool
 is_expanded owner signature = byte_at signature.rdata 3 <? label_count (counted_part owner)
+
+-- One of these keys made one of these signatures, for the set under its own name.
+abbrev pub IsSignedWhole : Primitives → Settings → (now : ℕ) (zone : List ℕ) → (keys set signatures : List Record)
+    → (n : ℕ) → Type 0
+IsSignedWhole does settings now zone keys [] signatures n = ⊥
+IsSignedWhole does settings now zone keys (first ∷ others) signatures n =
+    IsSigned does settings now zone keys (first ∷ others) signatures n
+    × (signature : Record) × HasAt signatures n signature × (is_expanded first.owner signature ≡ false)

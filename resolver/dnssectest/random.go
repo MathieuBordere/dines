@@ -676,7 +676,11 @@ func (r *source) chain(total map[string]int) question {
 	var signatures []dnstest.RR
 	for _, k := range keys {
 		if !r.one(3) {
-			signatures = append(signatures, r.sign(s, k, set, labelCount(top.name())))
+			labels := labelCount(top.name())
+			if r.one(12) {
+				labels = r.IntN(labels + 1)
+			}
+			signatures = append(signatures, r.sign(s, k, set, labels))
 		}
 		if r.one(4) {
 			signatures = append(signatures, r.spoil(s, k, set, labelCount(top.name())))
