@@ -7,7 +7,8 @@
 
 #![targets("x86_64-linux")]
 
-use crypto::{fits, sha1, sha256, sha384, sha512};
+use crypto::{Standard, sha1, sha256, sha384, sha512};
+use dnssec::Crypto;
 use std::io::{self, Read, Write};
 
 #[unconfined]
@@ -43,7 +44,7 @@ fn answer<'a>(input: &'a [u8], out: &mut Vec<u8>) -> Option<&'a [u8]> {
     if *letter == b'S' {
         let (signed, rest) = part(rest)?;
         let (signature, rest) = part(rest)?;
-        out.push(fits(*kind, data, signed, signature) as u8);
+        out.push(Standard::fits(*kind, data, signed, signature) as u8);
         return Some(rest);
     }
     match (*letter, *kind) {

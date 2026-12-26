@@ -1,12 +1,13 @@
 // Cryptotest checks the resolver's crypto against Go's, with the program
 // cryptoshow.
 //
-//	cryptotest [-seed N] [-count N] CRYPTOSHOW
+//	cryptotest [-seed N] [-count N] [-wycheproof] CRYPTOSHOW
 //
 // It asks for the digests of data of every size up to 300 bytes, which covers
 // all ways to pad, and of random data up to 100,000 bytes. Then it asks about
 // right, forged and malformed signatures of RSA, ECDSA and Ed25519,
-// and measures the slowest checks.
+// and measures the slowest checks. With -wycheproof it also downloads the
+// tests of Project Wycheproof and asks about those.
 package main
 
 import (
@@ -33,6 +34,7 @@ import (
 func main() {
 	seed := flag.Uint64("seed", 1, "seed of the random data")
 	count := flag.Int("count", 300, "number of random pieces of data for each hash")
+	online := flag.Bool("wycheproof", false, "download the tests of Project Wycheproof, and ask about them too")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		flag.Usage()
@@ -41,6 +43,14 @@ func main() {
 	random := rand.New(rand.NewPCG(*seed, 0))
 	questions := slices.Concat(digests(random, *count), rsaQuestions(*seed, *count), ecdsaQuestions(*seed, *count),
 		ed25519Questions(*seed, *count))
+	if *online {
+		found, err := wycheproofQuestions()
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(len(found), "tests are from Project Wycheproof")
+		questions = append(questions, found...)
+	}
 	if err := run(flag.Arg(0), questions); err != nil {
 		fail(err)
 	}

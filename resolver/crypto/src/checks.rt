@@ -6,10 +6,27 @@ use crate::rsa;
 use crate::sha1::sha1;
 use crate::sha256::sha256;
 use crate::sha512::{sha384, sha512};
+use dnssec::Crypto;
+
+/// The real crypto, for `dnssec`.
+#[derive(Drop)]
+pub struct Standard;
+
+impl Crypto for Standard {
+    ghost does = { specs.standard };
+
+    fn fits(algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool {
+        fits(algorithm, key, signed, signature)
+    }
+
+    fn digest(kind: u8, bytes: &[u8]) -> Vec<u8> {
+        digest(kind, bytes)
+    }
+}
 
 /// Whether this is a signature of the text. The algorithms have the numbers of DNSKEY records, and the key is that field
 /// of the record. An unknown algorithm fits nothing.
-pub fn fits(algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool
+fn fits(algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool
     ensures { result ≡ specs.fits algorithm key.now signed.now signature.now }
 {
     match algorithm {
@@ -24,7 +41,7 @@ pub fn fits(algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool
 }
 
 /// Digests as DS records number them: 1 for SHA-1, 2 for SHA-256, 4 for SHA-384. Any other kind gives nothing.
-pub fn digest(kind: u8, bytes: &[u8]) -> Vec<u8>
+fn digest(kind: u8, bytes: &[u8]) -> Vec<u8>
     ensures { result ≡ specs.digest kind bytes.now }
 {
     match kind {

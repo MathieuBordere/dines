@@ -90,8 +90,7 @@ func ed25519Cases(random *rand.Rand, all bool) []question {
 // coordinate that is too large. With S = 0 and such a point as key and R, the
 // equation often holds. RFC 8032 decides by 5.1.3 what decodes.
 func smallOrders() []question {
-	d := new(big.Int).ModInverse(big.NewInt(121666), edPrime)
-	d.Mul(d, big.NewInt(-121665)).Mod(d, edPrime)
+	d := edCurve()
 	var points [][]byte
 	less := new(big.Int).Sub(edPrime, one)
 	// The y of the points of order 1, 2, 4 and 8.
@@ -132,6 +131,12 @@ func edReference(d *big.Int, key, text, signature []byte) bool {
 	left := edMultiple(d, fromLittle(slices.Clone(signature[32:])), base)
 	right := edAdd(d, r, edMultiple(d, fromLittle(hash[:]), a))
 	return left[0].Cmp(right[0]) == 0 && left[1].Cmp(right[1]) == 0
+}
+
+// edCurve gives the d of the curve, -121665 / 121666.
+func edCurve() *big.Int {
+	d := new(big.Int).ModInverse(big.NewInt(121666), edPrime)
+	return d.Mul(d, big.NewInt(-121665)).Mod(d, edPrime)
 }
 
 type edPoint [2]*big.Int

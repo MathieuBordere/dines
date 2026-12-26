@@ -4,6 +4,7 @@ rattle_library(
     name = "crypto",
     visibility = ["//visibility:public"],
     deps = [
+        "//dnssec",
         "@rattle//library/std",
     ],
 )

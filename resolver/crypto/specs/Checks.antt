@@ -8,6 +8,7 @@ from Rattle.crypto.specs.Rsa use fits as fits_rsa
 from Rattle.crypto.specs.Sha1 use sha1
 from Rattle.crypto.specs.Sha256 use sha256
 from Rattle.crypto.specs.Sha512 use sha384, sha512
+from Rattle.dnssec.specs.Signatures use Primitives
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, ◌||◌
 from std.List use List, [], ◌∷◌
@@ -34,3 +35,6 @@ fits algorithm key signed signature =
 unfoldable pub digest : (kind : ℕ) (bytes : List ℕ) → List ℕ
 digest kind bytes =
     cond (eqb kind 1) (sha1 bytes) (cond (eqb kind 2) (sha256 bytes) (cond (eqb kind 4) (sha384 bytes) []))
+
+abbrev pub standard : Primitives
+standard = record { fits = fits; digest = digest; }

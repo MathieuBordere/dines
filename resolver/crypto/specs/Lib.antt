@@ -23,4 +23,4 @@ pub use Rattle.crypto.specs.Sha256 as sha256
 pub use Rattle.crypto.specs.Sha512 as sha512
 pub from Rattle.core.specs.Numbers.Bits use of_big_endian as bytes_value, of_little_endian as little_value
 pub from Rattle.crypto.specs.Rsa use byte_at
-pub from Rattle.crypto.specs.Checks use digest, fits
+pub from Rattle.crypto.specs.Checks use digest, fits, standard
