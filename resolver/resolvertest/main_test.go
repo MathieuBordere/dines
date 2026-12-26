@@ -1,9 +1,9 @@
-// Package resolvertest checks limits of the whole program that the frozen tests don't: A6 to A8, A11 and A14 of
+// Package resolvertest checks limits of the whole program that the frozen tests don't: A5 to A8, A11 and A14 of
 // serve/DESIGN.md.
 //
 //	go test ./resolvertest -program $PWD/bazel-bin/resolver/resolver
 //
-// The tests run in a network of their own, in which a silent name server can have port 53. That needs Linux with user
+// The tests run in a network of their own, in which a name server can have port 53. That needs Linux with user
 // namespaces.
 package resolvertest
 
@@ -34,14 +34,14 @@ func TestMain(m *testing.M) {
 		fmt.Printf("ip: %v %s\n", err, out)
 		os.Exit(1)
 	}
-	// It reads nothing, so questions about it stay open.
-	silent, err := net.ListenPacket("udp", silentServer+":53")
+	server, err := net.ListenPacket("udp", rootServer+":53")
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
+	go answerSizes(server)
 	status := m.Run()
-	silent.Close()
+	server.Close()
 	os.Exit(status)
 }
 

@@ -1,7 +1,7 @@
 //! Who waits for which answer. A client is a place here, whatever way its question came.
 
 use crate::question::{Asked, Refusal, Verdict};
-use crate::reply::{answer, refusal};
+use crate::reply::{answer, refusal, Way};
 use crate::watch::{reports, Report, Watch};
 use lookup::{Actions, Moment, Origin, Query, Table};
 use packet::Name;
@@ -24,12 +24,13 @@ pub enum Place {
 }
 
 impl Place {
-    fn is_stream(self) -> bool
-        ensures { result ≡ specs.is_stream self }
+    fn way(self) -> Way
+        ensures { result ≡ specs.way self }
     {
         match self {
-            Place::Datagram(_) => false,
-            Place::Stream(_) => true,
+            Place::Datagram(SocketAddr::V4(_)) => Way::Four,
+            Place::Datagram(SocketAddr::V6(_)) => Way::Six,
+            Place::Stream(_) => Way::Tcp,
         }
     }
 }
@@ -86,7 +87,7 @@ impl<W: World> Desk<W> {
     {
         match verdict {
             Verdict::Silence => nothing(),
-            Verdict::Refuse(it) => replied(to, refusal(it, to.is_stream())),
+            Verdict::Refuse(it) => replied(to, refusal(it, to.way())),
             Verdict::Ask(asked) => self.ask(moment, to, asked),
         }
     }
@@ -100,7 +101,7 @@ impl<W: World> Desk<W> {
         let checking_disabled = asked.head.checking_disabled();
         if self.waiting.len() >= MOST_WAITING {
             let found: Found<W> = Found::failure(name, kind, checking_disabled);
-            return replied(to, answer(&asked, &found, to.is_stream()));
+            return replied(to, answer(&asked, &found, to.way()));
         }
         let number = self.number;
         self.number = number.wrapping_add(1);
@@ -186,7 +187,7 @@ impl<W: World> Desk<W> {
     {
         let at = place(&self.waiting, number)?;
         let Waiting { number: _, to, asked } = self.waiting.swap_remove(at);
-        Some(Reply { to, packet: answer(&asked, found, to.is_stream()) })
+        Some(Reply { to, packet: answer(&asked, found, to.way()) })
     }
 
     /// The check of the root keys has ended.

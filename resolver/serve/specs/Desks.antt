@@ -3,17 +3,18 @@
 from Prim.Native.Nat use ℕ
 from Rattle.serve.specs.Replies use IsPacket, IsReply, limit, refusing
 from Rattle.serve.types use
-    Ask, Datagram, Refuse, Silence, Stream, desk-Place as Place, desk-Reply as Reply, desk-Waiting as Waiting,
-    question-Verdict as Verdict
+    Ask, Datagram, Four, Refuse, Silence, Six, Stream, Tcp, desk-Place as Place, desk-Reply as Reply,
+    desk-Waiting as Waiting, question-Verdict as Verdict, reply-Way as Way
 from Rattle.trust.types use path-Found as Found
-from std.Bool use Bool, false, true
 from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use none, some
 from std.Path use ◌≡◌
 
-abbrev pub is_stream : Place → Bool
-is_stream (Datagram _) = false
-is_stream (Stream _) = true
+abbrev pub way : Place → Way
+way (Datagram (inl _)) = Four
+way (Datagram (inr _)) = Six
+way (Stream _) = Tcp
 
 -- The same, in any order.
 abbrev pub SameWaiting : (one other : List Waiting) → Type 0
@@ -25,7 +26,7 @@ mod _ (W : Type 0) where
   Ends it reply =
       (reply.to ≡ it.to)
       × ((packet : List ℕ) → reply.packet ≡ some packet
-        → (found : Found W) × IsReply it.asked found (is_stream it.to) packet)
+        → (found : Found W) × IsReply it.asked found (way it.to) packet)
 
   -- Whoever gets a reply doesn't wait anymore.
   pub data Settles : (before after : List Waiting) → List Reply → Type 0 where
@@ -40,6 +41,6 @@ mod _ (W : Type 0) where
   Hears to (Refuse it) before after replies =
       (after ≡ before) × (reply : Reply) × (replies ≡ [ reply ]) × (reply.to ≡ to)
       × ((packet : List ℕ) → reply.packet ≡ some packet
-        → IsPacket (refusing it) (limit it.head (is_stream to)) packet)
+        → IsPacket (refusing it) (limit it.head (way to)) packet)
   Hears to (Ask asked) before after replies =
       (it : Waiting) × (it.to ≡ to) × (it.asked ≡ asked) × Settles (it ∷ before) after replies

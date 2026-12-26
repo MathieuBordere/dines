@@ -26,9 +26,9 @@ pub reply-code-returns-clause-same : needs.reply-code-returns-clause-same-goal
 unfolding code
 reply-code-returns-clause-same known = grind_qf
 
-pub reply-limit-returns-then-tcp-clause-same : needs.reply-limit-returns-then-tcp-clause-same-goal
+pub reply-limit-returns-in-Tcp-clause-same : needs.reply-limit-returns-in-Tcp-clause-same-goal
 unfolding limit
-reply-limit-returns-then-tcp-clause-same known = grind_qf
+reply-limit-returns-in-Tcp-clause-same known = grind_qf
 
 pub reply-limit-returns-clause-same : needs.reply-limit-returns-clause-same-goal
 unfolding limit if◌then◌else◌

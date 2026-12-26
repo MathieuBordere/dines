@@ -12,7 +12,8 @@ from Rattle.serve.specs.Replies use
     IsReply, code, empty, flags, is_for, is_proof, is_shown_secure, limit, questions, repeated, reply, shown, whole
 from Rattle.serve.specs.Watching use Checks, begins, ended, ends, is_due, rests
 from Rattle.serve.types use
-    Ask, Refuse, Silence, question-Asked as Asked, question-Head as Head, watch-Report as Report, watch-Watch as Watch
+    Ask, Refuse, Silence, question-Asked as Asked, question-Head as Head, reply-Way as Way,
+    watch-Report as Report, watch-Watch as Watch
 from Rattle.trust.types use path-Found as Found
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌||◌
@@ -101,9 +102,9 @@ ad_means head label code = go (is_shown_secure head label) refl
 
 -- The client gets the ID and question that it sent. The AD flag means that the answer is secure, and that the client
 -- wants to know it and didn't switch validation off.
-pub own_reply : {W : Type 0} (asked : Asked) (found : Found W) (tcp : Bool) (packet : List ℕ)
-    → IsReply asked found tcp packet
-    → (it : Message) × (contents packet 0 ≡ some (it, length packet)) × (length packet ≤ limit asked.head tcp)
+pub own_reply : {W : Type 0} (asked : Asked) (found : Found W) (way : Way) (packet : List ℕ)
+    → IsReply asked found way packet
+    → (it : Message) × (contents packet 0 ≡ some (it, length packet)) × (length packet ≤ limit asked.head way)
       × (it.id ≡ asked.head.id) × (it.questions ≡ [ repeated asked ])
       × (has it.flags 0x20 ≡ true
         → (found.label ≡ Secure) × (wants_label asked.head ≡ true) × (checking_disabled asked.head ≡ false))
@@ -111,7 +112,7 @@ pub own_reply : {W : Type 0} (asked : Asked) (found : Found W) (tcp : Bool) (pac
         ⊎ ((is_for asked found ≡ true) × (it.answers ≡ shown (with_proofs asked.head) asked.kind found.answers)
           × (it.authority ≡ shown (with_proofs asked.head) 0 found.authority)))
 unfolding whole empty reply questions
-own_reply asked found tcp packet is = elim is [
+own_reply asked found way packet is = elim is [
       | inl (own, _, (fits, read)) ↦
           (whole asked found (code found.end), read, fits, refl, refl, ad_means asked.head found.label (code found.end),
             inr (own, refl, refl))

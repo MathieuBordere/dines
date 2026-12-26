@@ -22,30 +22,43 @@ const SERVER_FAILURE: u16 = 2;
 const NAME_ERROR: u16 = 3;
 const NAME_TOO_LONG: u16 = 6;
 
-/// The largest UDP packet that networks deliver whole.
-const MOST_UDP: usize = 1232;
+/// How the question came, and the reply goes.
+#[derive(Clone, Copy)]
+pub enum Way {
+    Tcp,
+    /// UDP over IPv4 and IPv6.
+    Four,
+    Six,
+}
+
+/// What we accept over UDP, which any network delivers whole.
+const OUR_SIZE: u16 = 1232;
+/// What Ethernet carries in one packet of 1,500 bytes, after the headers. Clients are in the local network, and pieces
+/// of larger packets are easy to forge.
+const MOST_FOUR: usize = 1472;
+const MOST_SIX: usize = 1452;
 /// Every client accepts this much (RFC 1035, section 4.2.1).
 const LEAST_UDP: usize = 512;
 const MOST_TCP: usize = 65535;
 
 /// An error, or `None` if it doesn't fit, which no question is long enough for.
-pub fn refusal(it: Refusal, tcp: bool) -> Option<Vec<u8>>
+pub fn refusal(it: Refusal, way: Way) -> Option<Vec<u8>>
     ensures packet {
-        (packet : List ℕ) → result ≡ Some packet → specs.IsPacket (specs.refusing it) (specs.limit it.head tcp) packet
+        (packet : List ℕ) → result ≡ Some packet → specs.IsPacket (specs.refusing it) (specs.limit it.head way) packet
     }
     ensures small { (packet : List ℕ) → result ≡ Some packet → length packet < 65536 }
 {
-    let limit = limit(&it.head, tcp);
+    let limit = limit(&it.head, way);
     fitting(&reply(&it.head, it.code, 0, it.question, Vec::new(), Vec::new()), limit)
 }
 
 /// The reply to a question for which `lookup` found this. An answer to another question becomes a failure, so a mistake
 /// in the list of who waits for what can't give a client the answer of another.
-pub fn answer<W: World>(asked: &Asked, found: &Found<W>, tcp: bool) -> Option<Vec<u8>>
-    ensures reply { (packet : List ℕ) → result ≡ Some packet → specs.IsReply asked.now found.now tcp packet }
+pub fn answer<W: World>(asked: &Asked, found: &Found<W>, way: Way) -> Option<Vec<u8>>
+    ensures reply { (packet : List ℕ) → result ≡ Some packet → specs.IsReply asked.now found.now way packet }
     ensures small { (packet : List ℕ) → result ≡ Some packet → length packet < 65536 }
 {
-    let limit = limit(&asked.head, tcp);
+    let limit = limit(&asked.head, way);
     let code = code(found.end);
     // A failure may come with the aliases that lead to it, and those promise nothing.
     if !is_for(asked, found) || code == SERVER_FAILURE {
@@ -54,7 +67,7 @@ pub fn answer<W: World>(asked: &Asked, found: &Found<W>, tcp: bool) -> Option<Ve
     if let Some(packet) = fitting(&whole(asked, found, code), limit) {
         return Some(packet);
     }
-    if tcp {
+    if let Way::Tcp = way {
         return fitting(&empty(asked, SERVER_FAILURE, 0), limit);
     }
     fitting(&empty(asked, code, TRUNCATED), limit)
@@ -81,15 +94,17 @@ fn code(end: End) -> u16
 }
 
 /// The largest reply that this client gets.
-fn limit(head: &Head, tcp: bool) -> usize
-    ensures same { result ≡ specs.limit head.now tcp }
+fn limit(head: &Head, way: Way) -> usize
+    ensures same { result ≡ specs.limit head.now way }
     ensures small { result < 65536 }
 {
-    if tcp {
-        return MOST_TCP;
-    }
+    let most = match way {
+        Way::Tcp => return MOST_TCP,
+        Way::Four => MOST_FOUR,
+        Way::Six => MOST_SIX,
+    };
     match head.edns {
-        Some(edns) => (edns.size as usize).clamp(LEAST_UDP, MOST_UDP),
+        Some(edns) => (edns.size as usize).clamp(LEAST_UDP, most),
         None => LEAST_UDP,
     }
 }
@@ -201,7 +216,7 @@ fn options(head: &Head, code: u16) -> Vec<Record>
     let mut out = Vec::new();
     if let Some(edns) = head.edns {
         let ttl = code as u32 / 16 * 0x100_0000 + if edns.with_proofs { 0x8000 } else { 0 };
-        out.push(Record { owner: Name::root(), kind: OPT, class: MOST_UDP as u16, ttl, rdata: Vec::new() });
+        out.push(Record { owner: Name::root(), kind: OPT, class: OUR_SIZE, ttl, rdata: Vec::new() });
     }
     out
 }

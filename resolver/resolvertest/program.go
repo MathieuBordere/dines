@@ -18,9 +18,50 @@ import (
 	"github.com/MathieuBordere/dines/internal/dnstest"
 )
 
-const silentServer = "127.0.0.9"
+// The only root server. It only answers questions for `sized`, so all others stay open.
+const rootServer = "127.0.0.9"
 
-// A program is a running resolver whose only root server is silent.
+const sizePrefix = "size"
+
+// sized gives a name with a TXT record that makes the reply to a client this long, if the client uses EDNS.
+func sized(size int) string { return fmt.Sprintf("%s%d.", sizePrefix, size) }
+
+func answerSizes(server net.PacketConn) {
+	b := make([]byte, 4096)
+	for {
+		n, from, err := server.ReadFrom(b)
+		if err != nil {
+			return
+		}
+		m, err := dnstest.Unpack(b[:n])
+		if err != nil || len(m.Question) != 1 {
+			continue
+		}
+		var size int
+		if _, err := fmt.Sscanf(m.Question[0].Name.String(), sizePrefix+"%d.", &size); err != nil {
+			continue
+		}
+		reply := *m
+		reply.Flags |= dnstest.FlagQR | dnstest.FlagAA
+		if m.Question[0].Type == dnstest.TypeTXT {
+			// The header, the question, the OPT record, and the TXT record with a pointer as its owner.
+			left := size - 12 - (len(m.Question[0].Name.String()) + 1 + 4) - 11 - 12
+			var data []byte
+			for left > 0 {
+				part := min(left-1, 255)
+				if left-1-part == 1 {
+					part-- // No single byte may stay over, though that would be an empty text.
+				}
+				data = append(append(data, byte(part)), make([]byte, part)...)
+				left -= 1 + part
+			}
+			reply.Answer = []dnstest.RR{{Name: m.Question[0].Name, Type: dnstest.TypeTXT, Class: dnstest.ClassIN, TTL: 60, Data: data}}
+		}
+		server.WriteTo(reply.Pack(), from)
+	}
+}
+
+// A program is a running resolver.
 type program struct {
 	*testing.T
 	command *exec.Cmd
@@ -46,15 +87,21 @@ func (p *program) output() string {
 // start runs the program with these extra settings and open files, and at most so many files if files isn't 0.
 func start(t *testing.T, path string, files int, settings string, inherited ...*os.File) *program {
 	t.Helper()
+	return startAt(t, "127.0.0.1", path, files, settings, inherited...)
+}
+
+// startAt is start for another address to listen on.
+func startAt(t *testing.T, host, path string, files int, settings string, inherited ...*os.File) *program {
+	t.Helper()
 	// Another program may take the port in between, but this network has no others than these tests.
-	free, err := net.Listen("tcp", "127.0.0.1:0")
+	free, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	address := free.Addr().String()
 	free.Close()
 	config := filepath.Join(t.TempDir(), "config")
-	text := fmt.Sprintf("listen %s\nallow 127.0.0.0/8\nroot-server %s\n%s", address, silentServer, settings)
+	text := fmt.Sprintf("listen %s\nallow 127.0.0.0/8\nallow ::1/128\nroot-server %s\n%s", address, rootServer, settings)
 	if err := os.WriteFile(config, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}

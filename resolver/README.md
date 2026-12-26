@@ -259,7 +259,7 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 
 **Not proven, only tested:** that it passes on events and packets correctly. Mistakes here could send a packet to the wrong client, for example, although `serve` says where it goes. It may also panic, which ends the program. This is why it is small and decides nothing.
 
-**Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for connections, open questions and files (A6 to A8, A11), that every connection gets its turn, and the log (A14).
+**Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for replies, connections, open questions and files (A5 to A8, A11), that every connection gets its turn, and the log (A14).
 
 ## Running it
 

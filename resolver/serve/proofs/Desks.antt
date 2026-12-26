@@ -87,7 +87,7 @@ mod _
       let left = subst (λ l. Permᴰ old (it ∷ l)) (sym known.swap_remove-to.ensures.rest)
         (taken old known.in_ok-at.field-0 it known.swap_remove-to.ensures.value) in
       rw known.end-self (it, left, (refl, λ packet is. (known.args.found.now,
-        rw (sym known.is_stream.ensures.value) (known.answer.ensures.reply packet is))))
+        rw (sym known.way.ensures.value) (known.answer.ensures.reply packet is))))
 
   pub desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-hears :
       needs.desk-impl-Desk-W-ask-returns-then-len-ge4001-clause-hears-goal
@@ -98,7 +98,7 @@ mod _
       rw (known.end-self, known.replied.ensures.value.0)
         (it, refl, refl, ends it reply (settled (Permᴰ.refl (it ∷ old))) (Permᴰ.refl (it ∷ old))
           (refl, λ packet is. (known.failure-found.result,
-            rw (sym known.is_stream.ensures.value) (known.answer.ensures.reply packet is))))
+            rw (sym known.way.ensures.value) (known.answer.ensures.reply packet is))))
 
   pub desk-impl-Desk-W-ask-returns-clause-hears : needs.desk-impl-Desk-W-ask-returns-clause-hears-goal
   desk-impl-Desk-W-ask-returns-clause-hears W known =

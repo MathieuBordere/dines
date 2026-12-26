@@ -6,7 +6,8 @@ from Rattle.packet.specs.Messages use Message, Question, Record, contents
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
 from Rattle.packet.specs.Tree use is_same
 from Rattle.serve.specs.Questions use checking_disabled, has, wants_label, with_proofs
-from Rattle.serve.types use question-Asked as Asked, question-Head as Head, question-Refusal as Refusal
+from Rattle.serve.types use
+    Four, Six, Tcp, question-Asked as Asked, question-Head as Head, question-Refusal as Refusal, reply-Way as Way
 from Rattle.trust.types use Failure, MissingName, MissingType, Records, TooLong, path-End as End, path-Found as Found
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -80,12 +81,18 @@ code Failure = 2
 
 -- ---- Sizes
 
-unfoldable pub limit : Head → (tcp : Bool) → ℕ
-limit _ true = 65535
-limit head false = elim head.edns [
+-- What the client accepts over UDP, from 512 bytes to `most`.
+abbrev pub accepted : Head → (most : ℕ) → ℕ
+accepted head most = elim head.edns [
   | none ↦ 512
-  | some it ↦ if it.size <? 512 then 512 else if 1232 <? it.size then 1232 else it.size
+  | some it ↦ if it.size <? 512 then 512 else if most <? it.size then most else it.size
 ]
+
+-- An Ethernet packet has 1,500 bytes. The headers of UDP and IPv4 take 28 of them, and those of UDP and IPv6 48.
+unfoldable pub limit : Head → Way → ℕ
+limit _ Tcp = 65535
+limit head Four = accepted head 1472
+limit head Six = accepted head 1452
 
 -- The packet reads back as exactly this message, and is no longer than the limit.
 abbrev pub IsPacket : Message → (limit : ℕ) (packet : List ℕ) → Type 0
@@ -108,10 +115,10 @@ mod _ {W : Type 0} where
 
   -- What was found, if it is for this question. Without it, the client learns that it failed (2), or that it has to ask
   -- over TCP because the answer is too long (0x200).
-  abbrev pub IsReply : Asked → Found W → (tcp : Bool) (packet : List ℕ) → Type 0
-  IsReply asked found tcp packet =
-      let most = limit asked.head tcp in
+  abbrev pub IsReply : Asked → Found W → (way : Way) (packet : List ℕ) → Type 0
+  IsReply asked found way packet =
+      let most = limit asked.head way in
       ((is_for asked found ≡ true) × (code found.end ≢ 2) × IsPacket (whole asked found (code found.end)) most packet)
-      ⊎ (((is_for asked found ≡ false) ⊎ (code found.end ≡ 2) ⊎ (tcp ≡ true)) × IsPacket (empty asked 2 0) most packet)
-      ⊎ ((is_for asked found ≡ true) × (code found.end ≢ 2) × (tcp ≡ false)
+      ⊎ (((is_for asked found ≡ false) ⊎ (code found.end ≡ 2) ⊎ (way ≡ Tcp)) × IsPacket (empty asked 2 0) most packet)
+      ⊎ ((is_for asked found ≡ true) × (code found.end ≢ 2) × (way ≢ Tcp)
         × IsPacket (empty asked (code found.end) 0x200) most packet)

@@ -208,6 +208,49 @@ func TestEveryConnectionGetsItsTurn(t *testing.T) {
 	}
 }
 
+func TestRepliesFitOnePacket(t *testing.T) {
+	t.Parallel()
+	for _, one := range []struct {
+		host string
+		most int
+	}{{"127.0.0.1", 1472}, {"::1", 1452}} {
+		p := startAt(t, one.host, *path, 0, "").ready()
+		c, err := net.Dial("udp", p.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		for _, size := range []int{one.most, one.most + 1} {
+			for _, accepts := range []int{4096, one.most, one.most - 1} {
+				name := dnstest.MustName(sized(size))
+				q := dnstest.Msg{ID: 7, Flags: 0x100, EDNS: &dnstest.EDNS{Size: uint16(accepts)}}
+				q.Question = []dnstest.Question{{Name: name, Type: dnstest.TypeTXT, Class: dnstest.ClassIN}}
+				if _, err := c.Write(q.Pack()); err != nil {
+					t.Fatal(err)
+				}
+				c.SetReadDeadline(time.Now().Add(soon))
+				b := make([]byte, 65535)
+				n, err := c.Read(b)
+				if err != nil {
+					t.Fatalf("%s, %d bytes: %v", one.host, size, err)
+				}
+				m, err := dnstest.Unpack(b[:n])
+				if err != nil {
+					t.Fatal(err)
+				}
+				isCut := m.Flags&dnstest.FlagTC != 0
+				if size <= min(one.most, accepts) {
+					if isCut || n != size || len(m.Answer) != 1 {
+						t.Errorf("%s: %d of %d bytes and TC %v for a client that accepts %d", one.host, n, size, isCut, accepts)
+					}
+				} else if !isCut || len(m.Answer) != 0 {
+					t.Errorf("%s: no TC for %d bytes and a client that accepts %d", one.host, size, accepts)
+				}
+			}
+		}
+	}
+}
+
 func TestFilesAreLimited(t *testing.T) {
 	t.Parallel()
 	p := start(t, *path, 210, "").ready()
@@ -306,7 +349,7 @@ func TestTheLog(t *testing.T) {
 		t.Errorf("no warning about an anchor that doesn't count: %q", p.output())
 	}
 	p = start(t, *path, 0, "ipv7 yes\n")
-	if p.status() == 0 || p.output() != "level=ERROR event=invalid-config line=4 why=\"unknown setting\"\n" {
+	if p.status() == 0 || p.output() != "level=ERROR event=invalid-config line=5 why=\"unknown setting\"\n" {
 		t.Errorf("a mistake gives status %d and %q", p.status(), p.output())
 	}
 }

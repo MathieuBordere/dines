@@ -31,7 +31,7 @@ How the parts become a program that serves clients, for the rules N1 to N4, O1 t
   Without RD, a client only wants what is in the cache. Unbound refuses that by default too, because it shows what others asked.
 - **A3.** A reply repeats the ID, the question with its upper and lower case, and the RD and CD flags. QR and RA are set, and AA never. It has an OPT record only if the question had one, with version 0, the same DO flag and our size of 1,232 bytes.
 - **A4.** Without the DO flag, RRSIG, NSEC and NSEC3 records are left out, except in the answer section if the question asks for that type (RFC 4035, section 3.2.1). AD is set if the answer is secure and the question had DO or AD.
-- **A5.** Over UDP a reply has at most the size that the client accepts, but at least 512 and at most 1,232 bytes. If what is left after A4 doesn't fit, it goes out with TC and without records, so that nobody uses half an answer. Over TCP the limit is 65,535 bytes. If that isn't enough, the reply is SERVFAIL.
+- **A5.** Over UDP a reply has at most the size that the client accepts, but at least 512 and at most 1,472 bytes over IPv4 and 1,452 over IPv6. That is what Ethernet carries in one packet; clients are in the local network. If what is left after A4 doesn't fit, it goes out with TC and without records, so that nobody uses half an answer. Over TCP the limit is 65,535 bytes. If that isn't enough, the reply is SERVFAIL.
 
 **TCP from clients**
 
@@ -47,7 +47,7 @@ How the parts become a program that serves clients, for the rules N1 to N4, O1 t
 
 **Time and root keys**
 
-- **A12.** It waits for at most 1 second, so it notices jumps of the calendar in time. After each wait it reads both clocks once, and then handles at most 64 events. Every 5 seconds it gives memory that it doesn't use back to the system, with `std::alloc::release_kept`.
+- **A12.** It waits for at most 1 second, so it notices jumps of the calendar in time. After each wait it reads both clocks once, and then handles at most 64 events. After each event it moves UDP packets of clients from the kernel to a queue of its own, with at most 1,024 packets and about 1 MB. The kernel only keeps some hundred, and they would get lost while signatures are checked. Every 5 seconds it gives memory that it doesn't use back to the system, with `std::alloc::release_kept`.
 - **A13.** The keys of the root are checked at the start, and again 24 hours after each check that had a result. After a failure it tries again an hour later. If the calendar goes back by more than a day, it checks at once. This is an ordinary question to `lookup`, without a client, so clients never wait for it.
   - Secure: each key that O2 describes is reported. A key counts as covered if a trust anchor for the root fits it (D5).
   - Failed: `lookup` gets one more function, which gives the keys of the root that it refused in the last 5 minutes. They are in the cache as bogus. It reads only that entry, because keys that a client got without validation may be old. If there are some and none fits a trust anchor, that is reported (O3). Else nothing is, since the root can't be reached or only its signatures are wrong.
