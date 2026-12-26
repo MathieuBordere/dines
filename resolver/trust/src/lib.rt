@@ -12,7 +12,7 @@ mod vault;
 mod world;
 mod zone;
 
-pub use judge::{is_free, judge_by, judge_free, judge_keys, Budget, Heard};
+pub use judge::{is_free, judge_by, judge_free, judge_keys, subject, Budget, Heard};
 pub use judged::Judged;
 pub use path::{End, Found, Path};
 pub use records::{copies, leads_to, only, size};

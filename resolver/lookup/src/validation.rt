@@ -3,7 +3,9 @@
 use crate::reuse::{rebuilt, signer_of};
 use cache::{Label, Nature};
 use packet::{ending, is_same, is_within, labels, Name, Record};
-use trust::{is_free, judge_by, judge_free, judge_keys, Arrival, Budget, Cut, Heard, Judged, Rules, Vault, World, Zone};
+use trust::{
+    is_free, judge_by, judge_free, judge_keys, subject, Arrival, Budget, Cut, Heard, Judged, Rules, Vault, World, Zone,
+};
 
 const SOA: u16 = 6;
 const DS: u16 = 43;
@@ -99,9 +101,14 @@ impl<W: World> Validation<W> {
         if let (DNSKEY, Nature::Records) = (kind, heard.nature) {
             return self.judge_keys(rules, arrival, name, heard);
         }
-        match signer(rules, name, kind, heard) {
+        // A DNAME record above the name is judged under its own name.
+        let (owner, its_kind) = match subject(name, kind, heard) {
+            Some(it) => it,
+            None => (name.copy(), kind),
+        };
+        match signer(rules, &owner, its_kind, heard) {
             Some(signer) => self.judge_signed(rules, arrival, vault, &signer, name, kind, heard),
-            None => self.walk(rules, zone, name, kind, heard),
+            None => self.walk(rules, zone, &owner, its_kind, heard),
         }
     }
 

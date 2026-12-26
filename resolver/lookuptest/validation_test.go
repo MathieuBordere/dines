@@ -17,7 +17,7 @@ import (
 
 // signedLab has a signed root, and these zones below it, each with a server of
 // its own. A zone without a key is delegated as unsigned. Of the zones elsewhere,
-// the root only has the DS records.
+// the root only has the DS records. The trust anchor "." is the root's key.
 func signedLab(t *testing.T, config dnstest.ScenarioConfig, zones []*zone, f func(l *lab), elsewhere ...*zone) {
 	servers := map[string]server{}
 	top := newZone(".", true, ". 3600 NS a.root.", "a.root. 3600 A "+root)
@@ -38,7 +38,10 @@ func signedLab(t *testing.T, config dnstest.ScenarioConfig, zones []*zone, f fun
 	}
 	servers[root] = serve(top)
 	if config.TrustAnchors == nil {
-		config.TrustAnchors = []string{top.key.Anchor()}
+		config.TrustAnchors = []string{"."}
+	}
+	if i := slices.Index(config.TrustAnchors, "."); i >= 0 {
+		config.TrustAnchors[i] = top.key.Anchor()
 	}
 	inLab(t, config, servers, f)
 }
@@ -646,4 +649,41 @@ func TestUnknownAlgorithmWithoutKeys(t *testing.T) {
 		}
 		l.want("www.one.", dnstest.TypeA, 0, false, "192.0.2.80")
 	})
+}
+
+// A DNAME record is judged under its own name, whatever is configured for names
+// below it.
+func TestDNAMEAboveOtherSettings(t *testing.T) {
+	for _, test := range []struct{ name, insecure, anchor string }{
+		{"insecure domain", "www.sub.one.", ""},
+		{"trust anchor", "", "www.sub.one."},
+	} {
+		for _, signed := range []bool{true, false} {
+			t.Run(fmt.Sprint(test.name, " signed ", signed), func(t *testing.T) {
+				one := newZone("one.", signed, "sub.one. 3600 DNAME two.")
+				two := newZone("two.", true, "www.two. 3600 A 192.0.2.81")
+				config := dnstest.ScenarioConfig{NoMinimisation: true}
+				if test.insecure != "" {
+					config.InsecureDomains = []string{test.insecure}
+				} else {
+					key := dnstest.NewKey(dnstest.MustName(test.anchor), dnstest.KSK)
+					config.TrustAnchors = []string{".", key.Anchor()}
+				}
+				signedLab(t, config, []*zone{one, two}, func(l *lab) {
+					honest := l.servers["192.0.2.1"]
+					l.servers["192.0.2.1"] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
+						if !strings.HasSuffix(q.Question[0].Name.Lower().String(), ".sub.one.") {
+							return honest(network, q)
+						}
+						return after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+							m := dnstest.Reply(q)
+							m.Answer = one.sign(one.find("sub.one.", 39)...)
+							return m
+						})(network, q)
+					}
+					l.want("www.sub.one.", dnstest.TypeA, 0, signed, "")
+				})
+			})
+		}
+	}
 }

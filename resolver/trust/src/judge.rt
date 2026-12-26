@@ -47,7 +47,7 @@ impl Budget {
 }
 
 /// The owner and the type of what was said, or `None` if the records aren't an answer for this name and type.
-fn subject(name: &Name, kind: u16, heard: &Heard) -> Option<(Name, u16)>
+pub fn subject(name: &Name, kind: u16, heard: &Heard) -> Option<(Name, u16)>
     ensures {
         (it : List ℕ × ℕ) → result ≡ Some it
         → specs.Answers name.now kind it.0 it.1 × (heard.now.nature ≢ specs.Nature.Records → it.1 ≡ kind)
