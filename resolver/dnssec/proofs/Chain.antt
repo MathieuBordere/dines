@@ -9,7 +9,7 @@ from Rattle.dnssec.specs.Chain use AnyVouches, AreVouched
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Messages use Record
 from std.Logic use inl, inr
-from std.Path use refl, subst, sym, ◌∙◌
+from std.Path use subst, sym, ◌∙◌
 
 pub chain-fits-returns-then-kind-eq48-clause-right : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.chain-fits-returns-then-kind-eq48-clause-right-goal
 chain-fits-returns-then-kind-eq48-clause-right _ known is =

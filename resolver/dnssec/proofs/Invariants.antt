@@ -5,8 +5,9 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.dnssec.crate.given use
     arc-any_at-given, arc-any_lacking-given, arc-any_unsigned-given, arc-any_whole-given, arc-gap-given,
     arc-is_hash-given, chain-any_strong-given, chain-any_vouches-given, chain-vouched-given,
-    fields-lists-given, hashes-base32-given, gather-arcs_in-given, gather-are_alike-given, gather-set_from-given, gather-spans_in-given,
-    hashes-hashed-given, judge-any_known-given,
+    fields-lists-given, hashes-base32-given, gather-arcs_in-given, gather-are_alike-given,
+    gather-is_plain-given, gather-set_of-given, gather-spans_in-given,
+    hashes-hashed-given, judge-any_known-given, judge-judge_set-given,
     proofs-impl-Proofs-encloser-given, order-labels_down-given, settings-impl-Settings-closest_anchor-given,
     settings-impl-Settings-is_exempt-given, signature-fits_any-given, signature-is_set-given, signature-key_tag-given,
     signature-signed_by-given, span-any_missing-given, span-any_without-given, span-deny_keys-given,
@@ -15,12 +16,12 @@ from Rattle.dnssec.specs.Arcs use all_digits, any_at, any_lacking, any_unsigned,
 from Rattle.dnssec.specs.Chain use AreVouched, ArcsHold, SpansHold, any_strong
 from Rattle.dnssec.specs.Fields use lists, lists_in
 from Rattle.dnssec.specs.Hashes use base32, hashed
-from Rattle.dnssec.specs.Judge use any_known
+from Rattle.dnssec.specs.Judge use SetHolds, any_known
 from Rattle.dnssec.specs.Order use labels_up
 from Rattle.dnssec.specs.Proofs use encloser
 from Rattle.dnssec.specs.Settings use any, closest, closest_anchor, is_over
 from Rattle.dnssec.specs.Signatures use all_fit, is_set, tag_sum
-from Rattle.dnssec.types use Holds, Nothing, arc-Arc as Arc
+from Rattle.dnssec.types use Holds, Nothing, arc-Arc as Arc, arc-Proof as Proof
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Messages use Record
 from Rattle.dnssec.specs.Spans use
@@ -29,7 +30,7 @@ from Rattle.dnssec.specs.Spans use
 from Rattle.packet.specs.Tree use labels, upwards
 from native.List use get_elem?, length
 from std.Bool use true, ◌&&◌
-from std.List use List, ◌++◌
+from std.List use ◌++◌
 from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
@@ -227,9 +228,16 @@ gather-arcs_in C = record {
         now.args.records.now now.out;
 }
 
-abbrev pub gather-set_from {𝓁} : gather-set_from-given {𝓁, _}
-gather-set_from = record {
-  loop-other = λ now.
+abbrev pub gather-is_plain {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → gather-is_plain-given {𝓁, _} C
+gather-is_plain _ = record {
+  signatures = λ now.
+      (now.checker.old.checks ≤ now.args.checker.old.checks) × (now.start ≤ length now.args.records.now);
+  signatures-measure = λ now. length now.args.records - now.start;
+}
+
+abbrev pub gather-set_of {𝓁} : gather-set_of-given {𝓁, _}
+gather-set_of = record {
+  loop-i = λ now.
       (it : _) → get_elem? now.args.records.now now.args.at ≡ some it → get_elem? now.out 0 ≡ some it;
 }
 
@@ -243,4 +251,15 @@ gather-are_alike = record {
 abbrev pub judge-any_known {𝓁} : judge-any_known-given {𝓁, _}
 judge-any_known = record {
   loop-record = λ now. any_known now.args.settings.now now.args.set.now ≡ any_known now.args.settings.now now.record-iterator;
+}
+
+abbrev pub judge-judge_set {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → judge-judge_set-given {𝓁, _} C
+judge-judge_set C = record {
+  signatures = λ now.
+      (now.checker.old.checks ≤ now.args.checker.old.checks)
+      × (now.start ≤ length now.args.signatures.now)
+      × ((n : ℕ) (proof : Proof) → now.open ≡ some (n, proof)
+        → SetHolds C.C-Crypto.does now.args.settings.now now.args.now now.args.keys.now now.args.proofs.now
+          now.args.set.now now.args.signatures.now n proof);
+  signatures-measure = λ now. length now.args.signatures - now.start;
 }

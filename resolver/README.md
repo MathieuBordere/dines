@@ -18,6 +18,9 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `lookup` | Finds answers by asking name servers, by [this design](lookup/DESIGN.md) |
 | `lookupshow` | Runs `lookup` on events, for the next one |
 | `lookuptest` | Go tests of `lookup` with simulated time and servers |
+| `dnssec` | Judges signatures, keys and proofs that something is missing, by [this design](dnssec/DESIGN.md) |
+| `dnssecshow` | Prints what `dnssec` makes of records with toy crypto, for the next one |
+| `dnssectest` | Go program that tests `dnssec` |
 
 ## Packets
 
@@ -142,6 +145,29 @@ Each query has the ID that comes from the random bytes of its event (N3), and on
 
 **Choices that the rules leave open** are in [the design](lookup/DESIGN.md).
 
+## Validation
+
+The functions of `dnssec` get records, keys and the time, and tell what follows by the rules D1 to D11. They ask no server and remember nothing. `lookup` doesn't use them yet.
+
+- `keys_hold` tells whether trust anchors or DS records vouch for the keys of a zone (D4, D5).
+- `gather` collects the NSEC and NSEC3 records that a zone signed.
+- `judge_set`, `judge_name` and `judge_type` tell whether a set of records, or the claim that a name or type is missing, is secure, or insecure because of an opt-out gap (D3, D6 to D10, D11.4).
+- `is_unsigned_below` and `is_unknown_below` tell whether a delegation makes data insecure (D11.2, D11.3).
+
+**Proven:** if one of them says that something holds, then it holds by the definitions in [`specs`](dnssec/specs), and they end without a panic. A `Checker` allows at most 60 signatures and digests (D16), and `Hashes` at most 300 hashes. [`Judge.antt`](dnssec/specs/Judge.antt) defines when data is secure or insecure, with the whole chain from a trust anchor. [`Rules.antt`](dnssec/proofs/Rules.antt) derives from that:
+
+- Nothing is secure where the configuration says that nothing is validated (D11.1).
+- Every chain begins at a trust anchor.
+
+The proofs have no axioms. They hold for any crypto that does what the trait `Crypto` says, and the toy in `dnssecshow` shows that this can be implemented.
+
+**Not proven:**
+
+- That valid data is never called bogus.
+- That the caller passes the keys of a secure zone, and puts the steps together as `Judge.antt` asks. That comes with `lookup`.
+
+**Tested:** `dnssectest` shows records of random zones, some of them damaged or forged, and compares the results with a model in Go that was written from the rules, and with what the zone really has. Undamaged records must prove all that is missing. More questions have signed records that no honest zone has. Cases with fixed results come from RFC 4035 (appendix B), and from each rule and limit. With `-speed`, it measures replies of nearly 64 KB: at most 3 ms for 420 signed NSEC records, on the computer where it was written, without real crypto.
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
@@ -153,5 +179,6 @@ go run ./packettest bazel-bin/show/show
 go run ./storetest bazel-bin/storeshow/storeshow
 go run ./cachetest bazel-bin/cacheshow/cacheshow
 go run ./replytest bazel-bin/replyshow/replyshow
+go run ./dnssectest bazel-bin/dnssecshow/dnssecshow
 go test ./lookuptest -show $PWD/bazel-bin/lookupshow/lookupshow
 ```

@@ -14,4 +14,5 @@ pub mod Proofs
 pub mod Chain
 pub mod Gather
 pub mod Judge
+pub mod Rules
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

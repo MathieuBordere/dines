@@ -1,7 +1,7 @@
 -- The fields of DNSSEC records. What a record is too short for counts as 0 or as empty. That never matters, since only
 -- records whose form was checked get here.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌^◌
 from Rattle.packet.specs.Names use name
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
 from native.List use drop, get_or, length, take

@@ -1,0 +1,33 @@
+mod specs where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.dnssec.specs.Signatures use Primitives
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub next : (state byte : ℕ) → ℕ
+next state byte = (state * 16777619 + byte + 12345) % 4294967296
+
+abbrev pub mixed : (state : ℕ) → List ℕ → ℕ
+mixed state [] = state
+mixed state (byte ∷ others) = mixed (next state byte) others
+
+abbrev pub stretched : (left state : ℕ) → List ℕ
+stretched zero _ = []
+stretched (suc left) state = next state (suc left) / 16777216 ∷ stretched left (next state (suc left))
+
+abbrev pub size : (kind : ℕ) → ℕ
+size zero = 48
+size (suc zero) = 20
+size (suc (suc zero)) = 32
+size (suc (suc (suc _))) = 48
+
+abbrev pub toy_digest : (kind : ℕ) → List ℕ → List ℕ
+toy_digest kind bytes = stretched (size kind) (mixed 7 bytes)
+
+abbrev pub toy : Primitives
+toy = record {
+  fits = λ algorithm key signed signature.
+      list_eq (λ x y. is_eq (nat_cmp x y)) (toy_digest 2 ([ algorithm ] ++ key ++ signed)) signature;
+  digest = toy_digest;
+}

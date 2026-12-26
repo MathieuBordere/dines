@@ -2,14 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod Order {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.dnssec.specs.Fields use sized
 from Rattle.dnssec.specs.Order use labels_down, labels_up
 from Rattle.packet.specs.Canonical use lower
 from Rattle.packet.specs.Lemmas.Above use shorter
 from Rattle.packet.specs.Tree use after_first
 from native.List use length
-from std.List use List, [], append-nil, append_assoc, reverse, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 

@@ -9,7 +9,7 @@ from Rattle.dnssec.specs.Settings use any, closest_anchor, is_exempt, is_over, m
 from Rattle.dnssec.specs.Signatures use IsSigned, Primitives, is_expanded
 from Rattle.dnssec.types use Holds, Open, arc-Proof as Proof, proofs-Proofs as Proofs, settings-Settings as Settings
 from Rattle.packet.specs.Messages use Record
-from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
 from Rattle.packet.specs.Tree use ending, is_same, labels
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌

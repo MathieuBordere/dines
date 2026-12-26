@@ -2,13 +2,19 @@ from RattleGenerated.Prelude use ThisTarget
 mod Signature {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.dnssec.specs.Signatures use key_tag, tag_sum
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Signatures use IsSigned, Primitives, SignsItems, is_set, tag_sum
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Canonical use Rises, SameItems, all_data
+from Rattle.packet.specs.Messages use Record
 from Rattle.packet.specs.Reader use if◌then◌else◌
 from native.List use length
+from std.Bool use true
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 tag_next : (weight byte : ℕ) (others : List ℕ)
     → tag_sum weight (byte ∷ others) ≡ byte * weight + tag_sum (257 - weight) others
@@ -42,3 +48,34 @@ signature-key_tag-returns known =
 pub signature-is_about-returns : needs.signature-is_about-returns-goal
 unfolding if◌then◌else◌
 signature-is_about-returns known = grind_qf
+
+-- ---- signed_by
+
+is_signed : (does : Primitives) (settings : Settings) (now : ℕ) (zone : List ℕ) (keys set signatures : List Record)
+    → {first signature : Record} {items : List (List ℕ)} (n : ℕ)
+    → HasAt set 0 first → is_set set ≡ true → Rises items → SameItems items (all_data set)
+    → HasAt signatures n signature → SignsItems does settings now zone keys first items signature
+    → IsSigned does settings now zone keys set signatures n
+is_signed does settings now zone keys [] signatures n at _ _ _ _ _ = absurd (cc only at)
+is_signed does settings now zone keys (one ∷ others) signatures {first} {signature} {items} n at whole rises same there by =
+    let is : first ≡ one = cc only at in
+    let (about, text, formed, (key, place, key_at, (may, tag, fits))) =
+      subst (λ it. SignsItems does settings now zone keys it items signature) is by in
+    (signature, key, place, there, key_at, record {
+      whole = whole; about = about; may = may; tag = tag; items = items; rises = rises; same = same; text = text;
+      formed = formed; fits = fits;
+    })
+
+pub signature-signed_by-returns-then-signs-clause-right : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.signature-signed_by-returns-then-signs-clause-right-goal
+signature-signed_by-returns-then-signs-clause-right C known n is =
+    let args = known.args in
+    let i = known.loop-i.i in
+    let same : i ≡ n = cc only is in
+    let by = subst (λ l. SignsItems C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now
+        known.element-set.value l known.element-signatures.value)
+      known.deref.ensures.value (known.signs.ensures.right known.if-signs.is) in
+    subst (IsSigned C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.set.now args.signatures.now)
+      same
+      (is_signed C.C-Crypto.does args.settings.now args.now args.zone.now args.keys.now args.set.now args.signatures.now i
+        known.element-set.is (sym known.is_set.ensures.value ∙ known.if-not-is_set.is) known.signed_order-items.ensures.rises
+        known.signed_order-items.ensures.keeps known.element-signatures.is by)

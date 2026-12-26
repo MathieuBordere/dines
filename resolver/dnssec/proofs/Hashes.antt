@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Hashes {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from Rattle.dnssec.specs.Hashes use AreRight, IsRight, base32, eight_digits, hashed
@@ -14,7 +14,7 @@ from Rattle.dnssec.specs.Signatures use Primitives
 from Rattle.packet.specs.Reader use if◌then◌else◌
 from native.List use drop, get_elem?, length
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Option use none, some
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub hashes-digit-returns-then-number-lt10 : needs.hashes-digit-returns-then-number-lt10-goal

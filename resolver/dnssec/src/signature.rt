@@ -30,8 +30,8 @@ fn fits_first(first: &Record, other: &Record) -> bool
     other.kind == first.kind && other.class == IN && is_same(other.owner.bytes(), first.owner.bytes())
 }
 
-/// The place of a signature that one of these keys made for this set, or `None` if there is none or the checks ran out.
-/// `zone` is the owner of the keys.
+/// The first place, not before `start`, of a signature that one of these keys made for this set. `None` if there is none
+/// or the checks ran out. `zone` is the owner of the keys.
 pub fn signed_by<C: Crypto>(
     checker: &mut Checker,
     settings: &Settings,
@@ -40,12 +40,13 @@ pub fn signed_by<C: Crypto>(
     keys: &[Record],
     set: &[Record],
     signatures: &[Record],
+    start: usize,
 ) -> Option<usize>
     ensures right {
         (n : ℕ) → result ≡ Some n
         → specs.IsSigned C-Crypto.does settings.now now zone.now keys.now set.now signatures.now n
     }
-    ensures bounds { (n : ℕ) → result ≡ Some n → n < length signatures.now }
+    ensures bounds { (n : ℕ) → result ≡ Some n → (start ≤ n) × (n < length signatures.now) }
     ensures costs { checker.new.checks ≤ checker.old.checks }
 {
     if !is_set(set) {
@@ -53,7 +54,7 @@ pub fn signed_by<C: Crypto>(
     }
     let first = &set[0];
     let items = signed_order(set);
-    for i in 0..signatures.len() {
+    for i in start..signatures.len() {
         if signs::<C>(checker, settings, now, zone, keys, first, &items, &signatures[i]) {
             return Some(i);
         }

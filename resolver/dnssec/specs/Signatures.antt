@@ -1,6 +1,6 @@
 -- When a signature counts: D1.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.specs.Fields use byte_at, name_at, pair_at, quad_at
 from Rattle.dnssec.specs.Settings use may_speak, supports
@@ -12,8 +12,7 @@ from Rattle.packet.specs.Tree use is_same
 from native.List use drop, length, take
 from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- What the crypto does. K1 to K6 say what that has to be, and only the proofs of the crypto itself know it.

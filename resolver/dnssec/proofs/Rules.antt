@@ -1,0 +1,47 @@
+-- What follows from the definitions of "secure" and "insecure" in `Judge.antt`. Nothing here mentions the program.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Chain use KeysHold
+from Rattle.dnssec.specs.Judge use Chain, Claim, IsSecure, anchored, delegated, no_name, no_type, signed
+from Rattle.dnssec.specs.Settings use is_exempt, may_speak
+from Rattle.dnssec.specs.Signatures use Primitives, is_about
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.packet.specs.Messages use Record
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+mod _ (does : Primitives) (settings : Settings) (Happened : ℕ → Type 0) where
+  speaks_covers : (zone name : List ℕ) (kind : ℕ) → may_speak settings zone name kind ≡ true
+      → is_exempt settings name kind ≡ false
+  speaks_covers zone name kind is = grind only is
+
+  about_speaks : (now : ℕ) (zone : List ℕ) (first signature : Record) → is_about settings now zone first signature ≡ true
+      → may_speak settings zone first.owner first.kind ≡ true
+  about_speaks now zone first signature is = grind only is
+
+  -- D11.1 never contradicts "secure": nothing is secure where the configuration says that nothing is validated.
+  pub secure_is_covered : {claim : Claim} {name : List ℕ} {kind : ℕ} → IsSecure does settings Happened claim name kind
+      → is_exempt settings name kind ≡ false
+  secure_is_covered (signed now keys signatures proofs n first others _ holds) =
+      let (signature, _, _, _, _, signs) = holds.0 in
+      speaks_covers proofs.zone first.owner first.kind (about_speaks now proofs.zone first signature signs.about)
+  secure_is_covered {name = name} {kind = kind} (no_name _ _ proofs _ missing) = speaks_covers proofs.zone name kind missing.0
+  secure_is_covered {name = name} {kind = kind} (no_type _ _ proofs _ missing) = speaks_covers proofs.zone name kind missing.0
+
+  -- Who signed a key set was vouched for.
+  has_voucher : (now : ℕ) (zone : List ℕ) (vouchers keys signatures : List Record) (n : ℕ)
+      → KeysHold does settings now zone vouchers keys signatures n
+      → (voucher : Record) × (at : ℕ) × HasAt vouchers at voucher
+  has_voucher _ _ _ [] _ _ holds = absurd (cc only holds.0)
+  has_voucher _ _ _ (_ ∷ _) _ _ (_, vouched, all, signed_by) =
+      let (_, key, at, _, there, _) = signed_by in
+      let (_, (_, voucher, place, found, _, _)) = all at key there in
+      (voucher, place, found)
+
+  -- D4: every chain begins at a trust anchor.
+  pub chain_is_anchored : {zone : List ℕ} {keys : List Record} → Chain does settings Happened zone keys
+      → (anchor : Record) × (at : ℕ) × HasAt settings.anchors at anchor
+  chain_is_anchored {zone} {keys} (anchored now signatures n _ holds) =
+      has_voucher now zone settings.anchors keys signatures n holds
+  chain_is_anchored (delegated _ _ _ _ _ _ _ _ _ _ _ above _ _ _ _ _ _ _) = chain_is_anchored above

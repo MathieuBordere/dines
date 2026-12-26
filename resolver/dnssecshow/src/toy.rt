@@ -1,0 +1,64 @@
+//! Crypto that anyone can break, but that Go computes too. It also shows that `Crypto` can be implemented.
+
+use dnssec::Crypto;
+
+#[derive(Drop)]
+pub struct Toy;
+
+impl Crypto for Toy {
+    ghost does = { specs.toy };
+
+    /// A signature is the algorithm, and a digest of the key and the text.
+    fn fits(algorithm: u8, key: &[u8], signed: &[u8], signature: &[u8]) -> bool {
+        let mut text = Vec::new();
+        text.push(algorithm);
+        text.extend_from_slice(key);
+        text.extend_from_slice(signed);
+        toy_digest(2, &text).as_slice() == signature
+    }
+
+    fn digest(kind: u8, bytes: &[u8]) -> Vec<u8> {
+        toy_digest(kind, bytes)
+    }
+}
+
+fn toy_digest(kind: u8, bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.toy_digest kind bytes.now }
+{
+    let mut state = mixed(bytes);
+    let mut left = size(kind);
+    let mut out = Vec::new();
+    while left > 0 {
+        state = next(state, left);
+        out.push((state / 16_777_216) as u8);
+        left -= 1;
+    }
+    out
+}
+
+/// As SHA-1, SHA-256 and SHA-384 have.
+fn size(kind: u8) -> u8
+    ensures { (result ≡ specs.size kind) × (result ≤ 48) }
+{
+    match kind {
+        1 => 20,
+        2 => 32,
+        _ => 48,
+    }
+}
+
+fn mixed(bytes: &[u8]) -> u32
+    ensures { result ≡ specs.mixed 7 bytes.now }
+{
+    let mut state = 7;
+    for byte in bytes {
+        state = next(state, *byte);
+    }
+    state
+}
+
+fn next(state: u32, byte: u8) -> u32
+    ensures { result ≡ specs.next state byte }
+{
+    ((state as u64 * 16_777_619 + byte as u64 + 12_345) % 4_294_967_296) as u32
+}

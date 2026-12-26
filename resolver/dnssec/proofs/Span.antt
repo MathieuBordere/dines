@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Span {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
-from Rattle.dnssec.specs.Spans use closest_to, first_over, lacks, shared, span_denies_type, star_of
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.dnssec.specs.Spans use closest_to, first_over, lacks, shared, span_denies_type
 from Rattle.packet.specs.Lemmas.Above use shorter, zone_last, zone_next
 from Rattle.packet.specs.Reader use if◌then◌else◌
 from Rattle.packet.specs.Tree use is_within, upwards

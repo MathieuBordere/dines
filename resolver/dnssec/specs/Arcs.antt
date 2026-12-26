@@ -1,16 +1,16 @@
 -- What NSEC3 records prove: D7 to D11. `hash` stands for hashing a name as these records do.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use ℕ
 from Rattle.dnssec.specs.Fields use after_sized, byte_at, pair_at, sized
 from Rattle.dnssec.specs.Hashes use base32
 from Rattle.dnssec.specs.Order use is_less
 from Rattle.dnssec.specs.Settings use any
-from Rattle.dnssec.specs.Spans use is_cut, is_unsigned, lacks, star_of
+from Rattle.dnssec.specs.Spans use is_cut, is_unsigned, lacks
 from Rattle.dnssec.types use Holds, Nothing, Open, arc-Arc as Arc, arc-Proof as Proof
 from Rattle.packet.specs.Canonical use by_bytes, lower
 from Rattle.packet.specs.Messages use Record
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
-from Rattle.packet.specs.Tree use above, after_first, is_same, labels
+from Rattle.packet.specs.Tree use after_first, is_same
 from native.List use drop, length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌

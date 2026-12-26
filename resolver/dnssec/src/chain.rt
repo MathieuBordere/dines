@@ -30,7 +30,7 @@ pub fn keys_hold<C: Crypto>(
         return None;
     }
     let vouched = vouched::<C>(checker, settings, zone, vouchers, keys);
-    signed_by::<C>(checker, settings, now, zone, &vouched, keys, signatures)
+    signed_by::<C>(checker, settings, now, zone, &vouched, keys, signatures, 0)
 }
 
 fn vouched<C: Crypto>(

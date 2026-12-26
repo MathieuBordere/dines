@@ -1,0 +1,150 @@
+//! Prints what `dnssec` makes of records, for `dnssectest`. Its crypto is a toy.
+//!
+//! The input is a list of questions. Each has a letter, 9 bytes and two packets, all but the letter after their size in 4
+//! bytes. The 9 bytes are 1 if SHA-1 counts, or else 0, and the time in seconds. The first packet has the settings: the
+//! questions are the insecure domains, and the answers the trust anchors. For the second one:
+//!
+//! - `K` asks whether these are the keys of a zone. The question is the zone, and the sections are vouchers, keys and
+//!   signatures. The output is 0, or 1 and the place of the signature in 4 bytes.
+//! - `J` asks for all verdicts. The questions are the zone, a name with its type, and a delegation. The sections are a set
+//!   of records, the signatures and proofs, and the keys of the zone. The output for the set is 0, or 1 or 2 and the place
+//!   of the signature. The next bytes say if the name is missing, and if the type is. Here 1 means insecure and 2 secure.
+//!   The last two are 1 if the name is insecure since the delegation is unsigned, or since the set is a DS set that we
+//!   don't support.
+//! - `H` asks for the hashes of the names in the questions, with 2 extra rounds and the 9 bytes as salt. Each comes after
+//!   its size in 4 bytes, which is 0 if none are left.
+
+#![targets("x86_64-linux")]
+
+mod toy;
+
+use dnssec::{
+    gather, is_unknown_below, is_unsigned_below, judge_name, judge_set, judge_type, keys_hold, Checker, Hashes, Proof,
+    Settings,
+};
+use packet::message;
+use std::io::{self, Read, Write};
+use toy::Toy;
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() {
+        eprintln!("dnssecshow: can't read the input");
+        std::process::exit(1);
+    }
+    let mut output = Vec::new();
+    let mut left: &[u8] = &input;
+    while !left.is_empty() {
+        match answer(left, &mut output) {
+            Some(rest) => left = rest,
+            None => {
+                eprintln!("dnssecshow: a question is damaged");
+                std::process::exit(1);
+            }
+        }
+    }
+    if io::stdout().write_all(&output).is_err() {
+        eprintln!("dnssecshow: can't write the output");
+        std::process::exit(1);
+    }
+}
+
+/// Answers the first question, and gives the others.
+fn answer<'a>(input: &'a [u8], out: &mut Vec<u8>) -> Option<&'a [u8]> {
+    let (letter, rest) = input.split_first()?;
+    let (fixed, rest) = part(rest)?;
+    let (configured, rest) = part(rest)?;
+    let (asked, rest) = part(rest)?;
+    if fixed.len() != 9 {
+        return None;
+    }
+    let now = u64::from_be_bytes([fixed[1], fixed[2], fixed[3], fixed[4], fixed[5], fixed[6], fixed[7], fixed[8]]);
+    let configured = message(configured)?;
+    let mut insecure = Vec::new();
+    for question in &configured.questions {
+        insecure.push(question.owner.copy());
+    }
+    let settings = Settings {
+        anchors: configured.answers,
+        insecure,
+        sha1: fixed[0] == 1,
+    };
+    let asked = message(asked)?;
+    let zone = &asked.questions.first()?.owner;
+    let mut checker = Checker::new();
+    match *letter {
+        b'K' => place(
+            keys_hold::<Toy>(
+                &mut checker,
+                &settings,
+                now,
+                zone.bytes(),
+                &asked.answers,
+                &asked.authority,
+                &asked.additional,
+            ),
+            1,
+            out,
+        ),
+        b'J' => {
+            let name = asked.questions.get(1)?;
+            let delegation = &asked.questions.get(2)?.owner;
+            let set = &asked.answers;
+            let keys = &asked.additional;
+            let proofs = gather::<Toy>(&mut checker, &settings, now, zone, keys, &asked.authority);
+            let mut hashes = Hashes::<Toy>::new();
+            let mut checker = Checker::new();
+            match judge_set(&mut checker, &mut hashes, &settings, now, keys, &proofs, set, &asked.authority) {
+                Some((n, proof)) => place(Some(n), said(proof), out),
+                None => place(None, 0, out),
+            }
+            out.push(said(judge_name(&mut hashes, &settings, &proofs, &name.owner, name.kind)));
+            out.push(said(judge_type(&mut hashes, &settings, &proofs, &name.owner, name.kind)));
+            out.push(is_unsigned_below(&mut hashes, &settings, &proofs, delegation, &name.owner, name.kind) as u8);
+            out.push(is_unknown_below(&settings, set, &name.owner, name.kind) as u8);
+        }
+        b'H' => {
+            let mut hashes = Hashes::<Toy>::new();
+            for question in &asked.questions {
+                let hash = hashes.hash(fixed, 2, question.owner.bytes()).unwrap_or(Vec::new());
+                out.extend_from_slice(&hash.len().to_be_bytes()[4..]);
+                out.extend_from_slice(&hash);
+            }
+        }
+        _ => return None,
+    }
+    Some(rest)
+}
+
+fn said(proof: Proof) -> u8 {
+    match proof {
+        Proof::Nothing => 0,
+        Proof::Open => 1,
+        Proof::Holds => 2,
+    }
+}
+
+fn place(found: Option<usize>, what: u8, out: &mut Vec<u8>) {
+    match found {
+        Some(n) => {
+            out.push(what);
+            out.extend_from_slice(&n.to_be_bytes()[4..]);
+        }
+        None => out.push(0),
+    }
+}
+
+/// Bytes after their number in 4 bytes, and what follows them.
+fn part(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    if input.len() < 4 {
+        return None;
+    }
+    let size = u32::from_be_bytes([input[0], input[1], input[2], input[3]]) as usize;
+    let rest = &input[4..];
+    if rest.len() < size {
+        return None;
+    }
+    Some((&rest[..size], &rest[size..]))
+}

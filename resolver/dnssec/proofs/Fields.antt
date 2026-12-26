@@ -2,14 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod Fields {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.dnssec.crate.needs {𝓁} as needs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.dnssec.specs.Fields use byte_at, lists_in, window_has
-from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
-from native.Bool use eqb
-from native.List use drop, get_elem?, get_or-eq_default, length, lengths, take, take_of_length-le
-from std.Bool use Bool, false, true
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from native.List use drop, get_elem?, get_or-eq_default, length, lengths, take_of_length-le
+from std.Bool use false, true
 from std.List use List, [], ◌∷◌
-from std.Option use none, some
+from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 byte_there : (list : List ℕ) (at : ℕ) {x : ℕ} → get_elem? list at ≡ some x → byte_at list at ≡ x

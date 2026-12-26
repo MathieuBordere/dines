@@ -12,7 +12,7 @@ use packet::{ending, labels, Name, Record};
 const DS: u16 = 43;
 
 /// Judges a set of records, and gives the place of its signature: D3 and D6. The keys are those of the zone of the
-/// proofs.
+/// proofs. One signature that makes the set secure is enough, whatever the others say (D2).
 pub fn judge_set<C: Crypto>(
     checker: &mut Checker,
     hashes: &mut Hashes<C>,
@@ -29,14 +29,21 @@ pub fn judge_set<C: Crypto>(
     }
     ensures costs { checker.new.checks ≤ checker.old.checks }
 {
-    let n = signed_by::<C>(checker, settings, now, proofs.zone.bytes(), keys, set, signatures)?;
     if set.is_empty() {
         return None;
     }
-    match judge_owner(hashes, proofs, &set[0].owner, &signatures[n]) {
-        Proof::Nothing => None,
-        proof => Some((n, proof)),
+    let zone = proofs.zone.bytes();
+    let mut open = None;
+    let mut start = 0;
+    'signatures: while let Some(n) = signed_by::<C>(checker, settings, now, zone, keys, set, signatures, start) {
+        match judge_owner(hashes, proofs, &set[0].owner, &signatures[n]) {
+            Proof::Holds => return Some((n, Proof::Holds)),
+            Proof::Open => open = Some((n, Proof::Open)),
+            Proof::Nothing => {}
+        }
+        start = n + 1;
     }
+    open
 }
 
 /// Whether records with this signature may have this owner, also if they came from a wildcard.

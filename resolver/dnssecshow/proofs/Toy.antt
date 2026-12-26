@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Toy {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssecshow.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌, ◌<◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.dnssecshow.specs use next, stretched, toy_digest
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub toy-impl-Crypto-for-Toy-fits-returns : needs.toy-impl-Crypto-for-Toy-fits-returns-goal
+toy-impl-Crypto-for-Toy-fits-returns known =
+    let args = known.args in
+    let key = args.key.now in
+    let signed = args.signed.now in
+    let start = known.push.ensures.value ∙ ap (λ l. l ++ [ args.algorithm ]) known.new-text.ensures.value in
+    let text : known.deref.result.now ≡ [ args.algorithm ] ++ key ++ signed =
+      known.deref.ensures.value ∙ equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ l. l ++ signed) (equal_appends known.extend_from_slice.ensures.value ∙ ap (λ l. l ++ key) start) in
+    known.eq.ensures.value
+    ∙ ap (λ l. list_eq (λ x y. is_eq (nat_cmp x y)) l args.signature.now)
+      (known.as_slice.ensures.value ∙ known.toy_digest.ensures.value ∙ ap (toy_digest 2) text)
+
+at_least_one : (n : ℕ) → 0 < n → (less : ℕ) × (n ≡ suc less)
+at_least_one zero more = absurd (omega only more)
+at_least_one (suc less) _ = (less, refl)
+
+pub toy-toy_digest-loop-left-preserved : needs.toy-toy_digest-loop-left-preserved-goal
+toy-toy_digest-loop-left-preserved known =
+    let out = known.loop-left.out in
+    let state = known.loop-left.state in
+    let after = known.next-state.result in
+    let (less, is) = at_least_one known.loop-left.left known.loop-left-test.is in
+    let moved : after ≡ next state (suc less) = known.next-state.ensures.value ∙ ap (next state) is in
+    known.loop-left.invariant
+    ∙ ap (λ n. out ++ stretched n state) is
+    ∙ ap (λ s. out ++ (s / 16777216 ∷ stretched less s)) (sym moved)
+    ∙ sym (append_assoc out [ after / 16777216 ] (stretched less after))
+    ∙ ap (λ l. l ++ stretched less after) (sym known.push.ensures.value)
+    ∙ ap (λ n. known.borrow-push.new ++ stretched n after) (omega (is, known.left.is))
+
+pub toy-toy_digest-returns : needs.toy-toy_digest-returns-goal
+toy-toy_digest-returns known =
+    let none_left : known.loop-left.left ≡ 0 = omega only known.loop-left-test.is in
+    sym (known.loop-left.invariant ∙ ap (λ n. known.loop-left.out ++ stretched n known.loop-left.state) none_left
+      ∙ append-nil known.loop-left.out)

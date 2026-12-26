@@ -7,7 +7,7 @@ from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
 from std.Bool use Bool, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {A : Type 0} where
   abbrev pub Each : (P : A → Type 0) → List A → Type 0

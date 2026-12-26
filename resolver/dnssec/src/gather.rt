@@ -149,24 +149,28 @@ fn is_plain<C: Crypto>(
     }
     ensures costs { checker.new.checks ≤ checker.old.checks }
 {
-    let set = set_from(records, at);
-    let Some(n) = signed_by::<C>(checker, settings, now, zone, keys, &set, records) else {
-        return false;
-    };
-    !is_expanded(records[at].owner.bytes(), &records[n])
+    let set = set_of(records, at);
+    let mut start = 0;
+    'signatures: while let Some(n) = signed_by::<C>(checker, settings, now, zone, keys, &set, records, start) {
+        if !is_expanded(records[at].owner.bytes(), &records[n]) {
+            return true;
+        }
+        start = n + 1;
+    }
+    false
 }
 
-/// The record, and all later ones with the same name and type. If there are earlier ones, the set isn't whole. Then no
-/// signature fits, but one did at the first of them.
-fn set_from(records: &[Record], at: usize) -> Vec<Record>
+/// The record, and then all others with the same name and type.
+fn set_of(records: &[Record], at: usize) -> Vec<Record>
     requires { at < length records.now }
     ensures { (it : _) → specs.HasAt records.now at it → specs.HasAt result 0 it }
 {
     let first = &records[at];
     let mut out = Vec::new();
     out.push(first.copy());
-    for other in &records[at + 1..] {
-        if other.kind == first.kind && is_same(other.owner.bytes(), first.owner.bytes()) {
+    for i in 0..records.len() {
+        let other = &records[i];
+        if i != at && other.kind == first.kind && is_same(other.owner.bytes(), first.owner.bytes()) {
             out.push(other.copy());
         }
     }

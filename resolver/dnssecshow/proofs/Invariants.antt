@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.dnssecshow.crate.given use toy-mixed-given, toy-toy_digest-given
+from Rattle.dnssecshow.specs use mixed, stretched, toy_digest
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub toy-toy_digest {𝓁} : toy-toy_digest-given {𝓁, _}
+toy-toy_digest = record {
+  loop-left = λ now. toy_digest now.args.kind now.args.bytes.now ≡ now.out ++ stretched now.left now.state;
+}
+
+abbrev pub toy-mixed {𝓁} : toy-mixed-given {𝓁, _}
+toy-mixed = record {
+  loop-byte = λ now. mixed 7 now.args.bytes.now ≡ mixed now.state now.byte-iterator;
+}

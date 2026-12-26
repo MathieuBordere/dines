@@ -1,6 +1,6 @@
 -- Which keys a zone has, and what it signed: D4 to D6.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.specs.Arcs use arc_of
 from Rattle.dnssec.specs.Fields use byte_at, pair_at
