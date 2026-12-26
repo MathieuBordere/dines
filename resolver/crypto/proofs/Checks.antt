@@ -6,6 +6,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.crypto.specs.Checks use digest, fits, sha1_prefix, sha256_prefix, sha512_prefix
 from Rattle.crypto.specs.Ecdsa use fits as fits_ecdsa, p256, p384
+from Rattle.crypto.specs.Ed25519 use ed25519, fits as fits_ed25519
 from Rattle.crypto.specs.Rsa use fits as fits_rsa
 from Rattle.crypto.specs.Sha1 use sha1
 from Rattle.crypto.specs.Sha256 use sha256
@@ -39,11 +40,15 @@ at_14 : (k t s : List ℕ) → fits_ecdsa p384 (sha384 t) k s ≡ fits 14 k t s
 unfolding fits
 at_14 _ _ _ = refl
 
+at_15 : (k t s : List ℕ) → fits_ed25519 ed25519 k t s ≡ fits 15 k t s
+unfolding fits
+at_15 _ _ _ = refl
+
 unknown : (a : ℕ) (k t s : List ℕ)
-    → ¬ (a ≡ 5) × ¬ (a ≡ 7) × ¬ (a ≡ 8) × ¬ (a ≡ 10) × ¬ (a ≡ 13) × ¬ (a ≡ 14)
+    → ¬ (a ≡ 5) × ¬ (a ≡ 7) × ¬ (a ≡ 8) × ¬ (a ≡ 10) × ¬ (a ≡ 13) × ¬ (a ≡ 14) × ¬ (a ≡ 15)
     → false ≡ fits a k t s
 unfolding fits
-unknown a k t s (a5, a7, a8, a10, a13, a14) = grind only (a5, a7, a8, a10, a13, a14)
+unknown a k t s (a5, a7, a8, a10, a13, a14, a15) = grind only (a5, a7, a8, a10, a13, a14, a15)
 
 pub checks-fits-returns : needs.checks-fits-returns-goal
 checks-fits-returns known =
@@ -74,9 +79,11 @@ checks-fits-returns known =
           ∙ ap (λ c. fits_ecdsa c way.sha384.result k s) way.p384.ensures.value
           ∙ ap (λ d. fits_ecdsa p384 d k s) way.sha384.ensures.value
           ∙ at_14 k t s ∙ ap (λ a. fits a k t s) (sym way.in_14.is)
-      | inr (inr (inr (inr (inr way)))) ↦ way.value-is ∙ unknown known.args.algorithm k t s
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+          way.value-is ∙ way.fits-in_15.ensures.value ∙ at_15 k t s ∙ ap (λ a. fits a k t s) (sym way.in_15.is)
+      | inr (inr (inr (inr (inr (inr way))))) ↦ way.value-is ∙ unknown known.args.algorithm k t s
             (way.in_default.is.0, way.in_default.is.1.0, way.in_default.is.1.1.0, way.in_default.is.1.1.1.0,
-              way.in_default.is.1.1.1.1.0, way.in_default.is.1.1.1.1.1.0) ]
+              way.in_default.is.1.1.1.1.0, way.in_default.is.1.1.1.1.1.0, way.in_default.is.1.1.1.1.1.1.0) ]
 
 pub checks-digest-returns : needs.checks-digest-returns-goal
 unfolding digest

@@ -20,6 +20,8 @@ pub mod Rsa
 pub mod Checks
 pub mod Field
 pub mod Curve
+pub mod Edwards
+pub mod Ed25519
 pub mod Ecdsa
 pub mod Sha1
 pub mod Sha256

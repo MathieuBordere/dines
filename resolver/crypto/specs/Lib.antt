@@ -3,6 +3,8 @@ pub mod Modular
 pub mod Field
 pub mod Curve
 pub mod Ecdsa
+pub mod Edwards
+pub mod Ed25519
 pub mod Rsa
 pub mod Sha256
 pub mod Sha1
@@ -10,6 +12,8 @@ pub mod Sha512
 pub mod Checks
 pub use Rattle.crypto.specs.Curve as curve
 pub use Rattle.crypto.specs.Ecdsa as ecdsa
+pub use Rattle.crypto.specs.Ed25519 as ed25519
+pub use Rattle.crypto.specs.Edwards as edwards
 pub use Rattle.crypto.specs.Field as field
 pub use Rattle.crypto.specs.Modular as modular
 pub use Rattle.crypto.specs.Number as number
@@ -17,6 +21,6 @@ pub use Rattle.crypto.specs.Rsa as rsa
 pub use Rattle.crypto.specs.Sha1 as sha1
 pub use Rattle.crypto.specs.Sha256 as sha256
 pub use Rattle.crypto.specs.Sha512 as sha512
-pub from Rattle.core.specs.Numbers.Bits use of_big_endian as bytes_value
+pub from Rattle.core.specs.Numbers.Bits use of_big_endian as bytes_value, of_little_endian as little_value
 pub from Rattle.crypto.specs.Rsa use byte_at
 pub from Rattle.crypto.specs.Checks use digest, fits

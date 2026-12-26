@@ -3,18 +3,18 @@ mod Number {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.crypto.crate.needs {𝓁} as needs
 from Prim.Native.Nat use ℕ, ◌*◌, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
-from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Numbers.Bits use of_big_endian, of_little_endian
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.crypto.crate.proofs.Bits use bit_there
-from Rattle.crypto.crate.proofs.Bytes use IsReading, leading_zeros, reads_nothing, reads_on
+from Rattle.crypto.crate.proofs.Bytes use IsReading, leading_zeros, little_reads_on, reads_nothing, reads_on
 from Rattle.crypto.crate.proofs.Comparing use IsSubtracting, IsSumming, decided, same_down, subtracts_on, sums_on
 from Rattle.crypto.crate.proofs.Elements use small_is
 from Rattle.crypto.crate.proofs.Steps512 use eight_bytes
 from Rattle.crypto.crate.proofs.Values use
     IsAdding, IsMultiplying, adds_on, given_back, lent, multiplied, multiplies_on, replaced
 from Rattle.crypto.specs.Number use value, weight
-from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-replicate, replicate, set, take
-from std.List use ◌++◌
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-replicate, replicate, set, take_of_length-le, take
+from std.List use [], ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
 
@@ -199,3 +199,38 @@ number-short-returns known =
     ap value (sym known.deref_mut.ensures.after ∙ known.end-value
         ∙ ap (λ l. set l 0 known.args.word) (known.deref_mut.ensures.before ∙ known.zeroed-words.ensures.elements))
     ∙ small_is known.args.count known.args.word known.requires
+
+pub number-little_word_at-returns : needs.number-little_word_at-returns-goal
+number-little_word_at-returns known =
+    let bytes = known.args.bytes.now in
+    let i = known.args.i in
+    let there = eight_bytes bytes i known.element-bytes.is known.element-bytes-2.is
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-3.value) omega known.element-bytes-3.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-4.value) omega known.element-bytes-4.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-5.value) omega known.element-bytes-5.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-6.value) omega known.element-bytes-6.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-7.value) omega known.element-bytes-7.is)
+        (subst (λ n. get_elem? bytes n ≡ some known.element-bytes-8.value) omega known.element-bytes-8.is) in
+    known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian (sym there)
+
+pub number-from_little_bytes-words-preserved : needs.number-from_little_bytes-words-preserved-goal
+number-from_little_bytes-words-preserved known =
+    let bytes = known.args.bytes.now in
+    let now = known.words in
+    let i = now.i in
+    let next = known.i.is in
+    let room : 8 * (i + 1) ≤ length bytes = omega only (known.requires.0, known.words-test.is) in
+    let whole =
+      little_reads_on bytes now.words i known.little_word_at.result room now.invariant.0
+        known.little_word_at.ensures.value now.invariant.2 in
+    (ap length known.push.ensures.value ∙ length-append now.words [ known.little_word_at.result ]
+        ∙ omega only (now.invariant.0, next),
+      omega only (known.words-test.is, next),
+      ap value known.push.ensures.value ∙ whole ∙ ap (λ n. of_little_endian (take (8 * n) bytes)) (sym next))
+
+pub number-from_little_bytes-returns : needs.number-from_little_bytes-returns-goal
+number-from_little_bytes-returns known =
+    let bytes = known.args.bytes.now in
+    let whole : length bytes ≤ 8 * known.words.i =
+      omega only (known.requires.0, known.words.invariant.1, known.words-test.is) in
+    known.words.invariant.2 ∙ ap of_little_endian (take_of_length-le bytes whole)

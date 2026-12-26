@@ -1,0 +1,39 @@
+-- The curve -x^2 + y^2 = 1 + d x^2 y^2 of RFC 8032, with points (X, Y, Z, T): x = X / Z, y = Y / Z and x y = T / Z.
+
+from Prim.Native.Nat use ℕ
+from Rattle.crypto.specs.Field use IsIn, minus, number, plus, times
+from Rattle.crypto.types use edwards-Point as Point
+from native.Bool use eqb
+from std.Bool use Bool, ◌&&◌
+from std.List use List
+
+abbrev pub Spot : Type 0
+Spot = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub neutral : Spot
+neutral = (0, 1, 1, 0)
+
+-- RFC 8032, section 5.1.4. It adds any two points, equal ones too.
+abbrev pub added : (p d : ℕ) → Spot → Spot → Spot
+added p d (x1, y1, z1, t1) (x2, y2, z2, t2) =
+    let a = times p (minus p y1 x1) (minus p y2 x2) in
+    let b = times p (plus p y1 x1) (plus p y2 x2) in
+    let c = times p (times p (plus p t1 t1) d) t2 in
+    let d = times p (plus p z1 z1) z2 in
+    let e = minus p b a in
+    let f = minus p d c in
+    let g = plus p d c in
+    let h = plus p b a in
+    (times p e f, times p g h, times p f g, times p e h)
+
+-- The same x and the same y, as in the program of RFC 8032, section 6.
+unfoldable pub is_same : (p : ℕ) → Spot → Spot → Bool
+is_same p (x1, y1, z1, _) (x2, y2, z2, _) =
+    eqb (times p x1 z2) (times p x2 z1) && eqb (times p y1 z2) (times p y2 z1)
+
+abbrev pub AreIn : (prime : List ℕ) → Point → Type 0
+AreIn prime point = IsIn prime point.x × IsIn prime point.y × IsIn prime point.z × IsIn prime point.t
+
+abbrev pub spot : (prime : List ℕ) → Point → Spot
+spot prime point =
+    (number prime point.x, number prime point.y, number prime point.z, number prime point.t)

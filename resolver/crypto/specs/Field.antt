@@ -7,6 +7,7 @@ from Rattle.crypto.specs.Number use value
 from Rattle.crypto.types use field-Element as Element
 from native.List use length
 from std.List use List
+from std.Option use Option, none, some
 
 -- 1 / (the weight of the word above the modulus), as (m + 1) / 2 is 1 / 2.
 abbrev pub unkeep : (modulus : List ℕ) → ℕ
@@ -31,3 +32,7 @@ times modulus x y = x * y % modulus
 -- x / y for a prime modulus, as y ^ (m - 2) is 1 / y by Fermat's little theorem. Dividing by 0 gives 0.
 abbrev pub quotient : (modulus x y : ℕ) → ℕ
 quotient modulus x y = x * y ^ (modulus - 2) % modulus
+
+abbrev pub mapped : {A B : Type 0} → (A → B) → Option A → Option B
+mapped f none = none
+mapped f (some x) = some (f x)

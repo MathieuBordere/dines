@@ -1,0 +1,456 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ed25519 {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.crypto.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.crypto.crate.proofs.Comparing use AreWords, value_fits
+from Rattle.crypto.crate.proofs.Elements use left_over
+from Rattle.crypto.specs.Ed25519 use
+    Constants, balances, candidate, choose, chosen, decode, ed25519, fits, fits_numbers, holds, meant, mul, point_at, root,
+    square_root
+from Rattle.crypto.specs.Edwards use Spot, added, is_same, spot
+from Rattle.crypto.specs.Field use mapped, minus, number, times
+from Rattle.crypto.specs.Number use value, weight
+from Rattle.crypto.specs.Sha512 use sha512
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, beq, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Points
+
+both_same : (a b c d : ℕ) → a ≡ b → c ≡ d → true ≡ eqb a b && eqb c d
+both_same a b c d first second = grind only (first, second)
+
+first_differs : (a b c d : ℕ) → ¬ (a ≡ b) → false ≡ eqb a b && eqb c d
+first_differs a b c d other = grind only other
+
+second_differs : (a b c d : ℕ) → ¬ (c ≡ d) → false ≡ eqb a b && eqb c d
+second_differs a b c d other = grind only other
+
+-- What a comparison by the program says about the numbers.
+told : (answer : Bool) (a b c d : ℕ) → (answer ≡ true) ↔ (a ≡ b) → a ≡ c → b ≡ d → answer ≡ true → c ≡ d
+told answer a b c d is first second given = sym first ∙ is.0 given ∙ second
+
+untold : (answer : Bool) (a b c d : ℕ) → (answer ≡ true) ↔ (a ≡ b) → a ≡ c → b ≡ d → answer ≡ false → ¬ (c ≡ d)
+untold answer a b c d is first second given same = grind only (is.1 (first ∙ same ∙ sym second), given)
+
+pub edwards-is_same-returns : needs.edwards-is_same-returns-goal
+unfolding is_same
+edwards-is_same-returns known =
+    let x1 = known.product.ensures.value in
+    let x2 = known.product-2.ensures.value in
+    elim known.after-if-is_same.branch
+      [ inl way ↦
+          way.value-is
+          ∙ both_same _ _ _ _ (told _ _ _ _ _ known.is_same.ensures.value x1 x2 way.if-is_same.is)
+              (told _ _ _ _ _ way.is_same-then-is_same.ensures.value way.product-then-is_same.ensures.value
+                way.product-then-is_same-2.ensures.value way.if-is_same-then-is_same.is)
+      | inr way ↦
+          way.value-is
+          ∙ elim way.not-then-is_same.branch
+              [ inl way ↦
+                  first_differs _ _ _ _ (untold _ _ _ _ _ known.is_same.ensures.value x1 x2 way.if-is_same.is)
+              | inr way ↦
+                  second_differs _ _ _ _
+                    (untold _ _ _ _ _ way.is_same-then-is_same.ensures.value way.product-then-is_same.ensures.value
+                      way.product-then-is_same-2.ensures.value way.if-is_same-then-is_same.is) ] ]
+
+-- ---- The square root
+
+pub ed25519-candidate-returns : needs.ed25519-candidate-returns-goal
+unfolding candidate
+ed25519-candidate-returns known = 
+    let words = known.args.curve.now.field.words in
+    let p = value words in
+    let u = number words known.args.u.now in
+    let v = number words known.args.v.now in
+    let ready = known.ranges.curve-invariant.ready in
+    let v3 : number words known.product-v3.result ≡ times p (times p v v) v =
+      known.product-v3.ensures.value ∙ ap (λ x. times p x v) known.product.ensures.value in
+    let v7 : number words known.product-v7.result ≡ times p (times p (times p (times p v v) v) (times p (times p v v) v)) v =
+      known.product-v7.ensures.value
+      ∙ ap (λ x. times p x v) (known.product-2.ensures.value ∙ ap (λ x. times p x x) v3) in
+    let exponent : value known.deref.result.now ≡ (p - 5) / 8 =
+      ap value known.deref.ensures.value ∙ ready.8 in
+    let power =
+      known.raised-power.ensures.value
+      ∙ ap (λ x. x ^ value known.deref.result.now % p) (known.product-3.ensures.value ∙ ap (times p u) v7)
+      ∙ ap (λ e. times p u (times p (times p (times p (times p v v) v) (times p (times p v v) v)) v) ^ e % p) exponent in
+    known.product-5.ensures.value
+    ∙ ap (λ x. times p x (number words known.raised-power.result))
+        (known.product-4.ensures.value ∙ ap (times p u) v3)
+    ∙ ap (times p (times p u (times p (times p v v) v))) power
+
+first_root : (p u v : ℕ)
+    → times p v (times p (candidate p u v) (candidate p u v)) ≡ u → some (candidate p u v) ≡ root p u v
+unfolding root
+first_root p u v is = grind only is
+
+second_root : (p u v : ℕ)
+    → ¬ (times p v (times p (candidate p u v) (candidate p u v)) ≡ u)
+    → times p v (times p (candidate p u v) (candidate p u v)) ≡ minus p 0 u
+    → some (times p (candidate p u v) (2 ^ ((p - 1) / 4) % p)) ≡ root p u v
+unfolding root
+second_root p u v other is = grind only (other, is)
+
+no_root : (p u v : ℕ)
+    → ¬ (times p v (times p (candidate p u v) (candidate p u v)) ≡ u)
+    → ¬ (times p v (times p (candidate p u v) (candidate p u v)) ≡ minus p 0 u)
+    → none ≡ root p u v
+unfolding root
+no_root p u v other another = grind only (other, another)
+
+-- The square that the program compares.
+squared : (p v x y z w : ℕ) → w ≡ x → y ≡ times p w w → z ≡ times p v y → z ≡ times p v (times p x x)
+squared p v x y z w known first second = second ∙ ap (times p v) (first ∙ ap (λ n. times p n n) known)
+
+pub ed25519-root-returns-then-is_same : needs.ed25519-root-returns-then-is_same-goal
+ed25519-root-returns-then-is_same known = 
+    let words = known.args.curve.now.field.words in
+    let p = value words in
+    let u = number words known.args.u.now in
+    let v = number words known.args.v.now in
+    let x = known.candidate-x.ensures.value in
+    let square =
+      squared p v (candidate p u v) (number words known.product.result) (number words known.product-square.result) _ x
+        known.product.ensures.value known.product-square.ensures.value in
+    ap some x ∙ first_root p u v (told _ _ _ _ _ known.is_same.ensures.value square refl known.if-is_same.is)
+
+pub ed25519-root-returns-then-is_same-2 : needs.ed25519-root-returns-then-is_same-2-goal
+ed25519-root-returns-then-is_same-2 known = 
+    let words = known.args.curve.now.field.words in
+    let p = value words in
+    let u = number words known.args.u.now in
+    let v = number words known.args.v.now in
+    let x = known.candidate-x.ensures.value in
+    let square =
+      squared p v (candidate p u v) (number words known.product.result) (number words known.product-square.result) _ x
+        known.product.ensures.value known.product-square.ensures.value in
+    let other = untold _ _ _ _ _ known.is_same.ensures.value square refl known.if-is_same.is in
+    let opposite =
+      known.difference.ensures.value ∙ ap (λ z. minus p z u) known.small.ensures.value in
+    let two : value [ 2, 0, 0, 0 ] ≡ 2 = refl in
+    let factor : number words known.raised.result ≡ 2 ^ ((p - 1) / 4) % p =
+      known.raised.ensures.value
+      ∙ ap (λ b. b ^ value known.deref.result.now % p) (known.element.ensures.value ∙ two)
+      ∙ ap (λ e. 2 ^ e % p) (ap value known.deref.ensures.value ∙ known.ranges.curve-invariant.ready.10) in
+    ap some
+      (known.product-then-is_same.ensures.value ∙ ap (λ a. times p a (number words known.raised.result)) x
+        ∙ ap (times p (candidate p u v)) factor)
+    ∙ second_root p u v other
+        (told _ _ _ _ _ known.is_same-2.ensures.value square opposite known.if-is_same-2.is)
+
+pub ed25519-root-returns : needs.ed25519-root-returns-goal
+ed25519-root-returns known = 
+    let words = known.args.curve.now.field.words in
+    let p = value words in
+    let u = number words known.args.u.now in
+    let v = number words known.args.v.now in
+    let x = known.candidate-x.ensures.value in
+    let square =
+      squared p v (candidate p u v) (number words known.product.result) (number words known.product-square.result) _ x
+        known.product.ensures.value known.product-square.ensures.value in
+    let other = untold _ _ _ _ _ known.is_same.ensures.value square refl known.if-is_same.is in
+    let opposite =
+      known.difference.ensures.value ∙ ap (λ z. minus p z u) known.small.ensures.value in
+    no_root p u v other (untold _ _ _ _ _ known.is_same-2.ensures.value square opposite known.if-is_same-2.is)
+
+-- ---- The sign
+
+no_choice : (p x : ℕ) (odd : Bool) → x ≡ 0 → odd ≡ true → none ≡ choose p x odd
+unfolding choose
+no_choice p x odd none_is given = grind only (none_is, given)
+
+keep : (p x : ℕ) (odd bit : Bool)
+    → ¬ ((x ≡ 0) × (odd ≡ true)) → (bit ≡ true) ↔ (x % 2 ≡ 1) → beq bit odd ≡ true → some x ≡ choose p x odd
+unfolding choose
+keep p x true true fine is same = grind only (fine, is.0 refl)
+keep p x true false fine is same = grind only same
+keep p x false true fine is same = grind only same
+keep p x false false fine is same = grind only is.1
+
+turn : (p x : ℕ) (odd bit : Bool)
+    → ¬ ((x ≡ 0) × (odd ≡ true)) → (bit ≡ true) ↔ (x % 2 ≡ 1) → beq bit odd ≡ false → some (minus p 0 x) ≡ choose p x odd
+unfolding choose
+turn p x false true fine is other = grind only (is.0 refl)
+turn p x true false fine is other = grind only (fine, is.1)
+turn p x true true fine is other = grind only other
+turn p x false false fine is other = grind only other
+
+bit_of : (bit : Bool) (n x : ℕ) → (bit ≡ true) ↔ (n / 2 ^ 0 % 2 ≡ 1) → n ≡ x → (bit ≡ true) ↔ (x % 2 ≡ 1)
+bit_of bit n x is same =
+    let whole : n / 2 ^ 0 % 2 ≡ x % 2 = omega only same in
+    (λ given. sym whole ∙ is.0 given, λ one. is.1 (whole ∙ one))
+
+pub ed25519-choose-returns-then-is_same : needs.ed25519-choose-returns-then-is_same-goal
+ed25519-choose-returns-then-is_same known =
+    no_choice (value known.args.field.now.words) (number known.args.field.now.words known.args.x) known.args.odd
+      (told _ _ _ _ _ known.is_same.ensures.value refl known.small-zero.ensures.value known.if-is_same.is)
+      known.if-odd.is
+
+pub ed25519-choose-returns-then-has_bit-odd : needs.ed25519-choose-returns-then-has_bit-odd-goal
+ed25519-choose-returns-then-has_bit-odd known =
+    let words = known.args.field.now.words in
+    keep (value words) (number words known.args.x) known.args.odd known.has_bit.result
+        (λ both. elim known.not-then-odd.branch
+          [ inl way ↦ grind only (both.1, way.if-odd.is)
+          | inr way ↦ untold _ _ _ _ _ way.is_same.ensures.value refl known.small-zero.ensures.value way.if-is_same.is
+              both.0 ])
+      (bit_of _ _ _ known.has_bit.ensures.value (ap value known.deref.ensures.value ∙ known.plain.ensures.value)) known.if-has_bit-odd.is
+
+pub ed25519-choose-returns : needs.ed25519-choose-returns-goal
+ed25519-choose-returns known =
+    let words = known.args.field.now.words in
+    ap some (known.difference.ensures.value
+        ∙ ap (λ z. minus (value words) z (number words known.args.x)) known.small-zero.ensures.value)
+    ∙ turn (value words) (number words known.args.x) known.args.odd known.has_bit.result
+        (λ both. elim known.not-then-odd.branch
+          [ inl way ↦ grind only (both.1, way.if-odd.is)
+          | inr way ↦ untold _ _ _ _ _ way.is_same.ensures.value refl known.small-zero.ensures.value way.if-is_same.is
+              both.0 ])
+        (bit_of _ _ _ known.has_bit.ensures.value (ap value known.deref.ensures.value ∙ known.plain.ensures.value))
+        known.if-has_bit-odd.is
+
+-- ---- Decoding
+
+lowest : (n r : ℕ) (bit : Bool)
+    → n < 2 ^ 256
+    → (bit ≡ true) ↔ (n / 2 ^ 255 % 2 ≡ 1)
+    → r ≡ n - cond bit (2 ^ 255) 0
+    → r ≡ n % 2 ^ 255
+lowest n r true small is taken = omega only (small, is.0 refl, taken)
+lowest n r false small is taken = grind only (small, is.1, taken)
+
+pub ed25519-without_sign-returns : needs.ed25519-without_sign-returns-goal
+ed25519-without_sign-returns known = 
+    let n = value known.args.number.now in
+    let small : n < 2 ^ 256 =
+      subst (λ k. n < weight k) known.requires (value_fits known.args.number.now known.ranges.number-items) in
+    let copied = equal_clones _ _ known.to_vec-rest.ensures.value in
+    elim known.if-has_bit.branch
+      [ inl way ↦
+          let old = ap value (way.deref_mut.ensures.before ∙ copied) in
+          let high : value [ 0, 0, 0, 2 ^ 63 ] ≡ 2 ^ 255 = refl in
+          let there = known.has_bit.ensures.value.0 way.if-has_bit.is in
+          ap value (way.rest-is ∙ sym way.deref_mut.ensures.after)
+          ∙ left_over way.deref_mut.result.new way.deref_mut.result.old [ 0, 0, 0, 2 ^ 63 ] way.subtract.result
+              (subst AreWords (way.rest-is ∙ sym way.deref_mut.ensures.after) known.ranges-if-has_bit.rest-facts.1)
+              way.subtract.ensures.length way.subtract.ensures.value
+              (omega only (high, old, there))
+          ∙ omega only (high, old, there, small)
+      | inr way ↦
+          ap value (way.rest-is ∙ copied)
+          ∙ lowest n n known.has_bit.result small known.has_bit.ensures.value
+              (omega ∙ ap (λ b. n - cond b (2 ^ 255) 0) (sym way.if-has_bit.is)) ]
+
+too_large : (c : Constants) (n : ℕ) → ¬ (n % 2 ^ 255 < c.prime) → none ≡ decode c n
+unfolding decode
+too_large c n other = grind only other
+
+small_enough : (c : Constants) (n : ℕ) (odd : Bool)
+    → n % 2 ^ 255 < c.prime
+    → (odd ≡ true) ↔ (n / 2 ^ 255 % 2 ≡ 1)
+    → point_at c.prime (n % 2 ^ 255) (chosen c.prime odd (square_root c.prime c.d (n % 2 ^ 255))) ≡ decode c n
+unfolding decode
+small_enough c n true below is = grind only (below, is.0 refl)
+small_enough c n false below is = grind only (below, is.1)
+
+pub ed25519-decode-returns-then-not-is_less : needs.ed25519-decode-returns-then-not-is_less-goal
+ed25519-decode-returns-then-not-is_less known = 
+    let y = ap value known.deref.ensures.value ∙ known.without_sign-y.ensures.value in
+    too_large (meant known.args.curve.now) (value known.args.number.now)
+      (λ below. grind only
+        (known.is_less.ensures.value.1 (omega only (below, y, ap value known.words.ensures.value)),
+          known.if-not-is_less.is))
+
+pub ed25519-decode-returns-in_err-square_root : needs.ed25519-decode-returns-in_err-square_root-goal
+ed25519-decode-returns-in_err-square_root known = 
+    let curve = known.args.curve.now in
+    let words = curve.field.words in
+    let p = value words in
+    let d = number words curve.d in
+    let n = value known.args.number.now in
+    let below : n % 2 ^ 255 < p =
+      omega only (known.is_less.ensures.value.0 known.if-not-is_less.is, ap value known.words.ensures.value,
+        ap value known.deref.ensures.value, known.without_sign-y.ensures.value) in
+    let y : number words known.element-y.result ≡ n % 2 ^ 255 =
+      known.element-y.ensures.value ∙ ap value known.deref-2.ensures.value ∙ known.without_sign-y.ensures.value in
+    let is_root = known.square_root.ensures.value ∙ ap (square_root p d) y in
+    ap (λ r. point_at p (n % 2 ^ 255) (chosen p (eqb (n / 2 ^ 255 % 2) 1) r))
+      (ap (mapped (number words)) (sym known.in_err-square_root.is) ∙ is_root)
+    ∙ small_enough (meant curve) n (eqb (n / 2 ^ 255 % 2) 1) below (λ given. grind only given, λ one. grind only one)
+
+pub ed25519-decode-returns-in_err-x : needs.ed25519-decode-returns-in_err-x-goal
+ed25519-decode-returns-in_err-x known = 
+    let curve = known.args.curve.now in
+    let words = curve.field.words in
+    let p = value words in
+    let d = number words curve.d in
+    let n = value known.args.number.now in
+    let below : n % 2 ^ 255 < p =
+      omega only (known.is_less.ensures.value.0 known.if-not-is_less.is, ap value known.words.ensures.value,
+        ap value known.deref.ensures.value, known.without_sign-y.ensures.value) in
+    let y : number words known.element-y.result ≡ n % 2 ^ 255 =
+      known.element-y.ensures.value ∙ ap value known.deref-2.ensures.value ∙ known.without_sign-y.ensures.value in
+    let is_root = known.square_root.ensures.value ∙ ap (square_root p d) y in
+    let root_is : some (number words known.in_ok-square_root.field-0) ≡ square_root p d (n % 2 ^ 255) =
+      ap (mapped (number words)) (sym known.in_ok-square_root.is) ∙ is_root in
+    let choice = known.choose-x.ensures.value ∙ ap (chosen p known.has_bit.result) root_is in
+    ap (point_at p (n % 2 ^ 255)) (ap (mapped (number words)) (sym known.in_err-x.is) ∙ choice)
+    ∙ small_enough (meant curve) n known.has_bit.result below known.has_bit.ensures.value
+
+pub ed25519-decode-returns : needs.ed25519-decode-returns-goal
+ed25519-decode-returns known = 
+    let curve = known.args.curve.now in
+    let words = curve.field.words in
+    let p = value words in
+    let d = number words curve.d in
+    let n = value known.args.number.now in
+    let below : n % 2 ^ 255 < p =
+      omega only (known.is_less.ensures.value.0 known.if-not-is_less.is, ap value known.words.ensures.value,
+        ap value known.deref.ensures.value, known.without_sign-y.ensures.value) in
+    let y : number words known.element-y.result ≡ n % 2 ^ 255 =
+      known.element-y.ensures.value ∙ ap value known.deref-2.ensures.value ∙ known.without_sign-y.ensures.value in
+    let is_root = known.square_root.ensures.value ∙ ap (square_root p d) y in
+    let root_is : some (number words known.in_ok-square_root.field-0) ≡ square_root p d (n % 2 ^ 255) =
+      ap (mapped (number words)) (sym known.in_ok-square_root.is) ∙ is_root in
+    let choice = known.choose-x.ensures.value ∙ ap (chosen p known.has_bit.result) root_is in
+    ap some (known.point.ensures.value
+        ∙ ap (λ v. (number words known.in_ok-x.field-0, v, 1, times p (number words known.in_ok-x.field-0) v)) y)
+    ∙ ap (point_at p (n % 2 ^ 255)) (ap (mapped (number words)) (sym known.in_ok-x.is) ∙ choice)
+    ∙ small_enough (meant curve) n known.has_bit.result below known.has_bit.ensures.value
+
+-- ---- Checking
+
+above_order : (c : Constants) (a r : Spot) (s k : ℕ) → ¬ (s < c.order) → false ≡ holds c (some a) (some r) s k
+unfolding holds
+above_order _ _ _ _ _ other = grind only other
+
+smaller : (s n : ℕ) (rest : Bool) → s < n → rest ≡ ltb s n && rest
+smaller s n rest below = grind only below
+
+below_order : (c : Constants) (a r : Spot) (s k : ℕ)
+    → s < c.order → balances c 256 512 a r s k ≡ holds c (some a) (some r) s k
+unfolding holds
+below_order c a r s k below = smaller s c.order (balances c 256 512 a r s k) below
+
+pub ed25519-holds-returns-then-not-is_less : needs.ed25519-holds-returns-then-not-is_less-goal
+ed25519-holds-returns-then-not-is_less known =
+    above_order (meant known.args.curve.now) _ _ _ _
+      (λ below. grind only
+        (known.is_less.ensures.value.1 (omega only (below, ap value known.words.ensures.value)),
+          known.if-not-is_less.is))
+
+pub ed25519-holds-returns : needs.ed25519-holds-returns-goal
+ed25519-holds-returns known =
+    let curve = known.args.curve.now in
+    let c = meant curve in
+    let words = curve.field.words in
+    let add = added c.prime c.d in
+    let ready = known.ranges.curve-invariant.ready in
+    let s = value known.args.s.now in
+    let k = value known.args.k.now in
+    let a = spot words known.args.a.now in
+    let r = spot words known.args.r.now in
+    let base : Spot = (c.x, c.y, 1, times c.prime c.x c.y) in
+    let base_is : spot words curve.base ≡ base =
+      ap (λ z. (c.x, c.y, z, number words curve.base.t)) ready.2 ∙ ap (λ t. (c.x, c.y, 1, t)) ready.3 in
+    let bits_s : 64 * length known.args.s.now ≡ 256 = omega only known.requires.2 in
+    let bits_k : 64 * length known.args.k.now ≡ 512 = omega only known.requires.3 in
+    let left : spot words known.multiple-left.result ≡ mul c 256 s base =
+      known.multiple-left.ensures.value ∙ ap (λ p. mul c (64 * length known.args.s.now) s p) base_is
+      ∙ ap (λ b. mul c b s base) bits_s in
+    let right : spot words known.add-right.result ≡ add r (mul c 512 k a) =
+      known.add-right.ensures.value
+      ∙ ap (add r) (known.multiple.ensures.value ∙ ap (λ b. mul c b k a) bits_k) in
+    let below : s < c.order =
+      omega only (known.is_less.ensures.value.0 known.if-not-is_less.is, ap value known.words.ensures.value) in
+    known.is_same.ensures.value
+    ∙ ap (λ p. is_same c.prime p (spot words known.add-right.result)) left
+    ∙ ap (is_same c.prime (mul c 256 s base)) right
+    ∙ below_order c a r s k below
+
+no_first : (c : Constants) (r : Option Spot) (s k : ℕ) → false ≡ holds c none r s k
+unfolding holds
+no_first _ _ _ _ = refl
+
+no_second : (c : Constants) (a : Option Spot) (s k : ℕ) → false ≡ holds c a none s k
+unfolding holds
+no_second _ none _ _ = refl
+no_second _ (some _) _ _ = refl
+
+pub ed25519-fits_numbers-returns-else-decode : needs.ed25519-fits_numbers-returns-else-decode-goal
+ed25519-fits_numbers-returns-else-decode known =
+    let c = meant known.args.curve.now in
+    let s = value known.args.s.now in
+    let k = value known.args.k.now in
+    let none_is : none ≡ decode c (value known.args.key.now) =
+      ap (mapped (spot known.args.curve.now.field.words)) (sym known.in-None.is) ∙ known.decode-key.ensures.value in
+    no_first c (decode c (value known.args.r.now)) s k
+    ∙ ap (λ a. holds c a (decode c (value known.args.r.now)) s k) none_is
+
+pub ed25519-fits_numbers-returns-else-decode-2 : needs.ed25519-fits_numbers-returns-else-decode-2-goal
+ed25519-fits_numbers-returns-else-decode-2 known =
+    let c = meant known.args.curve.now in
+    let s = value known.args.s.now in
+    let k = value known.args.k.now in
+    let none_is : none ≡ decode c (value known.args.r.now) =
+      ap (mapped (spot known.args.curve.now.field.words)) (sym known.in-None-decode.is)
+      ∙ known.decode-r.ensures.value in
+    no_second c (decode c (value known.args.key.now)) s k
+    ∙ ap (λ r. holds c (decode c (value known.args.key.now)) r s k) none_is
+
+wrong_length : (c : Constants) (key signed signature : List ℕ)
+    → ¬ ((length key ≡ 32) × (length signature ≡ 64)) → false ≡ fits c key signed signature
+unfolding fits
+wrong_length _ _ _ _ other = grind only other
+
+right_length : (c : Constants) (key signed signature : List ℕ)
+    → length key ≡ 32
+    → length signature ≡ 64
+    → fits_numbers c (of_little_endian key) (of_little_endian (take 32 signature))
+        (of_little_endian (drop 32 signature)) (of_little_endian (sha512 (take 32 signature ++ key ++ signed)))
+      ≡ fits c key signed signature
+unfolding fits
+right_length _ _ _ _ first second = grind only (first, second)
+
+pub ed25519-fits-returns-then-len-ne64 : needs.ed25519-fits-returns-then-len-ne64-goal
+ed25519-fits-returns-then-len-ne64 known =
+    wrong_length ed25519 _ _ _
+      (λ same. elim known.after-if-len-ne32-2.branch
+        [ inl way ↦ way.if-len-ne32.is (known.len.ensures.value ∙ same.0)
+        | inr way ↦ way.if-len-ne64.is (way.len-else-len-ne32.ensures.value ∙ same.1) ])
+
+pub ed25519-fits-returns : needs.ed25519-fits-returns-goal
+ed25519-fits-returns known =
+    let key = known.args.key.now in
+    let signed = known.args.signed.now in
+    let signature = known.args.signature.now in
+    let first : known.index.result.now ≡ take 32 signature = known.index.ensures.value in
+    let text : known.deref.result.now ≡ take 32 signature ++ key ++ signed =
+      known.deref.ensures.value ∙ equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ l. l ++ signed)
+          (equal_appends known.extend_from_slice.ensures.value
+            ∙ ap (λ l. l ++ key) (equal_clones _ _ known.to_vec-text.ensures.value ∙ first)) in
+    let a = ap value known.deref-2.ensures.value ∙ known.from_little_bytes.ensures.value in
+    let r =
+      ap value known.deref-3.ensures.value ∙ known.from_little_bytes-2.ensures.value ∙ ap of_little_endian first in
+    let s : value known.deref-4.result.now ≡ of_little_endian (drop 32 signature) =
+      ap value known.deref-4.ensures.value ∙ known.from_little_bytes-3.ensures.value
+      ∙ ap of_little_endian known.index-2.ensures.value in
+    let k =
+      ap value known.deref-5.ensures.value ∙ known.from_little_bytes-4.ensures.value
+      ∙ ap of_little_endian (known.sha512-k.ensures.value ∙ ap sha512 text) in
+    known.fits_numbers.ensures.value
+    ∙ ap (λ c. fits_numbers c (value known.deref-2.result.now) (value known.deref-3.result.now)
+        (value known.deref-4.result.now) (value known.deref-5.result.now)) known.curve.ensures.value
+    ∙ (rw (a, r, s, k) refl)
+    ∙ right_length ed25519 key signed signature
+        (sym known.len.ensures.value ∙ known.if-len-ne32.is)
+        (sym known.len-else-len-ne32.ensures.value ∙ known.if-len-ne64.is)

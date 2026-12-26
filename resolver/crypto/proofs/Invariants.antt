@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.crypto.crate.given use
-    curve-multiple-given, modular-highest_bit-given, modular-impl-Modulus-2-power-given, modular-impl-Modulus-leave-given,
+    edwards-multiple-given, number-from_little_bytes-given, curve-multiple-given, modular-highest_bit-given, modular-impl-Modulus-2-power-given, modular-impl-Modulus-leave-given,
     number-from_bytes-given, rsa-padded-given, modular-inverse_of-given, modular-reduce-given, modular-square_of-given,
     number-add-given, number-add_multiple-given, number-is_less-given, number-is_zero-given, number-multiply-given,
     number-subtract-given,
@@ -12,6 +12,8 @@ from Rattle.crypto.crate.given use
     sha512-schedule-given
 from Rattle.crypto.crate.proofs.Bytes use IsReading
 from Rattle.crypto.specs.Curve use AreIn, added, multiple, neutral, spot
+use Rattle.crypto.specs.Edwards as edwards
+from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.crypto.specs.Field use number
 from Rattle.crypto.crate.proofs.Comparing use IsSubtracting, IsSumming
 from Rattle.crypto.crate.proofs.Congruence use right_bits
@@ -26,7 +28,7 @@ from Rattle.crypto.specs.Number use value, weight
 use Rattle.crypto.specs.Sha1 as sha1
 use Rattle.crypto.specs.Sha256 as sha256
 use Rattle.crypto.specs.Sha512 as sha512
-from native.List use drop, length, replicate
+from native.List use drop, length, replicate, take
 from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
@@ -60,6 +62,14 @@ abbrev pub number-from_bytes {𝓁} : number-from_bytes-given {𝓁, _}
 number-from_bytes = record {
   words = λ now. IsReading now.padded now.count now.left now.words;
   words-measure = λ now. now.left;
+}
+
+abbrev pub number-from_little_bytes {𝓁} : number-from_little_bytes-given {𝓁, _}
+number-from_little_bytes = record {
+  words = λ now.
+      (length now.words ≡ now.i) × (now.i ≤ now.count)
+      × (value now.words ≡ of_little_endian (take (8 * now.i) now.bytes.now));
+  words-measure = λ now. now.count - now.i;
 }
 
 abbrev pub number-add {𝓁} : number-add-given {𝓁, _}
@@ -131,6 +141,18 @@ curve-multiple = record {
       × (spot now.field.now.words now.sum
         ≡ multiple (added (value now.field.now.words) (number now.field.now.words now.b.now)) neutral
             (spot now.field.now.words now.point.now) (64 * length now.k.now - now.i) (value now.k.now / 2 ^ now.i));
+  bits-measure = λ now. now.i;
+}
+
+abbrev pub edwards-multiple {𝓁} : edwards-multiple-given {𝓁, _}
+edwards-multiple = record {
+  bits = λ now.
+      (now.i ≤ 64 * length now.k.now)
+      × edwards.AreIn now.field.now.words now.sum
+      × (edwards.spot now.field.now.words now.sum
+        ≡ multiple (edwards.added (value now.field.now.words) (number now.field.now.words now.d.now)) edwards.neutral
+            (edwards.spot now.field.now.words now.point.now) (64 * length now.k.now - now.i)
+            (value now.k.now / 2 ^ now.i));
   bits-measure = λ now. now.i;
 }
 

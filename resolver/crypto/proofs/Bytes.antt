@@ -1,14 +1,14 @@
 -- Numbers written as bytes, the highest first. Nothing here mentions the program.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Numbers.Bits use of_big_endian, of_little_endian
 from Rattle.crypto.crate.proofs.Values use value-append
 from Rattle.core.specs.Numbers.Unsigned use div_ceil
 from Rattle.crypto.specs.Modular use IsModulus
 from Rattle.crypto.specs.Number use value, weight
 from native.List use
-    drop, drop-drop, drop_of_length-le, get_or, length, length-append, length-drop, replicate, take, take-append-drop
-from native.Nat use add-mul-mod_self_left, mul-le-mul_right, pow-add, pow-le-pow_right
+    drop, drop-drop, drop_of_length-le, get_or, length, length-append, length-drop, length-take_of_le, take-add, replicate, take, take-append-drop
+from native.Nat use add-mul-mod_self_left, pow-suc, mul-le-mul_right, pow-add, pow-le-pow_right
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -141,3 +141,33 @@ pub odd_some : (bytes words : List ℕ)
 odd_some bytes words odd is =
     let known : value words % 2 ≡ 1 = ap (λ x. x % 2) is ∙ parity bytes ∙ odd in
     omega only known
+
+-- ---- The lowest byte first
+
+little_joined : (xs ys : List ℕ)
+    → of_little_endian (xs ++ ys) ≡ of_little_endian xs + 256 ^ length xs * of_little_endian ys
+little_joined [] ys = omega
+little_joined (x ∷ xs) ys =
+    omega only
+      (little_joined xs ys, ap (λ p. p * of_little_endian ys) (pow-suc 256 (length xs)))
+
+pub little_reads_on : (bytes words : List ℕ) (i word : ℕ)
+    → 8 * (i + 1) ≤ length bytes
+    → length words ≡ i
+    → word ≡ of_little_endian (take 8 (drop (8 * i) bytes))
+    → value words ≡ of_little_endian (take (8 * i) bytes)
+    → value (words ++ [ word ]) ≡ of_little_endian (take (8 * (i + 1)) bytes)
+little_reads_on bytes words i word room size is known =
+    let before = take (8 * i) bytes in
+    let next = take 8 (drop (8 * i) bytes) in
+    let more : 8 * i + 8 ≡ 8 * (i + 1) = omega in
+    let place : 256 ^ length before ≡ weight i =
+      ap (λ n. 256 ^ n) (length-take_of_le (8 * i) bytes (omega only room)) ∙ byte_weight i in
+    let split : of_little_endian (take (8 * (i + 1)) bytes)
+        ≡ of_little_endian before + weight i * of_little_endian next =
+      ap (λ n. of_little_endian (take n bytes)) (sym more) ∙ ap of_little_endian (take-add (8 * i) 8 bytes)
+      ∙ little_joined before next ∙ ap (λ w. of_little_endian before + w * of_little_endian next) place in
+    let one : value [ word ] ≡ word = omega in
+    value-append words [ word ] ∙ ap (λ n. value words + weight n * value [ word ]) size
+    ∙ ap (λ v. value words + weight i * v) (one ∙ is)
+    ∙ ap (λ v. v + weight i * of_little_endian next) known ∙ sym split

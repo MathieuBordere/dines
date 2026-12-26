@@ -6,6 +6,8 @@
 mod checks;
 mod curve;
 mod ecdsa;
+mod ed25519;
+mod edwards;
 mod field;
 mod modular;
 mod number;

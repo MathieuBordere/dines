@@ -155,3 +155,27 @@ fn word_at(bytes: &[u8], i: usize) -> u64
         bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7],
     ])
 }
+
+/// The number that these bytes stand for, the lowest first.
+pub(crate) fn from_little_bytes(bytes: &[u8], count: usize) -> Vec<u64>
+    requires { (length bytes.now ≡ 8 * count) × (count < 2 ^ 32) }
+    ensures length { length result ≡ count }
+    ensures value { specs.number.value result ≡ specs.little_value bytes.now }
+{
+    let mut words = Vec::with_capacity(count);
+    let mut i = 0;
+    'words: while i < count {
+        words.push(little_word_at(bytes, 8 * i));
+        i += 1;
+    }
+    words
+}
+
+fn little_word_at(bytes: &[u8], i: usize) -> u64
+    requires { i + 8 ≤ length bytes.now }
+    ensures { result ≡ specs.little_value (take 8 (drop i bytes.now)) }
+{
+    u64::from_le_bytes([
+        bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7],
+    ])
+}

@@ -1,0 +1,105 @@
+//! The curve of Ed25519. Points have the coordinates `(x, y, z, t)` of RFC 8032, section 5.1.4, whose formula adds any two
+//! points, so there are no special cases that a signature could aim at.
+
+use crate::curve::small;
+use crate::field::Element;
+use crate::modular::Modulus;
+use crate::number::has_bit;
+
+#[derive(Drop)]
+pub(crate) struct Point {
+    pub(crate) x: Element,
+    pub(crate) y: Element,
+    pub(crate) z: Element,
+    pub(crate) t: Element,
+}
+
+pub(crate) fn add(field: &Modulus, d: &Element, first: &Point, second: &Point) -> Point
+    requires {
+        specs.field.IsIn field.now.words d.now
+        × specs.edwards.AreIn field.now.words first.now
+        × specs.edwards.AreIn field.now.words second.now
+    }
+    ensures inside { specs.edwards.AreIn field.now.words result }
+    ensures value {
+        specs.edwards.spot field.now.words result
+        ≡ specs.edwards.added (specs.number.value field.now.words) (specs.field.number field.now.words d.now)
+            (specs.edwards.spot field.now.words first.now) (specs.edwards.spot field.now.words second.now)
+    }
+{
+    let a = field.product(&field.difference(&first.y, &first.x), &field.difference(&second.y, &second.x));
+    let b = field.product(&field.sum(&first.y, &first.x), &field.sum(&second.y, &second.x));
+    let c = field.product(&field.product(&field.sum(&first.t, &first.t), d), &second.t);
+    let d = field.product(&field.sum(&first.z, &first.z), &second.z);
+    let e = field.difference(&b, &a);
+    let f = field.difference(&d, &c);
+    let g = field.sum(&d, &c);
+    let h = field.sum(&b, &a);
+    Point { x: field.product(&e, &f), y: field.product(&g, &h), z: field.product(&f, &g), t: field.product(&e, &h) }
+}
+
+/// `k` times the point.
+pub(crate) fn multiple(field: &Modulus, d: &Element, point: &Point, k: &[u64]) -> Point
+    requires {
+        specs.field.IsIn field.now.words d.now
+        × specs.edwards.AreIn field.now.words point.now
+        × (length k.now < 2 ^ 32)
+    }
+    ensures inside { specs.edwards.AreIn field.now.words result }
+    ensures value {
+        specs.edwards.spot field.now.words result
+        ≡ specs.curve.multiple
+            (specs.edwards.added (specs.number.value field.now.words) (specs.field.number field.now.words d.now))
+            specs.edwards.neutral (specs.edwards.spot field.now.words point.now) (64 * length k.now)
+            (specs.number.value k.now)
+    }
+{
+    let mut sum = neutral(field);
+    let mut i = 64 * k.len();
+    'bits: while i > 0 {
+        i -= 1;
+        sum = next(field, d, &sum, point, has_bit(k, i));
+    }
+    sum
+}
+
+/// Twice the sum, and the point if `bit` is set.
+fn next(field: &Modulus, d: &Element, sum: &Point, point: &Point, bit: bool) -> Point
+    requires {
+        specs.field.IsIn field.now.words d.now
+        × specs.edwards.AreIn field.now.words sum.now
+        × specs.edwards.AreIn field.now.words point.now
+    }
+    ensures inside { specs.edwards.AreIn field.now.words result }
+    ensures value {
+        specs.edwards.spot field.now.words result
+        ≡ specs.curve.next
+            (specs.edwards.added (specs.number.value field.now.words) (specs.field.number field.now.words d.now))
+            (specs.edwards.spot field.now.words point.now) bit (specs.edwards.spot field.now.words sum.now)
+    }
+{
+    let twice = add(field, d, sum, sum);
+    if bit {
+        return add(field, d, &twice, point);
+    }
+    twice
+}
+
+fn neutral(field: &Modulus) -> Point
+    ensures inside { specs.edwards.AreIn field.now.words result }
+    ensures value { specs.edwards.spot field.now.words result ≡ specs.edwards.neutral }
+{
+    Point { x: small(field, 0), y: small(field, 1), z: small(field, 1), t: small(field, 0) }
+}
+
+pub(crate) fn is_same(field: &Modulus, first: &Point, second: &Point) -> bool
+    requires { specs.edwards.AreIn field.now.words first.now × specs.edwards.AreIn field.now.words second.now }
+    ensures {
+        result
+        ≡ specs.edwards.is_same (specs.number.value field.now.words) (specs.edwards.spot field.now.words first.now)
+            (specs.edwards.spot field.now.words second.now)
+    }
+{
+    field.is_same(&field.product(&first.x, &second.z), &field.product(&second.x, &first.z))
+        && field.is_same(&field.product(&first.y, &second.z), &field.product(&second.y, &first.z))
+}

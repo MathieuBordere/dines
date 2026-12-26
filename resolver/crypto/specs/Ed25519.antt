@@ -1,0 +1,131 @@
+-- Ed25519: K6 of `docs/RULES.md`, after RFC 8032.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.crypto.specs.Curve use multiple
+from Rattle.crypto.specs.Edwards use AreIn, Spot, added, is_same, neutral
+from Rattle.crypto.specs.Field use IsIn, minus, number, plus, times
+from Rattle.crypto.specs.Number use value
+from Rattle.crypto.specs.Sha512 use sha512
+from Rattle.crypto.types use
+    ed25519-Curve as Curve, edwards-Point as Point, field-Element as Element, modular-Modulus as Modulus
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, ◌&&◌
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub record Constants : Type 0 where
+  pub prime : ℕ
+  pub d : ℕ
+  -- The base point B
+  pub x : ℕ
+  pub y : ℕ
+  pub order : ℕ
+
+-- Section 5.1. `d` is -121665 / 121666.
+abbrev pub ed25519 : Constants
+ed25519 = record {
+  prime = 57896044618658097711785492504343953926634992332820282019728792003956564819949;
+  d = 37095705934669439343138083508754565189542113879843219016388785533085940283555;
+  x = 15112221349535400772501151409588531511454012693041857206046113283949847762202;
+  y = 46316835694926478169428394003475163141307993866256225615783033603165251855960;
+  order = 7237005577332262213973186563042994240857116359379907606001950938285454250989;
+}
+
+-- ---- Decoding, section 5.1.3
+
+-- Step 2: u v^3 (u v^7)^((p - 5) / 8)
+unfoldable pub candidate : (p u v : ℕ) → ℕ
+candidate p u v =
+    let v3 = times p (times p v v) v in
+    let v7 = times p (times p v3 v3) v in
+    times p (times p u v3) (times p u v7 ^ ((p - 5) / 8) % p)
+
+-- Step 3: a square root of u / v, if there is one.
+unfoldable pub root : (p u v : ℕ) → Option ℕ
+root p u v =
+    let x = candidate p u v in
+    let square = times p v (times p x x) in
+    cond (eqb square u) (some x)
+    (cond (eqb square (minus p 0 u)) (some (times p x (2 ^ ((p - 1) / 4) % p))) none)
+
+-- Step 4: the root with this lowest bit.
+unfoldable pub choose : (p x : ℕ) (odd : Bool) → Option ℕ
+choose p x odd =
+    cond (eqb x 0 && odd) none (some (cond (eqb (x % 2) (cond odd 1 0)) x (minus p 0 x)))
+
+abbrev pub chosen : (p : ℕ) (odd : Bool) → Option ℕ → Option ℕ
+chosen p odd none = none
+chosen p odd (some x) = choose p x odd
+
+abbrev pub point_at : (p y : ℕ) → Option ℕ → Option Spot
+point_at p y none = none
+point_at p y (some x) = some (x, y, 1, times p x y)
+
+-- x^2 is (y^2 - 1) / (d y^2 + 1).
+abbrev pub square_root : (p d y : ℕ) → Option ℕ
+square_root p d y =
+    root p (minus p (times p y y) 1) (plus p (times p d (times p y y)) 1)
+
+-- For the number of 32 bytes, the lowest first.
+unfoldable pub decode : Constants → ℕ → Option Spot
+decode curve n =
+    let p = curve.prime in
+    let y = n % 2 ^ 255 in
+    cond (ltb y p)
+      (point_at p y (chosen p (eqb (n / 2 ^ 255 % 2) 1) (square_root p curve.d y)))
+      none
+
+-- ---- Checking, section 5.1.7
+
+abbrev pub mul : Constants → (bits k : ℕ) → Spot → Spot
+mul curve bits k point = multiple (added curve.prime curve.d) neutral point bits k
+
+-- [S]B = R + [k]A
+abbrev pub balances : Constants → (bits_s bits_k : ℕ) (a r : Spot) (s k : ℕ) → Bool
+balances curve bits_s bits_k a r s k =
+    let base : Spot = (curve.x, curve.y, 1, times curve.prime curve.x curve.y) in
+    is_same curve.prime (mul curve bits_s s base) (added curve.prime curve.d r (mul curve bits_k k a))
+
+-- Both points decode, S is below the order, and the equation holds.
+unfoldable pub holds : Constants → (a r : Option Spot) (s k : ℕ) → Bool
+holds curve none r s k = false
+holds curve (some a) none s k = false
+holds curve (some a) (some r) s k = ltb s curve.order && balances curve 256 512 a r s k
+
+abbrev pub fits_numbers : Constants → (key r s k : ℕ) → Bool
+fits_numbers curve key r s k = holds curve (decode curve key) (decode curve r) s k
+
+-- `k` isn't taken modulo the order, just as section 5.1.7 has it. That only matters for keys with a part of small order,
+-- which no honest signer makes.
+unfoldable pub fits : Constants → (key signed signature : List ℕ) → Bool
+fits curve key signed signature =
+    let r = take 32 signature in
+    eqb (length key) 32 && eqb (length signature) 64
+    && fits_numbers curve (of_little_endian key) (of_little_endian r) (of_little_endian (drop 32 signature))
+      (of_little_endian (sha512 (r ++ key ++ signed)))
+
+-- ---- What the program works with
+
+abbrev pub IsSound : Modulus → Element → Point → Modulus → (eighth quarter : List ℕ) → Type 0
+IsSound field d base order eighth quarter =
+    IsIn field.words d × AreIn field.words base
+    × (number field.words base.z ≡ 1)
+    × (number field.words base.t ≡ times (value field.words) (number field.words base.x) (number field.words base.y))
+    × (length field.words ≡ 4) × (length order.words ≡ 4)
+    × (value field.words ≡ 2 ^ 255 - 19)
+    × (length eighth ≡ 4) × (value eighth ≡ (value field.words - 5) / 8)
+    × (length quarter ≡ 4) × (value quarter ≡ (value field.words - 1) / 4)
+
+abbrev pub meant : Curve → Constants
+meant curve =
+    let words = curve.field.words in
+    record {
+      prime = value words;
+      d = number words curve.d;
+      x = number words curve.base.x;
+      y = number words curve.base.y;
+      order = value curve.order.words;
+    }

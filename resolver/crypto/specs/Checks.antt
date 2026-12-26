@@ -1,7 +1,9 @@
--- What `dnssec` asks for, by the numbers of the algorithms (RFC 3110, 5155, 5702 and 6605) and digests (RFC 4509 and 6605).
+-- What `dnssec` asks for, by the numbers of the algorithms (RFC 3110, 5155, 5702, 6605 and 8080) and
+-- digests (RFC 4509 and 6605).
 
 from Prim.Native.Nat use ℕ
 from Rattle.crypto.specs.Ecdsa use fits as fits_ecdsa, p256, p384
+from Rattle.crypto.specs.Ed25519 use ed25519, fits as fits_ed25519
 from Rattle.crypto.specs.Rsa use fits as fits_rsa
 from Rattle.crypto.specs.Sha1 use sha1
 from Rattle.crypto.specs.Sha256 use sha256
@@ -26,7 +28,8 @@ fits algorithm key signed signature =
     (cond (eqb algorithm 8) (fits_rsa 64 sha256_prefix (sha256 signed) key signature)
     (cond (eqb algorithm 10) (fits_rsa 128 sha512_prefix (sha512 signed) key signature)
     (cond (eqb algorithm 13) (fits_ecdsa p256 (sha256 signed) key signature)
-    (cond (eqb algorithm 14) (fits_ecdsa p384 (sha384 signed) key signature) false))))
+    (cond (eqb algorithm 14) (fits_ecdsa p384 (sha384 signed) key signature)
+    (cond (eqb algorithm 15) (fits_ed25519 ed25519 key signed signature) false)))))
 
 unfoldable pub digest : (kind : ℕ) (bytes : List ℕ) → List ℕ
 digest kind bytes =

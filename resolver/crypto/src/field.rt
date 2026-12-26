@@ -70,6 +70,22 @@ impl Modulus {
         is_equal(&a.words, &b.words)
     }
 
+    pub(crate) fn raised(&self, base: &Element, exponent: &[u64]) -> Element
+        requires {
+            specs.field.IsIn self.now.words base.now
+            × (0 < specs.number.value exponent.now)
+            × (length exponent.now < 2 ^ 32)
+        }
+        ensures inside { specs.field.IsIn self.now.words result }
+        ensures value {
+            specs.field.number self.now.words result
+            ≡ specs.field.number self.now.words base.now ^ specs.number.value exponent.now
+              % specs.number.value self.now.words
+        }
+    {
+        self.element(&self.power(&self.plain(base), exponent))
+    }
+
     /// `x / y` for a prime modulus. All three are plain numbers.
     pub(crate) fn quotient(&self, x: &[u64], y: &[u64]) -> Vec<u64>
         requires {

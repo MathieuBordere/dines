@@ -5,12 +5,13 @@
 //
 // It asks for the digests of data of every size up to 300 bytes, which covers
 // all ways to pad, and of random data up to 100,000 bytes. Then it asks about
-// right, forged and malformed signatures of RSA and ECDSA, and
-// measures the slowest checks.
+// right, forged and malformed signatures of RSA, ECDSA and Ed25519,
+// and measures the slowest checks.
 package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -38,7 +39,8 @@ func main() {
 		os.Exit(2)
 	}
 	random := rand.New(rand.NewPCG(*seed, 0))
-	questions := slices.Concat(digests(random, *count), rsaQuestions(*seed, *count), ecdsaQuestions(*seed, *count))
+	questions := slices.Concat(digests(random, *count), rsaQuestions(*seed, *count), ecdsaQuestions(*seed, *count),
+		ed25519Questions(*seed, *count))
 	if err := run(flag.Arg(0), questions); err != nil {
 		fail(err)
 	}
@@ -135,7 +137,8 @@ func slowest(random *rand.Rand) []question {
 		r, s := kind.sign(private, randomBelow(random, kind.curve.Params().N), kind.sum(text))
 		out = append(out, ask(kind.curve.Params().Name, kind.algorithm, kind.two(x, y), text, kind.two(r, s), true))
 	}
-	return out
+	private := ed25519.NewKeyFromSeed(randomBytes(random, 32))
+	return append(out, ask("Ed25519", 15, private.Public().(ed25519.PublicKey), text, ed25519.Sign(private, text), true))
 }
 
 func part(data []byte) []byte {

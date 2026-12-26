@@ -1,0 +1,227 @@
+//! Ed25519 signatures (RFC 8032, section 5.1), and keys as DNSKEY records have them (RFC 8080).
+
+use crate::curve::small;
+use crate::edwards::{Point, add, is_same, multiple};
+use crate::field::Element;
+use crate::modular::Modulus;
+use crate::number::{from_little_bytes, has_bit, is_less, subtract};
+use crate::sha512::sha512;
+
+#[derive(Drop)]
+struct Curve {
+    field: Modulus,
+    d: Element,
+    base: Point,
+    order: Modulus,
+    /// `(p - 5) / 8`
+    eighth: Vec<u64>,
+    /// `(p - 1) / 4`
+    quarter: Vec<u64>,
+    ghost ready: { specs.ed25519.IsSound field d base order eighth quarter },
+}
+
+fn curve() -> Curve
+    ensures { specs.ed25519.meant result ≡ specs.ed25519.ed25519 }
+{
+    let prime = [0xffffffffffffffed, 0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff];
+    let field = Modulus::new(prime.to_vec());
+    let d = field.element(&[0x75eb4dca135978a3, 0x00700a4d4141d8ab, 0x8cc740797779e898, 0x52036cee2b6ffe73]);
+    let x = field.element(&[0xc9562d608f25d51a, 0x692cc7609525a7b2, 0xc0a4e231fdd6dc5c, 0x216936d3cd6e53fe]);
+    let y = field.element(&[0x6666666666666658, 0x6666666666666666, 0x6666666666666666, 0x6666666666666666]);
+    let base = point(&field, x, y);
+    let order = [0x5812631a5cf5d3ed, 0x14def9dea2f79cd6, 0x0000000000000000, 0x1000000000000000];
+    let eighth = [0xfffffffffffffffd, 0xffffffffffffffff, 0xffffffffffffffff, 0x0fffffffffffffff];
+    let quarter = [0xfffffffffffffffb, 0xffffffffffffffff, 0xffffffffffffffff, 0x1fffffffffffffff];
+    Curve {
+        field,
+        d,
+        base,
+        order: Modulus::new(order.to_vec()),
+        eighth: eighth.to_vec(),
+        quarter: quarter.to_vec(),
+    }
+}
+
+fn point(field: &Modulus, x: Element, y: Element) -> Point
+    requires { specs.field.IsIn field.now.words x × specs.field.IsIn field.now.words y }
+    ensures inside { specs.edwards.AreIn field.now.words result }
+    ensures value {
+        specs.edwards.spot field.now.words result
+        ≡ (specs.field.number field.now.words x, specs.field.number field.now.words y, 1,
+            specs.field.times (specs.number.value field.now.words) (specs.field.number field.now.words x)
+              (specs.field.number field.now.words y))
+    }
+{
+    let t = field.product(&x, &y);
+    Point { x, y, z: small(field, 1), t }
+}
+
+/// Whether this is a signature of the text.
+pub(crate) fn fits(key: &[u8], signed: &[u8], signature: &[u8]) -> bool
+    ensures { result ≡ specs.ed25519.fits specs.ed25519.ed25519 key.now signed.now signature.now }
+{
+    if key.len() != 32 || signature.len() != 64 {
+        return false;
+    }
+    let (r, s) = (&signature[..32], &signature[32..]);
+    let mut text = r.to_vec();
+    text.extend_from_slice(key);
+    text.extend_from_slice(signed);
+    let k = sha512(&text);
+    fits_numbers(
+        &curve(),
+        &from_little_bytes(key, 4),
+        &from_little_bytes(r, 4),
+        &from_little_bytes(s, 4),
+        &from_little_bytes(&k, 8),
+    )
+}
+
+fn fits_numbers(curve: &Curve, key: &[u64], r: &[u64], s: &[u64], k: &[u64]) -> bool
+    requires { (length key.now ≡ 4) × (length r.now ≡ 4) × (length s.now ≡ 4) × (length k.now ≡ 8) }
+    ensures {
+        result
+        ≡ specs.ed25519.fits_numbers (specs.ed25519.meant curve.now) (specs.number.value key.now)
+            (specs.number.value r.now) (specs.number.value s.now) (specs.number.value k.now)
+    }
+{
+    let Some(key) = decode(curve, key) else {
+        return false;
+    };
+    let Some(r) = decode(curve, r) else {
+        return false;
+    };
+    holds(curve, &key, &r, s, k)
+}
+
+/// Whether `s * B = r + k * a`, and `s` is below the order.
+fn holds(curve: &Curve, a: &Point, r: &Point, s: &[u64], k: &[u64]) -> bool
+    requires {
+        specs.edwards.AreIn curve.now.field.words a.now
+        × specs.edwards.AreIn curve.now.field.words r.now
+        × (length s.now ≡ 4)
+        × (length k.now ≡ 8)
+    }
+    ensures {
+        result
+        ≡ specs.ed25519.holds (specs.ed25519.meant curve.now) (Some (specs.edwards.spot curve.now.field.words a.now))
+            (Some (specs.edwards.spot curve.now.field.words r.now)) (specs.number.value s.now)
+            (specs.number.value k.now)
+    }
+{
+    if !is_less(s, curve.order.words()) {
+        return false;
+    }
+    let field = &curve.field;
+    let left = multiple(field, &curve.d, &curve.base, s);
+    let right = add(field, &curve.d, r, &multiple(field, &curve.d, a, k));
+    is_same(field, &left, &right)
+}
+
+/// The point that 32 bytes stand for: `y`, and in the highest bit whether `x` is odd.
+fn decode(curve: &Curve, number: &[u64]) -> Option<Point>
+    requires { length number.now ≡ 4 }
+    ensures inside { (point : _) → result ≡ Some point → specs.edwards.AreIn curve.now.field.words point }
+    ensures value {
+        specs.field.mapped (specs.edwards.spot curve.now.field.words) result
+        ≡ specs.ed25519.decode (specs.ed25519.meant curve.now) (specs.number.value number.now)
+    }
+{
+    let field = &curve.field;
+    let y = without_sign(number);
+    if !is_less(&y, field.words()) {
+        return None;
+    }
+    let y = field.element(&y);
+    let x = choose(field, square_root(curve, &y)?, has_bit(number, 255))?;
+    Some(point(field, x, y))
+}
+
+/// An `x` for this `y`: a square root of `(y^2 - 1) / (d * y^2 + 1)`.
+fn square_root(curve: &Curve, y: &Element) -> Option<Element>
+    requires { specs.field.IsIn curve.now.field.words y.now }
+    ensures inside { (x : _) → result ≡ Some x → specs.field.IsIn curve.now.field.words x }
+    ensures value {
+        specs.field.mapped (specs.field.number curve.now.field.words) result
+        ≡ specs.ed25519.square_root (specs.number.value curve.now.field.words)
+            (specs.field.number curve.now.field.words curve.now.d) (specs.field.number curve.now.field.words y.now)
+    }
+{
+    let field = &curve.field;
+    let one = small(field, 1);
+    let square = field.product(y, y);
+    let u = field.difference(&square, &one);
+    let v = field.sum(&field.product(&curve.d, &square), &one);
+    root(curve, &u, &v)
+}
+
+/// The lowest 255 bits.
+fn without_sign(number: &[u64]) -> Vec<u64>
+    requires { length number.now ≡ 4 }
+    ensures length { length result ≡ 4 }
+    ensures value { specs.number.value result ≡ specs.number.value number.now % 2 ^ 255 }
+{
+    let mut rest = number.to_vec();
+    if has_bit(number, 255) {
+        subtract(&mut rest, &[0, 0, 0, 0x8000000000000000]);
+    }
+    rest
+}
+
+/// A square root of `u / v`.
+fn root(curve: &Curve, u: &Element, v: &Element) -> Option<Element>
+    requires { specs.field.IsIn curve.now.field.words u.now × specs.field.IsIn curve.now.field.words v.now }
+    ensures inside { (x : _) → result ≡ Some x → specs.field.IsIn curve.now.field.words x }
+    ensures value {
+        specs.field.mapped (specs.field.number curve.now.field.words) result
+        ≡ specs.ed25519.root (specs.number.value curve.now.field.words) (specs.field.number curve.now.field.words u.now)
+            (specs.field.number curve.now.field.words v.now)
+    }
+{
+    let field = &curve.field;
+    let x = candidate(curve, u, v);
+    let square = field.product(v, &field.product(&x, &x));
+    if field.is_same(&square, u) {
+        return Some(x);
+    }
+    if field.is_same(&square, &field.difference(&small(field, 0), u)) {
+        return Some(field.product(&x, &field.raised(&field.element(&[2, 0, 0, 0]), &curve.quarter)));
+    }
+    None
+}
+
+/// `u * v^3 * (u * v^7)^((p - 5) / 8)`
+fn candidate(curve: &Curve, u: &Element, v: &Element) -> Element
+    requires { specs.field.IsIn curve.now.field.words u.now × specs.field.IsIn curve.now.field.words v.now }
+    ensures inside { specs.field.IsIn curve.now.field.words result }
+    ensures value {
+        specs.field.number curve.now.field.words result
+        ≡ specs.ed25519.candidate (specs.number.value curve.now.field.words)
+            (specs.field.number curve.now.field.words u.now) (specs.field.number curve.now.field.words v.now)
+    }
+{
+    let field = &curve.field;
+    let v3 = field.product(&field.product(v, v), v);
+    let v7 = field.product(&field.product(&v3, &v3), v);
+    let power = field.raised(&field.product(u, &v7), &curve.eighth);
+    field.product(&field.product(u, &v3), &power)
+}
+
+/// The root that is odd or even as asked: this one, or the opposite one.
+fn choose(field: &Modulus, x: Element, odd: bool) -> Option<Element>
+    requires { specs.field.IsIn field.now.words x }
+    ensures inside { (y : _) → result ≡ Some y → specs.field.IsIn field.now.words y }
+    ensures value {
+        specs.field.mapped (specs.field.number field.now.words) result
+        ≡ specs.ed25519.choose (specs.number.value field.now.words) (specs.field.number field.now.words x) odd
+    }
+{
+    let zero = small(field, 0);
+    if odd && field.is_same(&x, &zero) {
+        return None;
+    }
+    if has_bit(&field.plain(&x), 0) == odd {
+        return Some(x);
+    }
+    Some(field.difference(&zero, &x))
+}
