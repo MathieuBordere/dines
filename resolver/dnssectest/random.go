@@ -443,13 +443,6 @@ func (z *zone) check(s *settings, a *asked, v verdict, whole, hashed bool) error
 	if !whole || !s.maySign(z.top, z.key.rr) {
 		return nil
 	}
-	// A record of a name where a deeper trust anchor or an insecure domain
-	// begins isn't secure for this zone, so proofs that need it fail.
-	for _, proof := range z.proofs {
-		if !s.maySpeak(z.top, pathOf(proof[0].Name), proof[0].Type) {
-			return nil
-		}
-	}
 	speaks := s.maySpeak(z.top, name, a.kind)
 	least := holds
 	if len(z.hidden) > 0 || hashed && z.proofs[0][0].Data[1] == 1 {

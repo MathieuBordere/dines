@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.specs.Arcs use arc_of
 from Rattle.dnssec.specs.Fields use byte_at, pair_at
-from Rattle.dnssec.specs.Settings use any, is_anchor
+from Rattle.dnssec.specs.Settings use any, is_anchor, may_speak
 from Rattle.dnssec.specs.Signatures use IsSignedWhole, Primitives, has_tag, may_sign
 from Rattle.dnssec.specs.Spans use span_of
 from Rattle.dnssec.types use arc-Arc as Arc, proofs-Proofs as Proofs, settings-Settings as Settings, span-Span as Span
@@ -65,7 +65,7 @@ are_keys (first ∷ _) = first.kind == 48
 abbrev pub KeysHold : Primitives → Settings → (now : ℕ) (zone : List ℕ) (vouchers keys signatures : List Record)
     → (n : ℕ) → Type 0
 KeysHold does settings now zone vouchers keys signatures n =
-    (are_keys keys ≡ true)
+    (are_keys keys ≡ true) × (may_speak settings zone zone 48 ≡ true)
     × (vouched : List Record) × AreVouched does settings zone vouchers keys vouched
     × IsSignedWhole does settings now zone vouched keys signatures n
 

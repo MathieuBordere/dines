@@ -95,14 +95,15 @@ func isSet(set []dnstest.RR) bool {
 	return len(set) > 0 && !slices.ContainsFunc(set, func(rr dnstest.RR) bool { return !same(rr, set[0]) || rr.Class != 1 })
 }
 
-// valid is true if one of the keys made this signature for this set.
+// valid is true if one of the keys made this signature for this set. Whether
+// the zone may speak for it is up to the caller, since proofs don't need that.
 func (s *settings) valid(zone path, keys, set []dnstest.RR, sig dnstest.RR) bool {
 	if !isSet(set) || sig.Type != typeRRSIG || sig.Class != 1 || !sig.Name.Equal(set[0].Name) {
 		return false
 	}
 	signer, bytesOfIt, ok := cutName(sig.Data[18:])
 	owner, kind := pathOf(set[0].Name), set[0].Type
-	if !ok || !slices.Equal(pathOf(signer), zone) || !s.maySpeak(zone, owner, kind) || kind == typeKey && !slices.Equal(owner, zone) {
+	if !ok || !slices.Equal(pathOf(signer), zone) || !over(zone, owner, kind) || kind == typeKey && !slices.Equal(owner, zone) {
 		return false
 	}
 	covered, algorithm, labels := binary.BigEndian.Uint16(sig.Data), sig.Data[2], int(sig.Data[3])
@@ -137,7 +138,7 @@ func isExpanded(owner dnstest.Name, sig dnstest.RR) bool { return int(sig.Data[3
 
 // keysHold gives the place of the signature, or -1.
 func (s *settings) keysHold(zone path, vouchers, keys, signatures []dnstest.RR) int {
-	if len(keys) == 0 || keys[0].Type != typeKey {
+	if len(keys) == 0 || keys[0].Type != typeKey || !s.maySpeak(zone, zone, typeKey) {
 		return -1
 	}
 	var usable []dnstest.RR
@@ -415,6 +416,9 @@ func (s *settings) unknown(set []dnstest.RR, name path, kind uint16) bool {
 // last that makes it insecure.
 func (s *settings) judgeSet(p *proofs, keys, set, signatures []dnstest.RR) (byte, int) {
 	out, at := nothing, 0
+	if len(set) == 0 || !s.maySpeak(p.zone, pathOf(set[0].Name), set[0].Type) {
+		return out, at
+	}
 	for i, sig := range signatures {
 		if !s.valid(p.zone, keys, set, sig) {
 			continue

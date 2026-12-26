@@ -33,6 +33,9 @@ pub fn judge_set<C: Crypto>(
         return None;
     }
     let zone = proofs.zone.bytes();
+    if !settings.may_speak(zone, set[0].owner.bytes(), set[0].kind) {
+        return None;
+    }
     let mut open = None;
     let mut start = 0;
     'signatures: while let Some(n) = signed_by::<C>(checker, settings, now, zone, keys, set, signatures, start) {

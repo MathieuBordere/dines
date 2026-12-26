@@ -11,7 +11,7 @@ import (
 
 // cases have results that don't come from the model.
 func cases() []question {
-	return slices.Concat(examples(), hashed(), signatures(), limits(), keys())
+	return slices.Concat(examples(), borders(), hashed(), signatures(), limits(), keys())
 }
 
 func name(s string) dnstest.Name { return dnstest.MustName(s) }
@@ -85,6 +85,40 @@ func examples() []question {
 			asked.records = append(asked.records, proof...)
 		}
 		out = append(out, s.verdicts(c.about, asked, c.want.bytes()))
+	}
+	return out
+}
+
+// borders are about proofs with the record of a name where somebody else begins
+// to speak: an insecure domain, or a closer trust anchor.
+func borders() []question {
+	apex := signed(span(name("example."), name("a.example."), typeNS, typeSOA, 46, 47, 48))
+	b := signed(span(name("b.example."), name("ns1.example."), 1, 46, 47))
+	deep := newKey(name("b.example."), 13, 9)
+	var out []question
+	for _, border := range []struct {
+		about string
+		s     *settings
+	}{
+		{"an insecure domain", &settings{anchors: []dnstest.RR{example.anchor()}, insecure: []dnstest.Name{name("b.example.")}, now: moment}},
+		{"a closer trust anchor", trusting(example.anchor(), deep.anchor())},
+	} {
+		for _, c := range []struct {
+			about string
+			name  string
+			kind  uint16
+			set   []dnstest.RR
+			want  verdict
+		}{
+			{"a missing name after it", "ml.example.", 1, nil, verdict{name: holds}},
+			{"a missing name below it", "ml.b.example.", 1, nil, verdict{}},
+			{"a missing type at it", "b.example.", 28, nil, verdict{}},
+			{"missing DS records at it", "b.example.", typeDS, nil, verdict{kind: holds}},
+			{"its record as an answer", "b.example.", typeNSEC, b[:1], verdict{}},
+		} {
+			a := &asked{zone: example.zone, name: name(c.name), kind: c.kind, delegation: name("."), set: c.set, keys: []dnstest.RR{example.rr}, records: slices.Concat(apex, b)}
+			out = append(out, border.s.verdicts(border.about+", "+c.about, a, c.want.bytes()))
+		}
 	}
 	return out
 }
@@ -373,6 +407,8 @@ func keys() []question {
 	} {
 		out = append(out, trusting(example.anchor()).keys(c.about, zone, c.vouchers, c.keys, c.signatures, c.want))
 	}
+	exempt := &settings{anchors: []dnstest.RR{example.anchor()}, insecure: []dnstest.Name{zone}, now: moment}
+	out = append(out, exempt.keys("D11.1: keys of an insecure domain", zone, exempt.anchors, both, []dnstest.RR{by(example, both)}, bad))
 	for _, c := range []struct {
 		about string
 		key   *key

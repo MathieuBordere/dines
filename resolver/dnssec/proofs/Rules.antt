@@ -6,7 +6,7 @@ from Rattle.dnssec.specs.Judge use
     Chain, Claim, IsInsecure, IsSecure, Suits, anchored, delegated, exempt, no_name, no_type, open_name, open_set, open_type,
     signatures, signed, unknown, unsigned
 from Rattle.dnssec.specs.Settings use is_exempt, may_speak
-from Rattle.dnssec.specs.Signatures use Primitives, is_about
+from Rattle.dnssec.specs.Signatures use Primitives
 from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.packet.specs.Lemmas.Above use same_means
 from Rattle.packet.specs.Messages use Record
@@ -19,16 +19,11 @@ mod _ (does : Primitives) (settings : Settings) (Happened : ℕ → Type 0) wher
       → is_exempt settings name kind ≡ false
   speaks_covers zone name kind is = grind only is
 
-  about_speaks : (now : ℕ) (zone : List ℕ) (first signature : Record) → is_about settings now zone first signature ≡ true
-      → may_speak settings zone first.owner first.kind ≡ true
-  about_speaks now zone first signature is = grind only is
-
   -- D11.1 never contradicts "secure": nothing is secure where the configuration says that nothing is validated.
   pub secure_is_covered : {claim : Claim} {name : List ℕ} {kind : ℕ} → IsSecure does settings Happened claim name kind
       → is_exempt settings name kind ≡ false
-  secure_is_covered (signed now keys _ proofs n first others _ holds) =
-      let (signature, _, _, _, _, signs) = holds.0 in
-      speaks_covers proofs.zone first.owner first.kind (about_speaks now proofs.zone first signature signs.about)
+  secure_is_covered (signed _ _ _ proofs _ first _ _ (_, speaks, _, _, _)) =
+      speaks_covers proofs.zone first.owner first.kind speaks
   secure_is_covered {name = name} {kind = kind} (no_name _ _ proofs _ missing) = speaks_covers proofs.zone name kind missing.0
   secure_is_covered {name = name} {kind = kind} (no_type _ _ proofs _ missing) = speaks_covers proofs.zone name kind missing.0
 
@@ -50,7 +45,7 @@ mod _ (does : Primitives) (settings : Settings) (Happened : ℕ → Type 0) wher
       → KeysHold does settings now zone vouchers keys sigs n
       → (voucher : Record) × (at : ℕ) × HasAt vouchers at voucher
   has_voucher _ _ _ [] _ _ holds = absurd (cc only holds.0)
-  has_voucher _ _ _ (_ ∷ _) _ _ (_, vouched, all, signed_by) =
+  has_voucher _ _ _ (_ ∷ _) _ _ (_, _, vouched, all, signed_by) =
       let (_, key, at, _, there, _) = signed_by.0 in
       let (_, (_, voucher, place, found, _, _)) = all at key there in
       (voucher, place, found)

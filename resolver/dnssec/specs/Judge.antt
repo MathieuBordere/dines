@@ -29,6 +29,7 @@ abbrev pub SetHolds : Primitives → Settings → (now : ℕ) (keys : List Recor
 SetHolds does settings now keys proofs [] signatures n proof = ⊥
 SetHolds does settings now keys proofs (first ∷ others) signatures n proof =
     IsSigned does settings now proofs.zone keys (first ∷ others) signatures n
+    × (may_speak settings proofs.zone first.owner first.kind ≡ true)
     × (signature : Record) × HasAt signatures n signature
     × (owner_holds does proofs first.owner signature ≡ proof)
 

@@ -29,6 +29,9 @@ pub fn keys_hold<C: Crypto>(
     if keys.is_empty() || keys[0].kind != DNSKEY {
         return None;
     }
+    if !settings.may_speak(zone, zone, DNSKEY) {
+        return None;
+    }
     let vouched = vouched::<C>(checker, settings, zone, vouchers, keys);
     signed_whole::<C>(checker, settings, now, zone, &vouched, keys, signatures)
 }

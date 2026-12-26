@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.specs.Fields use byte_at, name_at, pair_at, quad_at
-from Rattle.dnssec.specs.Settings use may_speak, supports
+from Rattle.dnssec.specs.Settings use is_over, supports
 from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.packet.specs.Canonical use Rises, SameItems, all_data, counted_part, label_count, lower, signed_form
 from Rattle.packet.specs.Messages use Record
@@ -72,7 +72,8 @@ signature_bytes signature = elim (name_at signature.rdata 18) [ none ↦ [] | so
 abbrev pub not_after : (one other : ℕ) → Bool
 not_after one other = (other % 4294967296 + 4294967296 - one % 4294967296) % 4294967296 <? 2147483648
 
--- Everything that D1 asks of a signature without looking at keys. `first` is any record of the set.
+-- What D1 asks of a signature without looking at keys. `first` is any record of the set. The zone only has to be at or
+-- above it, which is enough for proofs. `KeysHold` and `SetHolds` ask that it may speak for the set.
 abbrev pub is_about : Settings → (now : ℕ) (zone : List ℕ) → (first signature : Record) → Bool
 is_about settings now zone first signature =
     signature.kind == 46 && signature.class == 1 && is_same signature.owner first.owner
@@ -81,7 +82,7 @@ is_about settings now zone first signature =
     && not_after (quad_at signature.rdata 12) now && not_after now (quad_at signature.rdata 8)
     && is_same (signer signature) zone
     && (if first.kind == 48 then is_same first.owner zone else true)
-    && may_speak settings zone first.owner first.kind
+    && is_over zone first.owner first.kind
 
 -- What gets signed: the fields of the signature, and then the set.
 abbrev pub signed_text : (signature : Record) (set : List ℕ) → List ℕ
