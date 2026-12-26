@@ -1,0 +1,167 @@
+//! Prints what `resolve` makes of replies, addresses and names, for `replytest`.
+//!
+//! The input is a list of questions, each with a letter and a packet after its size in 4 bytes:
+//!
+//! - `S` asks what a second packet, a reply, says. The questions of the first are the zone, and the name with its type.
+//! - `R` has two packets: a query, and one that may be its reply.
+//! - `N` asks whether the name in the packet's question is special.
+//! - `A` has an address instead of a packet, after 3 bytes that aren't 0 if private servers, IPv4 and IPv6 are allowed.
+//!   Another address follows, of a root server.
+//!
+//! The output has a byte for each answer. For `S`, the error code goes before it in 4 bytes, and after it come the target or
+//! zone, and the lists of records, each after its size in 4 bytes.
+
+#![targets("x86_64-linux")]
+
+use packet::{message, Message, Name, Record};
+use resolve::{code, is_reply, said, special, Address, Reach, Said, Special};
+use std::io::{self, Read, Write};
+
+#[unconfined]
+#[partial]
+fn main() {
+    let mut input = Vec::new();
+    if io::stdin().read_to_end(&mut input).is_err() {
+        eprintln!("replyshow: can't read the input");
+        std::process::exit(1);
+    }
+    let mut output = Vec::new();
+    let mut left: &[u8] = &input;
+    while !left.is_empty() {
+        match answer(left, &mut output) {
+            Some(rest) => left = rest,
+            None => {
+                eprintln!("replyshow: a question is damaged");
+                std::process::exit(1);
+            }
+        }
+    }
+    if io::stdout().write_all(&output).is_err() {
+        eprintln!("replyshow: can't write the output");
+        std::process::exit(1);
+    }
+}
+
+/// Answers the first question, and gives the others.
+fn answer<'a>(input: &'a [u8], out: &mut Vec<u8>) -> Option<&'a [u8]> {
+    let (letter, rest) = input.split_first()?;
+    let (one, rest) = part(rest)?;
+    match *letter {
+        b'S' => {
+            let (reply, rest) = part(rest)?;
+            let asked = message(one)?;
+            let zone = asked.questions.first()?;
+            let name = asked.questions.get(1)?;
+            let reply = message(reply)?;
+            size(code(&reply) as usize, out);
+            show(said(&zone.owner, &name.owner, name.kind, &reply), out);
+            Some(rest)
+        }
+        b'R' => {
+            let (reply, rest) = part(rest)?;
+            let query = message(one)?;
+            let question = query.questions.first()?;
+            let fits = match message(reply) {
+                Some(reply) => is_reply(query.id, &question.owner, question.kind, &reply),
+                None => false,
+            };
+            out.push(fits as u8);
+            Some(rest)
+        }
+        b'N' => {
+            let asked = message(one)?;
+            out.push(match special(asked.questions.first()?.owner.bytes()) {
+                None => 0,
+                Some(Special::Loopback) => 1,
+                Some(Special::Missing) => 2,
+            });
+            Some(rest)
+        }
+        b'A' => {
+            let (root, rest) = part(rest)?;
+            let (settings, rest) = part(rest)?;
+            let mut roots = Vec::new();
+            roots.push(Address::new(root)?);
+            let reach = Reach {
+                roots,
+                private: *settings.first()? != 0,
+                four: *settings.get(1)? != 0,
+                six: *settings.get(2)? != 0,
+            };
+            out.push(match Address::new(one) {
+                Some(address) => reach.may_ask(address) as u8,
+                None => 2,
+            });
+            Some(rest)
+        }
+        _ => None,
+    }
+}
+
+fn show(found: Said, out: &mut Vec<u8>) {
+    match found {
+        Said::Records { records, proofs } => {
+            out.push(1);
+            list(&records, out);
+            list(&proofs, out);
+        }
+        Said::Alias { target, records, proofs } => {
+            out.push(2);
+            out.extend_from_slice(target.bytes());
+            list(&records, out);
+            list(&proofs, out);
+        }
+        Said::TooLong { records, proofs } => {
+            out.push(3);
+            list(&records, out);
+            list(&proofs, out);
+        }
+        Said::MissingName { proofs } => {
+            out.push(4);
+            list(&proofs, out);
+        }
+        Said::MissingType { proofs } => {
+            out.push(5);
+            list(&proofs, out);
+        }
+        Said::Referral { zone, servers, addresses, proofs } => {
+            out.push(6);
+            out.extend_from_slice(zone.bytes());
+            list(&servers, out);
+            list(&addresses, out);
+            list(&proofs, out);
+        }
+        Said::Nothing => out.push(7),
+        Said::Failure => out.push(8),
+    }
+}
+
+fn list(records: &[Record], out: &mut Vec<u8>) {
+    size(records.len(), out);
+    for record in records {
+        out.extend_from_slice(record.owner.bytes());
+        out.extend_from_slice(&record.kind.to_be_bytes());
+        out.extend_from_slice(&record.class.to_be_bytes());
+        out.extend_from_slice(&record.ttl.to_be_bytes());
+        size(record.rdata.len(), out);
+        out.extend_from_slice(&record.rdata);
+    }
+}
+
+/// The low 4 bytes of a size, which is far below 4 GB here.
+fn size(size: usize, out: &mut Vec<u8>) {
+    out.extend_from_slice(&size.to_be_bytes()[4..]);
+}
+
+/// Bytes after their number in 4 bytes, and what follows them.
+fn part(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    if input.len() < 4 {
+        return None;
+    }
+    let size = u32::from_be_bytes([input[0], input[1], input[2], input[3]]) as usize;
+    let rest = &input[4..];
+    if rest.len() < size {
+        return None;
+    }
+    Some((&rest[..size], &rest[size..]))
+}

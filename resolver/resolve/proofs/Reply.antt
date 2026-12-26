@@ -1,0 +1,636 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Reply {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.resolve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Messages use Message, Question, Record
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same, moved
+from Rattle.resolve.specs.Replies use
+    about, addresses, any, belongs, code, cut, cuts, dname_above, first, has, has_start, is_address, is_answer, is_of,
+    asks, is_reply, is_server, kept, moves, proofs, proves, said, serves, start, starts, target, without_dname,
+    without_records
+from Rattle.resolve.types use Alias, MissingName, MissingType, Records, Referral, TooLong
+from native.List use get_elem?, length, take, take-length, take_of_length-le
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One step of a loop over records
+
+mod _ {test : Record → Bool} {all left : List Record} {one : Record} (is : all ≡ one ∷ left) where
+  kept_one : {out new : List Record} → test one ≡ true → new ≡ out ++ [ one ]
+      → out ++ kept test all ≡ new ++ kept test left
+  unfolding if◌then◌else◌
+  kept_one {out} passes added =
+      ap (λ l. out ++ kept test l) is
+      ∙ ap (λ b. out ++ (if b then one ∷ kept test left else kept test left)) passes
+      ∙ sym (append_assoc out [ one ] (kept test left)) ∙ ap (λ l. l ++ kept test left) (sym added)
+
+  not_kept : test one ≡ false → kept test all ≡ kept test left
+  unfolding if◌then◌else◌
+  not_kept fails = ap (kept test) is ∙ ap (λ b. if b then one ∷ kept test left else kept test left) fails
+
+  first_here : test one ≡ true → first test all ≡ some one
+  unfolding if◌then◌else◌
+  first_here passes = ap (first test) is ∙ ap (λ b. if b then some one else first test left) passes
+
+  first_later : test one ≡ false → first test all ≡ first test left
+  unfolding if◌then◌else◌
+  first_later fails = ap (first test) is ∙ ap (λ b. if b then some one else first test left) fails
+
+  any_here : test one ≡ true → any test all ≡ true
+  any_here passes = ap (any test) is ∙ ap (λ b. b || any test left) passes
+
+  any_later : test one ≡ false → any test all ≡ any test left
+  any_later fails = ap (any test) is ∙ ap (λ b. b || any test left) fails
+
+-- ---- The lists
+
+pub reply-add_about-loop-record-preserved : needs.reply-add_about-loop-record-preserved-goal
+reply-add_about-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    elim known.if-belongs.branch [
+      | inl way ↦ known.loop-record.invariant
+          ∙ kept_one left (sym known.belongs.ensures.value ∙ way.if-belongs.is)
+            (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. known.loop-record.out ++ [ x ]) way.copy.ensures.value)
+      | inr way ↦ known.loop-record.invariant
+          ∙ ap (λ l. known.loop-record.out ++ l) (not_kept left (sym known.belongs.ensures.value ∙ way.if-belongs.is))
+          ∙ ap (λ l. l ++ kept (belongs known.args.zone.now known.args.owner.now known.args.kind) known.borrow-next.new)
+            (sym way.out-is)
+    ]
+
+pub reply-add_about-returns : needs.reply-add_about-returns-goal
+unfolding about
+reply-add_about-returns known =
+    let test = belongs known.args.zone.now known.args.owner.now known.args.kind in
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    known.end-out ∙ sym (append-nil known.loop-record.out)
+    ∙ sym (known.loop-record.invariant ∙ ap (λ l. known.loop-record.out ++ kept test l) none_left)
+
+pub reply-add_proofs-loop-record-preserved : needs.reply-add_proofs-loop-record-preserved-goal
+reply-add_proofs-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    elim known.if-proves.branch [
+      | inl way ↦ known.loop-record.invariant
+          ∙ kept_one left (sym known.proves.ensures.value ∙ way.if-proves.is)
+            (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. known.loop-record.out ++ [ x ]) way.copy.ensures.value)
+      | inr way ↦ known.loop-record.invariant
+          ∙ ap (λ l. known.loop-record.out ++ l) (not_kept left (sym known.proves.ensures.value ∙ way.if-proves.is))
+          ∙ ap (λ l. l ++ kept (proves known.args.zone.now) known.borrow-next.new) (sym way.out-is)
+    ]
+
+pub reply-add_proofs-returns : needs.reply-add_proofs-returns-goal
+unfolding proofs
+reply-add_proofs-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    known.end-out ∙ sym (append-nil known.loop-record.out)
+    ∙ sym (known.loop-record.invariant ∙ ap (λ l. known.loop-record.out ++ kept (proves known.args.zone.now) l) none_left)
+
+few : (known : needs.reply-addresses-known-7) → known.index-servers.result.now ≡ take 32 known.args.servers.now
+few known =
+    let servers = known.args.servers.now in
+    let count : (known.min.result ≡ 32) ⊎ ((known.min.result ≡ length servers) × (length servers ≤ 32)) =
+      omega (known.min.ensures.value, known.len.ensures.value) in
+    known.index-servers.ensures.value ∙ elim count [
+      | inl all ↦ ap (λ n. take n servers) all
+      | inr (size, short) ↦ ap (λ n. take n servers) size ∙ take-length servers ∙ sym (take_of_length-le servers short)
+    ]
+
+pub reply-addresses-loop-record-preserved : needs.reply-addresses-loop-record-preserved-goal
+reply-addresses-loop-record-preserved known =
+    let test = is_address known.args.zone.now (take 32 known.args.servers.now) in
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let tested = known.is_address.ensures.value
+      ∙ ap (λ l. is_address known.args.zone.now l known.in-Some.field-0.now) (few known) in
+    elim known.if-is_address.branch [
+      | inl way ↦ known.loop-record.invariant ∙ kept_one {test = test} left (sym tested ∙ way.if-is_address.is)
+          (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. known.loop-record.out ++ [ x ]) way.copy.ensures.value)
+      | inr way ↦ known.loop-record.invariant
+          ∙ ap (λ l. known.loop-record.out ++ l) (not_kept {test = test} left (sym tested ∙ way.if-is_address.is))
+          ∙ ap (λ l. l ++ kept test known.borrow-next.new) (sym way.out-is)
+    ]
+
+pub reply-addresses-returns : needs.reply-addresses-returns-goal
+unfolding addresses
+reply-addresses-returns known =
+    let test = is_address known.args.zone.now (take 32 known.args.servers.now) in
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-record.invariant ∙ ap (λ l. known.loop-record.out ++ kept test l) none_left
+      ∙ append-nil known.loop-record.out)
+
+-- ---- The first of its sort
+
+pub reply-add_start-loop-record-preserved : needs.reply-add_start-loop-record-preserved-goal
+reply-add_start-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let fails = sym known.starts.ensures.value ∙ known.if-starts.is in
+    let (same, one, some_one) = known.loop-record.invariant in
+    (same, one ∙ first_later left fails, some_one ∙ any_later left fails)
+
+pub reply-add_start-returns-then-starts-clause-adds : needs.reply-add_start-returns-then-starts-clause-adds-goal
+unfolding start
+reply-add_start-returns-then-starts-clause-adds known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let (same, one, _) = known.loop-record.invariant in
+    let found = one ∙ first_here left (sym known.starts.ensures.value ∙ known.if-starts.is) in
+    known.add_about.ensures.value
+    ∙ ap (λ l. l ++ about known.args.records.now known.args.zone.now known.in-Some.field-0.now.owner 6) same
+    ∙ rw found refl
+
+pub reply-add_start-returns-then-starts-clause-tells : needs.reply-add_start-returns-then-starts-clause-tells-goal
+unfolding has_start
+reply-add_start-returns-then-starts-clause-tells known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    sym (known.loop-record.invariant.2 ∙ any_here left (sym known.starts.ensures.value ∙ known.if-starts.is))
+
+pub reply-add_start-returns-clause-adds : needs.reply-add_start-returns-clause-adds-goal
+unfolding start
+reply-add_start-returns-clause-adds known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let (same, one, _) = known.loop-record.invariant in
+    let nothing = one ∙ ap (first (starts known.args.zone.now known.args.name.now)) none_left in
+    known.end-out ∙ same ∙ sym (append-nil known.args.out.old) ∙ rw nothing refl
+
+pub reply-add_start-returns-clause-tells : needs.reply-add_start-returns-clause-tells-goal
+unfolding has_start
+reply-add_start-returns-clause-tells known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-record.invariant.2 ∙ ap (any (starts known.args.zone.now known.args.name.now)) none_left)
+
+pub reply-dname_above-returns-then-moves : needs.reply-dname_above-returns-then-moves-goal
+unfolding dname_above
+reply-dname_above-returns-then-moves known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.loop-record.invariant ∙ first_here left (sym known.moves.ensures.value ∙ known.if-moves.is)
+
+pub reply-dname_above-loop-record-preserved : needs.reply-dname_above-loop-record-preserved-goal
+reply-dname_above-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.loop-record.invariant ∙ first_later left (sym known.moves.ensures.value ∙ known.if-moves.is)
+
+pub reply-dname_above-returns : needs.reply-dname_above-returns-goal
+unfolding dname_above
+reply-dname_above-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    known.loop-record.invariant ∙ ap (first (moves known.args.zone.now known.args.name.now)) none_left
+
+pub reply-cut-returns-then-cuts : needs.reply-cut-returns-then-cuts-goal
+unfolding cut
+reply-cut-returns-then-cuts known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.loop-record.invariant ∙ first_here left (sym known.cuts.ensures.value ∙ known.if-cuts.is)
+
+pub reply-cut-loop-record-preserved : needs.reply-cut-loop-record-preserved-goal
+reply-cut-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    known.loop-record.invariant ∙ first_later left (sym known.cuts.ensures.value ∙ known.if-cuts.is)
+
+pub reply-cut-returns : needs.reply-cut-returns-goal
+unfolding cut
+reply-cut-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    known.loop-record.invariant
+    ∙ ap (first (cuts known.args.zone.now known.args.name.now known.args.kind)) none_left
+
+pub reply-target-returns-then-kind-eq5 : needs.reply-target-returns-then-kind-eq5-goal
+unfolding target
+reply-target-returns-then-kind-eq5 known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let passes : is_of 5 known.in-Some.field-0.now ≡ true = grind only known.if-kind-eq5.is in
+    let found = known.loop-record.invariant ∙ first_here {test = is_of 5} left passes in
+    known.whole_name.ensures.value ∙ ap whole_name known.deref.ensures.value ∙ rw found refl
+
+pub reply-target-loop-record-preserved : needs.reply-target-loop-record-preserved-goal
+reply-target-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let fails : is_of 5 known.in-Some.field-0.now ≡ false = grind only known.if-kind-eq5.is in
+    known.loop-record.invariant ∙ first_later {test = is_of 5} left fails
+
+pub reply-target-returns : needs.reply-target-returns-goal
+unfolding target
+reply-target-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let nothing = known.loop-record.invariant ∙ ap (first (is_of 5)) none_left in
+    rw nothing refl
+
+pub reply-code-returns-then-kind-eq41 : needs.reply-code-returns-then-kind-eq41-goal
+unfolding code
+reply-code-returns-then-kind-eq41 known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let passes : is_of 41 known.in-Some.field-0.now ≡ true = grind only known.if-kind-eq41.is in
+    let found = known.loop-record.invariant ∙ first_here {test = is_of 41} left passes in
+    rw (found, known.low.is) refl
+
+pub reply-code-loop-record-preserved : needs.reply-code-loop-record-preserved-goal
+reply-code-loop-record-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let fails : is_of 41 known.in-Some.field-0.now ≡ false = grind only known.if-kind-eq41.is in
+    known.loop-record.invariant ∙ first_later {test = is_of 41} left fails
+
+pub reply-code-returns : needs.reply-code-returns-goal
+unfolding code
+reply-code-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let nothing = known.loop-record.invariant ∙ ap (first (is_of 41)) none_left in
+    rw (nothing, known.low.is) refl
+
+-- ---- Whether there is one
+
+pub reply-has-returns-then-kind-kind : needs.reply-has-returns-then-kind-kind-goal
+unfolding has
+reply-has-returns-then-kind-kind known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let passes : is_of known.args.kind known.in-Some.field-0.now ≡ true = grind only known.if-kind-kind.is in
+    sym (known.loop-record.invariant ∙ any_here {test = is_of known.args.kind} left passes)
+
+pub reply-has-returns : needs.reply-has-returns-goal
+unfolding has
+reply-has-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-record.invariant ∙ ap (any (is_of known.args.kind)) none_left)
+
+pub reply-serves-returns-then-is_server : needs.reply-serves-returns-then-is_server-goal
+unfolding serves
+reply-serves-returns-then-is_server known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    sym (known.loop-server.invariant ∙ any_here left (sym known.is_server.ensures.value ∙ known.if-is_server.is))
+
+pub reply-serves-returns : needs.reply-serves-returns-goal
+unfolding serves
+reply-serves-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-server.invariant ∙ ap (any (is_server known.args.name.now)) none_left)
+
+-- ---- said
+
+-- What a list has after adding to an empty one.
+filled : {X : Type 0} (found : X → List Record) {one other : X} {old new : List Record}
+    → new ≡ old ++ found one → old ≡ [] → one ≡ other → new ≡ found other
+filled found {one} added empty same = added ∙ ap (λ l. l ++ found one) empty ∙ ap found same
+
+added_to : {X : Type 0} (found : X → List Record) {one other : X} {old start new : List Record}
+    → new ≡ old ++ found one → old ≡ start → one ≡ other → new ≡ start ++ found other
+added_to found {one} {start} added same_old same = added ∙ ap (λ l. l ++ found one) same_old ∙ ap (λ x. start ++ found x) same
+
+mod _ (zone name : List ℕ) (kind : ℕ) (reply : Message) where
+  abbrev Fine : Type 0
+  Fine = not (code reply == 0 || code reply == 3 || code reply == 6) ≡ false
+
+  no_dname : Fine → dname_above reply.answers zone name ≡ none
+      → said zone name kind reply ≡ without_dname zone name kind reply
+  unfolding said if◌then◌else◌
+  no_dname fine none_above = rw (fine, none_above) refl
+
+  no_records : has (about reply.answers zone name kind) kind ≡ false → target (about reply.answers zone name 5) ≡ none
+      → without_dname zone name kind reply ≡ without_records zone name kind reply
+  unfolding without_dname if◌then◌else◌
+  no_records nothing no_alias = rw (nothing, no_alias) refl
+
+-- ---- Tests
+
+first_two : (bytes : List ℕ) {a b : ℕ} → get_elem? bytes 0 ≡ some a → get_elem? bytes 1 ≡ some b
+    → [ a, b ] ≡ take 2 bytes
+first_two [] one _ = absurd (cc only one)
+first_two (_ ∷ []) _ two = absurd (cc only two)
+first_two (_ ∷ _ ∷ _) one two = cc only (one, two)
+
+pub reply-covered-returns-then-len-lt2 : needs.reply-covered-returns-then-len-lt2-goal
+unfolding if◌then◌else◌
+reply-covered-returns-then-len-lt2 known =
+    let short : length known.args.rdata.now <? 2 ≡ true = grind only (known.if-len-lt2.is, known.len.ensures.value) in
+    rw short refl
+
+pub reply-covered-returns : needs.reply-covered-returns-goal
+unfolding if◌then◌else◌
+reply-covered-returns known =
+    let rdata = known.args.rdata.now in
+    let enough : length rdata <? 2 ≡ false = grind only (known.if-len-lt2.is, known.len.ensures.value) in
+    known.from_be_bytes.ensures.value.0
+    ∙ ap of_big_endian (first_two rdata known.element-rdata.is known.element-rdata-2.is) ∙ rw enough refl
+
+pub reply-cuts-returns : needs.reply-cuts-returns-goal
+unfolding if◌then◌else◌
+reply-cuts-returns known = grind_qf
+
+asks_wrong : (name : List ℕ) (kind : ℕ) (questions : List Question) → ¬ (length questions ≡ 1)
+    → asks name kind questions ≡ false
+unfolding asks
+asks_wrong _ _ [] _ = refl
+asks_wrong _ _ (_ ∷ []) never = absurd (never refl)
+asks_wrong _ _ (_ ∷ _ ∷ _) _ = refl
+
+asks_one : (name : List ℕ) (kind : ℕ) (questions : List Question) {one : Question} → length questions ≡ 1
+    → get_elem? questions 0 ≡ some one
+    → asks name kind questions ≡ (one.kind == kind && one.class == 1 && is_same one.owner name)
+unfolding asks
+asks_one _ _ [] never _ = absurd (omega only never)
+asks_one name kind (_ ∷ []) _ there =
+    ap (λ o. elim o [ none ↦ false | some it ↦ it.kind == kind && it.class == 1 && is_same it.owner name ]) there
+asks_one _ _ (_ ∷ _ ∷ _) never _ = absurd (omega only never)
+
+pub reply-is_reply-returns-then-len-ne1 : needs.reply-is_reply-returns-then-len-ne1-goal
+unfolding is_reply
+reply-is_reply-returns-then-len-ne1 known =
+    let questions = known.args.reply.now.questions in
+    let asked = asks known.args.name.now known.args.kind questions in
+    elim known.after-if-id-id-2.branch [
+      | inl way ↦ elim way.after-if-id-id-3.branch [
+          | inl other ↦ grind only other.if-id-id.is
+          | inr other ↦ grind only other.if-flags-ne16.is
+        ]
+      | inr way ↦
+          let wrong : asked ≡ false = asks_wrong known.args.name.now known.args.kind questions
+            (λ one. way.if-len-ne1.is (way.len.ensures.value ∙ one)) in
+          grind only wrong
+    ]
+
+pub reply-is_reply-returns : needs.reply-is_reply-returns-goal
+unfolding is_reply
+reply-is_reply-returns known =
+    let questions = known.args.reply.now.questions in
+    let size : length questions ≡ 1 = sym known.len.ensures.value ∙ known.if-len-ne1.is in
+    let there = ap (λ l. get_elem? l 0) (sym known.deref-question.ensures.value) ∙ known.element-value.is in
+    let asked = asks_one known.args.name.now known.args.kind questions size there in
+    let first_two : (known.args.reply.now.id == known.args.id && is_answer known.args.reply.now.flags) ≡ true =
+      grind only (known.if-id-id.is, known.if-flags-ne16.is) in
+    let one = known.element-value.value in
+    let test : known.after-if-kind-kind.value
+        ≡ (one.kind == known.args.kind && one.class == 1 && is_same one.owner known.args.name.now) = grind_qf in
+    let both : known.args.reply.now.id == known.args.id ≡ true = grind only first_two in
+    let also : is_answer known.args.reply.now.flags ≡ true = grind only first_two in
+    test ∙ sym asked ∙ rw (both, also) refl
+
+-- ---- What the server says
+
+fine_code : (c : ℕ) → (c ≡ 0) ⊎ ((c ≡ 3) ⊎ (c ≡ 6)) → not (c == 0 || c == 3 || c == 6) ≡ false
+fine_code c which = elim which [
+  | inl is ↦ rw is refl
+  | inr (inl is) ↦ rw is refl
+  | inr (inr is) ↦ rw is refl
+]
+
+pub reply-said-returns-then-code-ne6 : needs.reply-said-returns-then-code-ne6-goal
+unfolding said if◌then◌else◌
+reply-said-returns-then-code-ne6 known =
+    let c = code known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let error : not (c == 0 || c == 3 || c == 6) ≡ true =
+      grind only (is, known.if-code-ne0.is, known.if-code-ne3.is, known.if-code-ne6.is) in
+    rw error refl
+
+pub reply-said-returns-in-Some : needs.reply-said-returns-in-Some-goal
+unfolding said if◌then◌else◌
+reply-said-returns-in-Some known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let above = known.in-Some.field-0.now in
+    let is_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-Some.is at known.dname_above.ensures.value in
+    let records = filled (λ l. about l zone above.owner 39) known.add_about.ensures.value known.new-records.ensures.value
+      known.deref-in-Some.ensures.value in
+    let place = known.moved.ensures.value
+      ∙ (λ i. moved (known.bytes.ensures.same i) (known.bytes-in-Some.ensures.same i) (known.deref-in-Some-2.ensures.value i)) in
+    elim known.match-moved.branch [
+      | inl way ↦ way.value-is ∙ (λ i. Alias way.in-Some-moved.field-0 (records i) (found i))
+          ∙ rw (fine, is_above, sym place ∙ way.in-Some-moved.is) refl
+      | inr way ↦ way.value-is ∙ (λ i. TooLong (records i) (found i))
+          ∙ rw (fine, is_above, sym place ∙ way.in-None-moved.is) refl
+    ]
+
+pub reply-said-returns-then-has : needs.reply-said-returns-then-has-goal
+unfolding without_dname if◌then◌else◌
+reply-said-returns-then-has known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let none_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-None.is at known.dname_above.ensures.value in
+    let past = no_dname zone name kind reply fine none_above in
+    let records = filled (λ l. about l zone name kind) known.add_about-2.ensures.value known.new-records-2.ensures.value
+      known.deref-3.ensures.value in
+    let has_it = known.has.ensures.value ∙ ap (λ l. has l kind) (known.deref-4.ensures.value ∙ records) in
+    (λ i. Records (records i) (found i)) ∙ sym (past ∙ rw (sym has_it ∙ known.if-has.is) refl)
+
+pub reply-said-returns-in-Some-2 : needs.reply-said-returns-in-Some-2-goal
+unfolding without_dname if◌then◌else◌
+reply-said-returns-in-Some-2 known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let none_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-None.is at known.dname_above.ensures.value in
+    let past = no_dname zone name kind reply fine none_above in
+    let records = filled (λ l. about l zone name kind) known.add_about-2.ensures.value known.new-records-2.ensures.value
+      known.deref-3.ensures.value in
+    let has_it = known.has.ensures.value ∙ ap (λ l. has l kind) (known.deref-4.ensures.value ∙ records) in
+    let aliases = filled (λ l. about l zone name 5) known.add_about-3.ensures.value known.new-records-3.ensures.value
+      known.deref-5.ensures.value in
+    let goal_is = known.target-2.ensures.value ∙ ap target (known.deref-6.ensures.value ∙ aliases) in
+    (λ i. Alias known.in-Some-target.field-0 (aliases i) (found i))
+    ∙ sym (past ∙ rw (sym has_it ∙ known.if-has.is, sym goal_is ∙ known.in-Some-target.is) refl)
+
+pub reply-said-returns-then-code-eq6 : needs.reply-said-returns-then-code-eq6-goal
+unfolding without_records if◌then◌else◌
+reply-said-returns-then-code-eq6 known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let none_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-None.is at known.dname_above.ensures.value in
+    let past = no_dname zone name kind reply fine none_above in
+    let records = filled (λ l. about l zone name kind) known.add_about-2.ensures.value known.new-records-2.ensures.value
+      known.deref-3.ensures.value in
+    let has_it = known.has.ensures.value ∙ ap (λ l. has l kind) (known.deref-4.ensures.value ∙ records) in
+    let aliases = filled (λ l. about l zone name 5) known.add_about-3.ensures.value known.new-records-3.ensures.value
+      known.deref-5.ensures.value in
+    let goal_is = known.target-2.ensures.value ∙ ap target (known.deref-6.ensures.value ∙ aliases) in
+    let bare = past ∙ no_records zone name kind reply (sym has_it ∙ known.if-has.is)
+      (sym goal_is ∙ known.in-None-target.is) in
+    sym (bare ∙ rw (sym is ∙ known.if-code-eq6.is) refl)
+
+pub reply-said-returns-then-code-eq3 : needs.reply-said-returns-then-code-eq3-goal
+unfolding without_records if◌then◌else◌
+reply-said-returns-then-code-eq3 known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let none_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-None.is at known.dname_above.ensures.value in
+    let past = no_dname zone name kind reply fine none_above in
+    let records = filled (λ l. about l zone name kind) known.add_about-2.ensures.value known.new-records-2.ensures.value
+      known.deref-3.ensures.value in
+    let has_it = known.has.ensures.value ∙ ap (λ l. has l kind) (known.deref-4.ensures.value ∙ records) in
+    let aliases = filled (λ l. about l zone name 5) known.add_about-3.ensures.value known.new-records-3.ensures.value
+      known.deref-5.ensures.value in
+    let goal_is = known.target-2.ensures.value ∙ ap target (known.deref-6.ensures.value ∙ aliases) in
+    let bare = past ∙ no_records zone name kind reply (sym has_it ∙ known.if-has.is)
+      (sym goal_is ∙ known.in-None-target.is) in
+    let all = added_to (λ l. start l zone name) known.add_start.ensures.adds found known.deref-then-code-eq3.ensures.value in
+    ap MissingName all ∙ sym (bare ∙ rw (sym is ∙ known.if-code-eq3.is) refl)
+
+pub reply-said-returns-in-Some-3 : needs.reply-said-returns-in-Some-3-goal
+unfolding without_records if◌then◌else◌
+reply-said-returns-in-Some-3 known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let none_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-None.is at known.dname_above.ensures.value in
+    let past = no_dname zone name kind reply fine none_above in
+    let records = filled (λ l. about l zone name kind) known.add_about-2.ensures.value known.new-records-2.ensures.value
+      known.deref-3.ensures.value in
+    let has_it = known.has.ensures.value ∙ ap (λ l. has l kind) (known.deref-4.ensures.value ∙ records) in
+    let aliases = filled (λ l. about l zone name 5) known.add_about-3.ensures.value known.new-records-3.ensures.value
+      known.deref-5.ensures.value in
+    let goal_is = known.target-2.ensures.value ∙ ap target (known.deref-6.ensures.value ∙ aliases) in
+    let bare = past ∙ no_records zone name kind reply (sym has_it ∙ known.if-has.is)
+      (sym goal_is ∙ known.in-None-target.is) in
+    let not_six : code reply == 6 ≡ false = grind only (is, known.if-code-eq6.is) in
+    let not_three : code reply == 3 ≡ false = grind only (is, known.if-code-eq3.is) in
+    let below = known.in-Some-cut.field-0.now in
+    let is_cut = ap (λ l. cut l zone name kind) (sym known.deref-7.ensures.value)
+      ∙ rw known.in-Some-cut.is at known.cut.ensures.value in
+    let servers = filled (λ l. about l zone below.owner 2) known.add_about-in-Some.ensures.value
+      known.new-servers.ensures.value known.deref-in-Some-3.ensures.value in
+    let hosts = known.addresses-addresses.ensures.value
+      ∙ (λ i. addresses (known.deref-in-Some-4.ensures.value i) zone
+          ((known.deref-in-Some-5.ensures.value ∙ servers) i)) in
+    let all = added_to (λ l. about l zone below.owner 43) known.add_about-in-Some-2.ensures.value found
+      known.deref-in-Some-6.ensures.value in
+    (λ i. Referral (known.copy.ensures.value i) (servers i) (hosts i) (all i))
+    ∙ sym (bare ∙ rw (not_six, not_three, is_cut) refl)
+
+pub reply-said-returns-then-not-add_start : needs.reply-said-returns-then-not-add_start-goal
+unfolding without_records if◌then◌else◌
+reply-said-returns-then-not-add_start known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let none_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-None.is at known.dname_above.ensures.value in
+    let past = no_dname zone name kind reply fine none_above in
+    let records = filled (λ l. about l zone name kind) known.add_about-2.ensures.value known.new-records-2.ensures.value
+      known.deref-3.ensures.value in
+    let has_it = known.has.ensures.value ∙ ap (λ l. has l kind) (known.deref-4.ensures.value ∙ records) in
+    let aliases = filled (λ l. about l zone name 5) known.add_about-3.ensures.value known.new-records-3.ensures.value
+      known.deref-5.ensures.value in
+    let goal_is = known.target-2.ensures.value ∙ ap target (known.deref-6.ensures.value ∙ aliases) in
+    let bare = past ∙ no_records zone name kind reply (sym has_it ∙ known.if-has.is)
+      (sym goal_is ∙ known.in-None-target.is) in
+    let not_six : code reply == 6 ≡ false = grind only (is, known.if-code-eq6.is) in
+    let not_three : code reply == 3 ≡ false = grind only (is, known.if-code-eq3.is) in
+    let no_cut = ap (λ l. cut l zone name kind) (sym known.deref-7.ensures.value)
+      ∙ rw known.in-None-cut.is at known.cut.ensures.value in
+    let told = known.add_start-2.ensures.tells ∙ ap (λ l. has_start l zone name) known.deref-8.ensures.value in
+    sym (bare ∙ rw (not_six, not_three, no_cut, sym told ∙ known.if-not-add_start.is) refl)
+
+pub reply-said-returns : needs.reply-said-returns-goal
+unfolding without_records if◌then◌else◌
+reply-said-returns known =
+    let zone = known.args.zone.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let reply = known.args.reply.now in
+    let is = known.code-code.ensures.value in
+    let allowed : (code reply ≡ 0) ⊎ ((code reply ≡ 3) ⊎ (code reply ≡ 6)) = elim known.not-then-code-ne0.branch [
+      | inl way ↦ inl (sym is ∙ way.if-code-ne0.is)
+      | inr (inl way) ↦ inr (inl (sym is ∙ way.if-code-ne3.is))
+      | inr (inr way) ↦ inr (inr (sym is ∙ way.if-code-ne6.is))
+    ] in
+    let fine = fine_code (code reply) allowed in
+    let found = filled (λ l. proofs l zone) known.add_proofs.ensures.value known.new-proofs.ensures.value
+      known.deref.ensures.value in
+    let none_above = ap (λ l. dname_above l zone name) (sym known.deref-2.ensures.value)
+      ∙ rw known.in-None.is at known.dname_above.ensures.value in
+    let past = no_dname zone name kind reply fine none_above in
+    let records = filled (λ l. about l zone name kind) known.add_about-2.ensures.value known.new-records-2.ensures.value
+      known.deref-3.ensures.value in
+    let has_it = known.has.ensures.value ∙ ap (λ l. has l kind) (known.deref-4.ensures.value ∙ records) in
+    let aliases = filled (λ l. about l zone name 5) known.add_about-3.ensures.value known.new-records-3.ensures.value
+      known.deref-5.ensures.value in
+    let goal_is = known.target-2.ensures.value ∙ ap target (known.deref-6.ensures.value ∙ aliases) in
+    let bare = past ∙ no_records zone name kind reply (sym has_it ∙ known.if-has.is)
+      (sym goal_is ∙ known.in-None-target.is) in
+    let not_six : code reply == 6 ≡ false = grind only (is, known.if-code-eq6.is) in
+    let not_three : code reply == 3 ≡ false = grind only (is, known.if-code-eq3.is) in
+    let no_cut = ap (λ l. cut l zone name kind) (sym known.deref-7.ensures.value)
+      ∙ rw known.in-None-cut.is at known.cut.ensures.value in
+    let told = known.add_start-2.ensures.tells ∙ ap (λ l. has_start l zone name) known.deref-8.ensures.value in
+    let all = added_to (λ l. start l zone name) known.add_start-2.ensures.adds found known.deref-8.ensures.value in
+    ap MissingType all ∙ sym (bare ∙ rw (not_six, not_three, no_cut, sym told ∙ known.if-not-add_start.is) refl)

@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Special {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.resolve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.resolve.specs.Special use is_within_any, special
+from Rattle.packet.specs.Tree use is_within
+from std.Bool use Bool, ◌||◌
+from std.List use List, map, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub special-special-returns-then-is_within : needs.special-special-returns-then-is_within-goal
+unfolding special if◌then◌else◌
+special-special-returns-then-is_within known =
+    rw (sym known.is_within.ensures.value ∙ known.if-is_within.is) refl
+
+here_or_later : (name : List ℕ) {one : List ℕ} {zones : List (List ℕ)} {test : Bool} → is_within name one ≡ test
+    → is_within_any name (one ∷ zones) ≡ (test || is_within_any name zones)
+here_or_later name {zones} is = ap (λ b. b || is_within_any name zones) is
+
+pub special-special-returns-then-is_within-2 : needs.special-special-returns-then-is_within-2-goal
+unfolding special if◌then◌else◌
+special-special-returns-then-is_within-2 known =
+    let name = known.args.name.now in
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let here = sym known.is_within-2.ensures.value ∙ known.if-is_within-2.is in
+    let found = known.loop-zone.invariant ∙ ap (λ l. is_within_any name (map (λ zone. zone.now) l)) left
+      ∙ here_or_later name here in
+    rw (sym known.is_within.ensures.value ∙ known.if-is_within.is, found) refl
+
+pub special-special-loop-zone-preserved : needs.special-special-loop-zone-preserved-goal
+special-special-loop-zone-preserved known =
+    let name = known.args.name.now in
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let here = sym known.is_within-2.ensures.value ∙ known.if-is_within-2.is in
+    known.loop-zone.invariant ∙ ap (λ l. is_within_any name (map (λ zone. zone.now) l)) left ∙ here_or_later name here
+
+pub special-special-returns : needs.special-special-returns-goal
+unfolding special if◌then◌else◌
+special-special-returns known =
+    let name = known.args.name.now in
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    let nothing = known.loop-zone.invariant ∙ ap (λ l. is_within_any name (map (λ zone. zone.now) l)) none_left in
+    rw (sym known.is_within.ensures.value ∙ known.if-is_within.is, nothing) refl

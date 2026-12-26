@@ -1,0 +1,7 @@
+-- What resolving means. `docs/RULES.md` has the same in plain language, as R1 to R10.
+pub mod Addresses
+pub mod Special
+pub mod Replies
+pub from Addresses use *
+pub from Special use *
+pub from Replies use *

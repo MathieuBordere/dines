@@ -1,0 +1,370 @@
+-- The rules R1 to R6 and R10, from what the contracts say. Nothing here mentions the program.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.packet.specs.Canonical use SameName
+from Rattle.packet.specs.Lemmas.Above use IsWithin, same_means, within_means
+from Rattle.packet.specs.Messages use Message, Question, Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same, is_within, moved
+from Rattle.resolve.specs.Addresses use address, is_four, is_in_any, is_one_of, may_ask, private, unusable
+from Rattle.resolve.specs.Replies use
+    Said, about, addresses, asks, belongs, code, counts, covered, cut, cuts, dname_above, first, has, has_start,
+    is_above, is_about, is_address, is_reply, kept, proofs, proves, said, serves, start, starts, target, without_dname,
+    without_records
+from Rattle.resolve.specs.Special use is_within_any, localhost, missing_zones, special
+from Rattle.resolve.types use
+    Alias, Failure, Loopback, Missing, MissingName, MissingType, Nothing, Records, Referral, TooLong,
+    address-Address as Address, address-Reach as Reach
+from native.List use take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- ---- R1
+
+pub reply_fits : (id : ℕ) (name : List ℕ) (kind : ℕ) (reply : Message) → is_reply id name kind reply ≡ true
+    → (reply.id ≡ id) × (reply.flags / 2 ^ 11 ≡ 0b10000)
+      × ((one : Question) × (reply.questions ≡ [ one ]) × (one.kind ≡ kind) × (one.class ≡ 1) × SameName one.owner name)
+unfolding is_reply asks
+reply_fits id name kind reply is =
+    let parts : (reply.id ≡ id) × (reply.flags / 2 ^ 11 ≡ 0b10000) × (asks name kind reply.questions ≡ true) =
+      (grind only is, grind only is, grind only is) in
+    (parts.0, parts.1, only_one reply.questions parts.2)
+  where
+    only_one : (questions : List Question) → asks name kind questions ≡ true
+        → (one : Question) × (questions ≡ [ one ]) × (one.kind ≡ kind) × (one.class ≡ 1) × SameName one.owner name
+    only_one [] never = absurd (cc only never)
+    only_one (_ ∷ _ ∷ _) never = absurd (cc only never)
+    only_one (one ∷ []) fits =
+        let parts : (one.kind ≡ kind) × (one.class ≡ 1) × (is_same one.owner name ≡ true) =
+          (grind only fits, grind only fits, grind only fits) in
+        (one, refl, parts.0, parts.1, (same_means one.owner name).0 parts.2)
+
+-- ---- What is true of each record in a list
+
+both : (a : Bool) {b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true is = (refl, is)
+both false never = absurd (cc only never)
+
+abbrev pub All : (Record → Type 0) → List Record → Type 0
+All _ [] = Unit
+All P (one ∷ others) = P one × All P others
+
+mod _ (P : Record → Type 0) where
+  pub all_at : (records : List Record) → All P records → (i : ℕ) (it : Record) → HasAt records i it → P it
+  all_at [] _ _ _ never = absurd (cc only never)
+  all_at (one ∷ _) here zero it there = subst P (let same : one ≡ it = cc only there in same) here.0
+  all_at (_ ∷ others) here (suc i) it there = all_at others here.1 i it there
+
+  all_joined : (one other : List Record) → All P one → All P other → All P (one ++ other)
+  all_joined [] _ _ right = right
+  all_joined (_ ∷ others) other left right = (left.0, all_joined others other left.1 right)
+
+  all_kept : (test : Record → Bool) (Q : Record → Type 0) → ((it : Record) → Q it → test it ≡ true → P it)
+      → (records : List Record) → All Q records → All P (kept test records)
+  unfolding if◌then◌else◌
+  all_kept _ _ _ [] _ = tt
+  all_kept test Q means (one ∷ others) from = go (test one) refl (all_kept test Q means others from.1)
+    where
+      go : (passes : Bool) → test one ≡ passes → All P (kept test others)
+          → All P (if passes then one ∷ kept test others else kept test others)
+      go true is rest = (means one from.0 is, rest)
+      go false _ rest = rest
+
+first_passes : (test : Record → Bool) (records : List Record) (it : Record) → first test records ≡ some it
+    → test it ≡ true
+unfolding if◌then◌else◌
+first_passes _ [] _ never = absurd (cc only never)
+first_passes test (one ∷ others) it is = go (test one) refl is (first_passes test others it)
+  where
+    go : (passes : Bool) → test one ≡ passes → (if passes then some one else first test others) ≡ some it
+        → (first test others ≡ some it → test it ≡ true) → test it ≡ true
+    go true yes_one found _ = ap test (let same : it ≡ one = cc only found in same) ∙ yes_one
+    go false _ found later = later found
+
+-- ---- Each way in which `said` ends
+
+mod _ (zone name : List ℕ) (kind : ℕ) (reply : Message) where
+  abbrev Found : List Record
+  Found = proofs reply.authority zone
+
+  record Cases (P : Said → Type 0) : Type 0 where
+    failure : P Failure
+    nothing : P Nothing
+    by_dname : (above : Record) (goal : List ℕ) → dname_above reply.answers zone name ≡ some above
+        → moved name above.owner above.rdata ≡ some goal → P (Alias goal (about reply.answers zone above.owner 39) Found)
+    too_long : (above : Record) → P (TooLong (about reply.answers zone above.owner 39) Found)
+    records : P (Records (about reply.answers zone name kind) Found)
+    by_cname : (goal : List ℕ) → dname_above reply.answers zone name ≡ none
+        → target (about reply.answers zone name 5) ≡ some goal → P (Alias goal (about reply.answers zone name 5) Found)
+    missing_name : P (MissingName (Found ++ start reply.authority zone name))
+    missing_type : P (MissingType (Found ++ start reply.authority zone name))
+    referral : (below : Record) → cut reply.authority zone name kind ≡ some below
+        → P (Referral below.owner (about reply.authority zone below.owner 2)
+              (addresses reply.additional zone (about reply.authority zone below.owner 2))
+              (Found ++ about reply.authority zone below.owner 43))
+
+  mod _ (P : Said → Type 0) where
+    either : (test : Bool) {one other : Said} → P one → P other → P (if test then one else other)
+    unfolding if◌then◌else◌
+    either true one _ = one
+    either false _ other = other
+
+    option : {X : Type 0} (it : Option X) (f : X → Said) (other : Said) → (it ≡ none → P other)
+        → ((x : X) → it ≡ some x → P (f x)) → P (elim it [ none ↦ other | some x ↦ f x ])
+    option none _ _ no_one _ = no_one refl
+    option (some x) _ _ _ some_one = some_one x refl
+
+    by_cases : Cases P → P (said zone name kind reply)
+    unfolding said without_dname without_records
+    by_cases it =
+        let bare : P (without_records zone name kind reply) =
+          either (code reply == 6) it.failure (either (code reply == 3) it.missing_name
+            (option (cut reply.authority zone name kind) _ _
+              (λ _. either (has_start reply.authority zone name) it.missing_type it.nothing) it.referral)) in
+        either (not (code reply == 0 || code reply == 3 || code reply == 6)) it.failure
+          (option (dname_above reply.answers zone name) _ _
+            (λ none_above. either (has (about reply.answers zone name kind) kind) it.records
+              (option (target (about reply.answers zone name 5)) _ _ (λ _. bare) (λ goal is. it.by_cname goal none_above is)))
+            (λ above is. option (moved name above.owner above.rdata) _ _ (λ _. it.too_long above)
+              (λ goal leads. it.by_dname above goal is leads)))
+
+-- ---- R2 and R4: only records of the reply that have class IN and are in the zone
+
+abbrev pub parts : Said → List Record
+parts (Records records found) = records ++ found
+parts (Alias _ records found) = records ++ found
+parts (TooLong records found) = records ++ found
+parts (MissingName found) = found
+parts (MissingType found) = found
+parts (Referral _ servers hosts found) = servers ++ (hosts ++ found)
+parts Nothing = []
+parts Failure = []
+
+abbrev pub IsIn : List Record → Record → Type 0
+IsIn records it = (i : ℕ) × HasAt records i it
+
+abbrev pub Arrived : Message → Record → Type 0
+Arrived reply it = IsIn reply.answers it ⊎ (IsIn reply.authority it ⊎ IsIn reply.additional it)
+
+abbrev pub Counts : (zone : List ℕ) → Message → Record → Type 0
+Counts zone reply it = Arrived reply it × (it.class ≡ 1) × IsWithin it.owner zone
+
+counted : (zone : List ℕ) (reply : Message) (it : Record) → Arrived reply it → counts zone it ≡ true → Counts zone reply it
+counted zone _ it here is =
+    let (class, within) = both (it.class == 1) is in (here, grind only class, (within_means it.owner zone).0 within)
+
+all_in : (P : Record → Type 0) (records : List Record) → ((it : Record) → IsIn records it → P it) → All P records
+all_in _ [] _ = tt
+all_in P (one ∷ others) each = (each one (0, refl), all_in P others λ it (i, there). each it (suc i, there))
+
+belonging : (zone owner : List ℕ) (kind : ℕ) (it : Record) → belongs zone owner kind it ≡ true
+    → (is_about kind it ≡ true) × (is_same it.owner owner ≡ true) × (counts zone it ≡ true)
+belonging zone owner kind it is = split (is_about kind it) (is_same it.owner owner) is
+  where
+    split : (a b : Bool) {c : Bool} → (a && b && c) ≡ true → (a ≡ true) × (b ≡ true) × (c ≡ true)
+    split true true all = (refl, refl, all)
+    split true false never = absurd (cc only never)
+    split false _ never = absurd (cc only never)
+
+last_of : (a b : Bool) {c : Bool} → (a && b && c) ≡ true → c ≡ true
+last_of true true all = all
+last_of true false never = absurd (cc only never)
+last_of false _ never = absurd (cc only never)
+
+pub only_from_zone : (zone name : List ℕ) (kind : ℕ) (reply : Message)
+    → All (Counts zone reply) (parts (said zone name kind reply))
+unfolding about proofs start addresses
+only_from_zone zone name kind reply =
+    let P = Counts zone reply in
+    let answers = all_in (Arrived reply) reply.answers λ _ is. inl is in
+    let authority = all_in (Arrived reply) reply.authority λ _ is. inr (inl is) in
+    let additional = all_in (Arrived reply) reply.additional λ _ is. inr (inr is) in
+    let about_all : (records : List Record) (owner : List ℕ) (k : ℕ) → All (Arrived reply) records
+        → All P (about records zone owner k) = λ records owner k from.
+      all_kept P (belongs zone owner k) (Arrived reply)
+        (λ it here is. counted zone reply it here (belonging zone owner k it is).2) records from in
+    let found : All P (proofs reply.authority zone) =
+      all_kept P (proves zone) (Arrived reply)
+        (λ it here is. counted zone reply it here (both (is_about 47 it || is_about 50 it) is).1) reply.authority authority in
+    let begins : All P (start reply.authority zone name) =
+      elim (first (starts zone name) reply.authority) as
+        (λ it. All P (elim it [ none ↦ [] | some one ↦ about reply.authority zone one.owner 6 ])) [
+        | none ↦ tt
+        | some one ↦ about_all reply.authority one.owner 6 authority
+      ] in
+    let hosts : (servers : List Record) → All P (addresses reply.additional zone servers) = λ servers.
+      all_kept P (is_address zone (take 32 servers)) (Arrived reply)
+        (λ it here is. counted zone reply it here
+          (last_of (it.kind == 1 || it.kind == 28) (serves (take 32 servers) it.owner) is))
+        reply.additional additional in
+    by_cases zone name kind reply (λ it. All P (parts it)) (record {
+      failure = tt;
+      nothing = tt;
+      by_dname = λ above _ _ _. all_joined P _ _ (about_all reply.answers above.owner 39 answers) found;
+      too_long = λ above. all_joined P _ _ (about_all reply.answers above.owner 39 answers) found;
+      records = all_joined P _ _ (about_all reply.answers name kind answers) found;
+      by_cname = λ _ _ _. all_joined P _ _ (about_all reply.answers name 5 answers) found;
+      missing_name = all_joined P _ _ found begins;
+      missing_type = all_joined P _ _ found begins;
+      referral = λ below _.
+        all_joined P _ _ (about_all reply.authority below.owner 2 authority)
+          (all_joined P _ _ (hosts _)
+            (all_joined P _ _ found (about_all reply.authority below.owner 43 authority)));
+    })
+
+cut_is : (records : List Record) {zone name : List ℕ} {kind : ℕ} → cut records zone name kind ≡ first (cuts zone name kind) records
+unfolding cut
+cut_is _ = refl
+
+-- ---- R3: a referral leads to a zone below this one, at or above the name
+
+abbrev pub LeadsDown : (zone name : List ℕ) (kind : ℕ) → Said → Type 0
+LeadsDown zone name kind (Referral below _ _ _) =
+    IsWithin below zone × ¬ (SameName below zone) × IsWithin name below × (kind ≡ 43 → ¬ (SameName name below))
+LeadsDown _ _ _ _ = Unit
+
+differ : (one other : List ℕ) → not (is_same one other) ≡ true → ¬ (SameName one other)
+differ one other is same = absurd (cc only (is, ap not ((same_means one other).1 same)))
+
+loose : (test : Bool) {within differs : Bool} → (if test then within && differs else within) ≡ true → within ≡ true
+unfolding if◌then◌else◌
+loose true {within} is = (both within is).0
+loose false is = is
+
+strict : (test : Bool) {within differs : Bool} → test ≡ true → (if test then within && differs else within) ≡ true
+    → differs ≡ true
+unfolding if◌then◌else◌
+strict true {within} _ is = (both within is).1
+strict false never _ = absurd (cc only never)
+
+cutting : (zone name : List ℕ) (kind : ℕ) (it : Record) → cuts zone name kind it ≡ true
+    → (not (is_same it.owner zone) ≡ true) × ((if kind == 43 then is_above it.owner name else is_within name it.owner) ≡ true)
+      × (counts zone it ≡ true)
+cutting zone name kind it is =
+    split (it.kind == 2) (not (is_same it.owner zone))
+      (if kind == 43 then is_above it.owner name else is_within name it.owner) is
+  where
+    split : (a b c : Bool) {d : Bool} → (a && b && c && d) ≡ true → (b ≡ true) × (c ≡ true) × (d ≡ true)
+    split true true true all = (refl, refl, all)
+    split true true false never = absurd (cc only never)
+    split true false _ never = absurd (cc only never)
+    split false _ _ never = absurd (cc only never)
+
+pub referral_leads_down : (zone name : List ℕ) (kind : ℕ) (reply : Message)
+    → LeadsDown zone name kind (said zone name kind reply)
+referral_leads_down zone name kind reply = by_cases zone name kind reply (LeadsDown zone name kind) (record {
+  failure = tt;
+  nothing = tt;
+  by_dname = λ _ _ _ _. tt;
+  too_long = λ _. tt;
+  records = tt;
+  by_cname = λ _ _ _. tt;
+  missing_name = tt;
+  missing_type = tt;
+  referral = λ below is. leads below is;
+})
+  where
+    leads : (below : Record) → cut reply.authority zone name kind ≡ some below
+        → IsWithin below.owner zone × ¬ (SameName below.owner zone) × IsWithin name below.owner
+          × (kind ≡ 43 → ¬ (SameName name below.owner))
+    leads below is =
+        let owner = below.owner in
+        let passes = first_passes (cuts zone name kind) reply.authority below (rw (cut_is reply.authority) at is) in
+        let (not_zone, has_name, in_zone) = cutting zone name kind below passes in
+        let within : is_within name owner ≡ true = loose (kind == 43) has_name in
+        ((within_means owner zone).0 (both (below.class == 1) in_zone).1, differ owner zone not_zone,
+          (within_means name owner).0 within,
+          λ is_ds. differ name owner (strict (kind == 43) (grind only is_ds) has_name))
+
+-- ---- R4 and R5: whose records these are, and where an alias leads
+
+-- Records that were asked for have the name, and the type, or are signatures of that type.
+abbrev pub IsAsked : (name : List ℕ) (kind : ℕ) → Record → Type 0
+IsAsked name kind it = SameName it.owner name × ((it.kind ≡ kind) ⊎ ((it.kind ≡ 46) × (covered it.rdata ≡ kind)))
+
+-- If a DNAME record above the name counts, only that decides. Otherwise it is a CNAME record of the name itself.
+abbrev pub LeadsTo : (zone name : List ℕ) (kind : ℕ) → Message → Said → Type 0
+LeadsTo _ name kind _ (Records records _) = All (IsAsked name kind) records
+LeadsTo zone name _ reply (Alias goal records _) =
+    ((above : Record) × (dname_above reply.answers zone name ≡ some above)
+      × (moved name above.owner above.rdata ≡ some goal) × All (IsAsked above.owner 39) records)
+    ⊎ ((dname_above reply.answers zone name ≡ none) × (target records ≡ some goal) × All (IsAsked name 5) records)
+LeadsTo _ _ _ _ _ = Unit
+
+pub records_are_asked : (zone name : List ℕ) (kind : ℕ) (reply : Message)
+    → LeadsTo zone name kind reply (said zone name kind reply)
+unfolding about
+records_are_asked zone name kind reply =
+    let anything : (records : List Record) → All (λ _. Unit) records = λ records. all_in (λ _. Unit) records λ _ _. tt in
+    let asked : (records : List Record) (owner : List ℕ) (k : ℕ) → All (IsAsked owner k) (about records zone owner k) =
+      λ records owner k. all_kept (IsAsked owner k) (belongs zone owner k) (λ _. Unit) (λ it _ is.
+        let (right, same, _) = belonging zone owner k it is in
+        let which : (it.kind ≡ k) ⊎ ((it.kind ≡ 46) × (covered it.rdata ≡ k)) = grind only right in
+        ((same_means it.owner owner).0 same, which)) records (anything records) in
+    by_cases zone name kind reply (LeadsTo zone name kind reply) (record {
+      failure = tt;
+      nothing = tt;
+      by_dname = λ above goal is leads. inl (above, is, leads, asked reply.answers above.owner 39);
+      too_long = λ _. tt;
+      records = asked reply.answers name kind;
+      by_cname = λ goal none_above leads. inr (none_above, leads, asked reply.answers name 5);
+      missing_name = tt;
+      missing_type = tt;
+      referral = λ _ _. tt;
+    })
+
+-- ---- R6
+
+-- A forbidden address is only asked if it is a configured root server.
+pub no_forbidden_address : (reach : Reach) (it : Address) → may_ask reach it ≡ true
+    → (is_one_of it reach.roots ≡ true)
+      ⊎ ((is_in_any it unusable ≡ false) × ((reach.private ≡ true) ⊎ (is_in_any it private ≡ false)))
+unfolding may_ask
+no_forbidden_address reach it is =
+    let (_, reachable) = both (if is_four it then reach.four else reach.six) is in
+    go (is_one_of it reach.roots) (is_in_any it unusable) reach.private (is_in_any it private) reachable
+  where
+    go : (root bad allowed inside : Bool) → (root || not (bad || not allowed && inside)) ≡ true
+        → (root ≡ true) ⊎ ((bad ≡ false) × ((allowed ≡ true) ⊎ (inside ≡ false)))
+    go true _ _ _ _ = inl refl
+    go false false true _ _ = inr (refl, inl refl)
+    go false false false false _ = inr (refl, inr refl)
+    go false false false true never = absurd (cc only never)
+    go false true _ _ never = absurd (cc only never)
+
+-- ::ffff:a.b.c.d is a.b.c.d.
+pub same_address : (a b c d : ℕ) → address [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, a, b, c, d ] ≡ address [ a, b, c, d ]
+unfolding address if◌then◌else◌
+same_address a b c d =
+    let same : of_big_endian [ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, a, b, c, d ]
+        ≡ 0xffff * 2 ^ 32 + of_big_endian [ a, b, c, d ] = omega in
+    ap (λ n. some (record { number = n; })) same
+
+-- ---- R10
+
+pub local_names : (name : List ℕ) → IsWithin name localhost → special name ≡ some Loopback
+unfolding special if◌then◌else◌
+local_names name within = rw ((within_means name localhost).1 within) refl
+
+within_one : (name : List ℕ) (zones : List (List ℕ)) (i : ℕ) (zone : List ℕ) → HasAt zones i zone → IsWithin name zone
+    → is_within_any name zones ≡ true
+within_one _ [] _ _ never _ = absurd (cc only never)
+within_one name (one ∷ others) zero zone there within =
+    let same : one ≡ zone = cc only there in
+    rw (same, (within_means name zone).1 within) refl
+within_one name (_ ∷ others) (suc i) zone there within =
+    let later = within_one name others i zone there within in grind only later
+
+pub missing_names : (name : List ℕ) (i : ℕ) (zone : List ℕ) → HasAt missing_zones i zone → IsWithin name zone
+    → ¬ (special name ≡ none)
+unfolding special if◌then◌else◌
+missing_names name i zone there within = go (is_within name localhost) (within_one name missing_zones i zone there within)
+  where
+    go : (own : Bool) {other : Bool} → other ≡ true
+        → ¬ ((if own then some Loopback else if other then some Missing else none) ≡ none)
+    go true _ never = cc only never
+    go false is never = let found : some Missing ≡ none = rw is at never in cc only found

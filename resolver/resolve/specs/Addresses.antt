@@ -1,0 +1,60 @@
+-- R6: which addresses may be asked.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.resolve.types use address-Address as Address, address-Reach as Reach
+from native.List use length
+from std.Bool use Bool, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- a.b.c.d is kept as ::ffff:a.b.c.d.
+abbrev pub four : (a b c d : ℕ) → ℕ
+four a b c d = 0xffff * 2 ^ 32 + a * 2 ^ 24 + b * 2 ^ 16 + c * 2 ^ 8 + d
+
+-- The IPv6 address that starts with these 2 bytes and goes on with zeros.
+abbrev pub six : (start : ℕ) → ℕ
+six start = start * 2 ^ 112
+
+unfoldable pub address : (bytes : List ℕ) → Option Address
+address bytes =
+    if length bytes == 4 then some (record { number = 0xffff * 2 ^ 32 + of_big_endian bytes; })
+    else if length bytes == 16 then some (record { number = of_big_endian bytes; })
+    else none
+
+-- An address and how many of its bits count.
+abbrev pub Network : Type 0
+Network = ℕ × ℕ
+
+abbrev pub is_in : Address → Network → Bool
+is_in it (start, bits) = it.number / 2 ^ (128 - bits) == start / 2 ^ (128 - bits)
+
+abbrev pub is_in_any : Address → List Network → Bool
+is_in_any _ [] = false
+is_in_any it (first ∷ others) = is_in it first || is_in_any it others
+
+-- IPv4 networks have 96 bits before their own.
+abbrev pub is_four : Address → Bool
+is_four it = is_in it (four 0 0 0 0, 96)
+
+abbrev pub unusable : List Network
+unusable = [
+  (four 0 0 0 0, 96 + 8), (four 127 0 0 0, 96 + 8), (four 169 254 0 0, 96 + 16), (four 224 0 0 0, 96 + 3),
+  (0, 128), (1, 128), (six 0xfe80, 10), (six 0xff00, 8)
+]
+
+abbrev pub private : List Network
+private = [
+  (four 10 0 0 0, 96 + 8), (four 172 16 0 0, 96 + 12), (four 192 168 0 0, 96 + 16), (four 100 64 0 0, 96 + 10),
+  (six 0xfc00, 7)
+]
+
+unfoldable pub is_one_of : Address → List Address → Bool
+is_one_of _ [] = false
+is_one_of it (first ∷ others) = first.number == it.number || is_one_of it others
+
+unfoldable pub may_ask : Reach → Address → Bool
+may_ask reach it =
+    (if is_four it then reach.four else reach.six)
+    && (is_one_of it reach.roots || not (is_in_any it unusable || not reach.private && is_in_any it private))

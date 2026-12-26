@@ -1,0 +1,12 @@
+//! Finds answers by asking name servers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod address;
+mod reply;
+mod special;
+
+pub use address::{Address, Reach};
+pub use reply::{code, is_reply, said, Said};
+pub use special::{special, Special};

@@ -1,0 +1,73 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Address {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.resolve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.resolve.specs.Addresses use address, is_one_of, may_ask
+from native.List use get_elem?, length
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+four_are : (bytes : List ℕ) (a b c d : ℕ) → length bytes ≡ 4 → get_elem? bytes 0 ≡ some a → get_elem? bytes 1 ≡ some b
+    → get_elem? bytes 2 ≡ some c → get_elem? bytes 3 ≡ some d → [ a, b, c, d ] ≡ bytes
+four_are [] _ _ _ _ size _ _ _ _ = absurd (omega only size)
+four_are (_ ∷ []) _ _ _ _ size _ _ _ _ = absurd (omega only size)
+four_are (_ ∷ _ ∷ []) _ _ _ _ size _ _ _ _ = absurd (omega only size)
+four_are (_ ∷ _ ∷ _ ∷ []) _ _ _ _ size _ _ _ _ = absurd (omega only size)
+four_are (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ _ _ _ size _ _ _ _ = absurd (omega only size)
+four_are (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ _ one two three four = cc only (one, two, three, four)
+
+pub address-impl-Address-new-returns-then-len-eq4 : needs.address-impl-Address-new-returns-then-len-eq4-goal
+unfolding address if◌then◌else◌
+address-impl-Address-new-returns-then-len-eq4 known =
+    let bytes = known.args.bytes.now in
+    let size = sym known.len.ensures.value ∙ known.if-len-eq4.is in
+    let all = four_are bytes _ _ _ _ size known.element-bytes.is known.element-bytes-2.is known.element-bytes-3.is
+      known.element-bytes-4.is in
+    let number = known.from_be_bytes-four.ensures.value.0 ∙ ap of_big_endian all in
+    rw (size, number) refl
+
+pub address-impl-Address-new-returns-then-len-eq16 : needs.address-impl-Address-new-returns-then-len-eq16-goal
+unfolding address if◌then◌else◌
+address-impl-Address-new-returns-then-len-eq16 known =
+    let size = sym known.len-2.ensures.value ∙ known.if-len-eq16.is in
+    let number = known.from_be_bytes.ensures.value.0 ∙ ap of_big_endian known.copy_from_slice.ensures.value in
+    rw (size, number) refl
+
+pub address-impl-Address-new-returns : needs.address-impl-Address-new-returns-goal
+unfolding address if◌then◌else◌
+address-impl-Address-new-returns known =
+    let size = length known.args.bytes.now in
+    let not_four : size == 4 ≡ false = grind only (known.if-len-eq4.is, known.len.ensures.value) in
+    let not_six : size == 16 ≡ false = grind only (known.if-len-eq16.is, known.len-2.ensures.value) in
+    rw (not_four, not_six) refl
+
+pub address-impl-Reach-may_ask-returns : needs.address-impl-Reach-may_ask-returns-goal
+unfolding may_ask if◌then◌else◌
+address-impl-Reach-may_ask-returns known = grind_qf
+
+pub address-impl-Reach-is_root-returns-then-number-number : needs.address-impl-Reach-is_root-returns-then-number-number-goal
+unfolding is_one_of
+address-impl-Reach-is_root-returns-then-number-number known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let here : known.in-Some.field-0.now.number == known.args.address.number ≡ true =
+      grind only known.if-number-number.is in
+    sym (known.loop-root.invariant ∙ ap (is_one_of known.args.address) left ∙ rw here refl)
+
+pub address-impl-Reach-is_root-loop-root-preserved : needs.address-impl-Reach-is_root-loop-root-preserved-goal
+unfolding is_one_of
+address-impl-Reach-is_root-loop-root-preserved known =
+    let left = rw known.in-Some.is at known.next.ensures.value.lower in
+    let here : known.in-Some.field-0.now.number == known.args.address.number ≡ false =
+      grind only known.if-number-number.is in
+    known.loop-root.invariant ∙ ap (is_one_of known.args.address) left ∙ rw here refl
+
+pub address-impl-Reach-is_root-returns : needs.address-impl-Reach-is_root-returns-goal
+unfolding is_one_of
+address-impl-Reach-is_root-returns known =
+    let none_left = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    sym (known.loop-root.invariant ∙ ap (is_one_of known.args.address) none_left)

@@ -1,0 +1,94 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.resolve.crate.given use
+    address-impl-Reach-is_root-given, reply-add_about-given, reply-add_proofs-given, reply-add_start-given,
+    reply-addresses-given, reply-code-given, reply-cut-given, reply-dname_above-given, reply-has-given,
+    reply-serves-given, reply-target-given, special-special-given
+from Rattle.resolve.specs.Addresses use is_one_of
+from Rattle.resolve.specs.Replies use
+    any, belongs, cuts, first, is_address, is_of, is_server, kept, moves, proves, starts
+from Rattle.resolve.specs.Special use is_within_any, missing_zones
+from native.List use take
+from std.List use map, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub address-impl-Reach-is_root {𝓁} : address-impl-Reach-is_root-given {𝓁, _}
+address-impl-Reach-is_root = record {
+  loop-root = λ now.
+      is_one_of now.args.address now.args.self.now.roots ≡ is_one_of now.args.address now.root-iterator;
+}
+
+abbrev pub special-special {𝓁} : special-special-given {𝓁, _}
+special-special = record {
+  loop-zone = λ now.
+      is_within_any now.args.name.now missing_zones
+      ≡ is_within_any now.args.name.now (map (λ zone. zone.now) now.zone-iterator);
+}
+
+-- ---- Replies: what the records that are left give goes after what is there, and the first one is among them.
+
+abbrev pub reply-code {𝓁} : reply-code-given {𝓁, _}
+reply-code = record {
+  loop-record = λ now. first (is_of 41) now.args.reply.now.additional ≡ first (is_of 41) now.record-iterator;
+}
+
+abbrev pub reply-add_about {𝓁} : reply-add_about-given {𝓁, _}
+reply-add_about = record {
+  loop-record = λ now.
+      let test = belongs now.args.zone.now now.args.owner.now now.args.kind in
+      now.args.out.old ++ kept test now.args.records.now ≡ now.out.old ++ kept test now.record-iterator;
+}
+
+abbrev pub reply-add_proofs {𝓁} : reply-add_proofs-given {𝓁, _}
+reply-add_proofs = record {
+  loop-record = λ now.
+      let test = proves now.args.zone.now in
+      now.args.out.old ++ kept test now.args.records.now ≡ now.out.old ++ kept test now.record-iterator;
+}
+
+abbrev pub reply-add_start {𝓁} : reply-add_start-given {𝓁, _}
+reply-add_start = record {
+  loop-record = λ now.
+      let test = starts now.args.zone.now now.args.name.now in
+      (now.out.old ≡ now.args.out.old)
+      × (first test now.args.records.now ≡ first test now.record-iterator)
+      × (any test now.args.records.now ≡ any test now.record-iterator);
+}
+
+abbrev pub reply-dname_above {𝓁} : reply-dname_above-given {𝓁, _}
+reply-dname_above = record {
+  loop-record = λ now.
+      let test = moves now.args.zone.now now.args.name.now in
+      first test now.args.records.now ≡ first test now.record-iterator;
+}
+
+abbrev pub reply-cut {𝓁} : reply-cut-given {𝓁, _}
+reply-cut = record {
+  loop-record = λ now.
+      let test = cuts now.args.zone.now now.args.name.now now.args.kind in
+      first test now.args.records.now ≡ first test now.record-iterator;
+}
+
+abbrev pub reply-has {𝓁} : reply-has-given {𝓁, _}
+reply-has = record {
+  loop-record = λ now. any (is_of now.args.kind) now.args.records.now ≡ any (is_of now.args.kind) now.record-iterator;
+}
+
+abbrev pub reply-target {𝓁} : reply-target-given {𝓁, _}
+reply-target = record {
+  loop-record = λ now. first (is_of 5) now.args.records.now ≡ first (is_of 5) now.record-iterator;
+}
+
+abbrev pub reply-addresses {𝓁} : reply-addresses-given {𝓁, _}
+reply-addresses = record {
+  loop-record = λ now.
+      let test = is_address now.args.zone.now (take 32 now.args.servers.now) in
+      kept test now.args.records.now ≡ now.out ++ kept test now.record-iterator;
+}
+
+abbrev pub reply-serves {𝓁} : reply-serves-given {𝓁, _}
+reply-serves = record {
+  loop-server = λ now.
+      any (is_server now.args.name.now) now.args.servers.now ≡ any (is_server now.args.name.now) now.server-iterator;
+}

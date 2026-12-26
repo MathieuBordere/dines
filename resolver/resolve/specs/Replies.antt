@@ -1,0 +1,174 @@
+-- What the reply of a server says.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.packet.specs.Messages use Message, Question, Record
+from Rattle.packet.specs.Names use whole_name
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same, is_within, moved
+from Rattle.resolve.types use
+    Alias, Failure, MissingName, MissingType, Nothing, Records, Referral, TooLong, reply-Said
+from native.List use length, take
+from std.Bool use Bool, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- R1: which packet is the reply to a query. The addresses and ports have to match too.
+
+-- A reply (1), with the opcode of an ordinary query (0000), in the 5 highest bits.
+abbrev pub is_answer : (flags : ℕ) → Bool
+is_answer flags = flags / 2 ^ 11 == 0b10000
+
+unfoldable pub asks : (name : List ℕ) (kind : ℕ) → List Question → Bool
+asks name kind [ one ] = one.kind == kind && one.class == 1 && is_same one.owner name
+asks _ _ _ = false
+
+unfoldable pub is_reply : (id : ℕ) (name : List ℕ) (kind : ℕ) → Message → Bool
+is_reply id name kind reply = reply.id == id && is_answer reply.flags && asks name kind reply.questions
+
+-- ---- Which records count
+
+-- R2 and R4: only class IN, and only what is in the zone that the server was asked about.
+abbrev pub counts : (zone : List ℕ) → Record → Bool
+counts zone it = it.class == 1 && is_within it.owner zone
+
+-- The type that a signature covers (RFC 4034, section 3.1).
+abbrev pub covered : (rdata : List ℕ) → ℕ
+covered rdata = if length rdata <? 2 then 0 else of_big_endian (take 2 rdata)
+
+-- Of this type, or a signature (46) of that type.
+abbrev pub is_about : (kind : ℕ) → Record → Bool
+is_about kind it = it.kind == kind || it.kind == 46 && covered it.rdata == kind
+
+abbrev pub kept : (Record → Bool) → List Record → List Record
+kept _ [] = []
+kept test (one ∷ others) = if test one then one ∷ kept test others else kept test others
+
+abbrev pub first : (Record → Bool) → List Record → Option Record
+first _ [] = none
+first test (one ∷ others) = if test one then some one else first test others
+
+abbrev pub any : (Record → Bool) → List Record → Bool
+any _ [] = false
+any test (one ∷ others) = test one || any test others
+
+abbrev pub belongs : (zone owner : List ℕ) (kind : ℕ) → Record → Bool
+belongs zone owner kind it = is_about kind it && is_same it.owner owner && counts zone it
+
+unfoldable pub about : List Record → (zone owner : List ℕ) (kind : ℕ) → List Record
+about records zone owner kind = kept (belongs zone owner kind) records
+
+-- NSEC (47) and NSEC3 (50) with their signatures.
+abbrev pub proves : (zone : List ℕ) → Record → Bool
+proves zone it = (is_about 47 it || is_about 50 it) && counts zone it
+
+unfoldable pub proofs : List Record → (zone : List ℕ) → List Record
+proofs records zone = kept (proves zone) records
+
+abbrev pub is_above : (one name : List ℕ) → Bool
+is_above one name = is_within name one && not (is_same name one)
+
+-- R5: a DNAME record (39) above the name.
+abbrev pub moves : (zone name : List ℕ) → Record → Bool
+moves zone name it = it.kind == 39 && is_above it.owner name && counts zone it
+
+unfoldable pub dname_above : List Record → (zone name : List ℕ) → Option Record
+dname_above records zone name = first (moves zone name) records
+
+-- The SOA record (6) of a zone that has the name.
+abbrev pub starts : (zone name : List ℕ) → Record → Bool
+starts zone name it = it.kind == 6 && is_within name it.owner && counts zone it
+
+unfoldable pub start : List Record → (zone name : List ℕ) → List Record
+start records zone name =
+    elim (first (starts zone name) records) [ none ↦ [] | some it ↦ about records zone it.owner 6 ]
+
+unfoldable pub has_start : List Record → (zone name : List ℕ) → Bool
+has_start records zone name = any (starts zone name) records
+
+-- R3: an NS record (2) of a zone below this one, at or above the name. The DS records (43) of a zone belong to its
+-- parent, so for those it has to be above the name.
+abbrev pub cuts : (zone name : List ℕ) (kind : ℕ) → Record → Bool
+cuts zone name kind it =
+    it.kind == 2 && not (is_same it.owner zone)
+    && (if kind == 43 then is_above it.owner name else is_within name it.owner) && counts zone it
+
+unfoldable pub cut : List Record → (zone name : List ℕ) (kind : ℕ) → Option Record
+cut records zone name kind = first (cuts zone name kind) records
+
+abbrev pub is_of : (kind : ℕ) → Record → Bool
+is_of kind it = it.kind == kind
+
+unfoldable pub has : List Record → (kind : ℕ) → Bool
+has records kind = any (is_of kind) records
+
+-- Where the first CNAME record (5) leads.
+unfoldable pub target : List Record → Option (List ℕ)
+target records = elim (first (is_of 5) records) [ none ↦ none | some it ↦ whole_name it.rdata ]
+
+abbrev pub is_server : (name : List ℕ) → Record → Bool
+is_server name it = it.kind == 2 && is_same it.rdata name
+
+unfoldable pub serves : (servers : List Record) (name : List ℕ) → Bool
+serves servers name = any (is_server name) servers
+
+-- A (1) and AAAA (28) for the first servers.
+abbrev pub is_address : (zone : List ℕ) (servers : List Record) → Record → Bool
+is_address zone servers it = (it.kind == 1 || it.kind == 28) && serves servers it.owner && counts zone it
+
+unfoldable pub addresses : List Record → (zone : List ℕ) (servers : List Record) → List Record
+addresses records zone servers = kept (is_address zone (take 32 servers)) records
+
+-- ---- What the server says
+
+-- An OPT record (41) has the 8 high bits of the code at the start of its TTL (RFC 6891, section 6.1.3).
+unfoldable pub code : Message → ℕ
+code reply = elim (first (is_of 41) reply.additional) [
+  | none ↦ reply.flags % 16
+  | some it ↦ it.ttl / 2 ^ 24 * 16 + reply.flags % 16
+]
+
+abbrev pub Said : Type 0
+Said = reply-Said
+
+-- Without records for the name or an alias. No error is 0, 3 means that the name doesn't exist (RFC 1035, section 4.1.1),
+-- and 6 only goes with a DNAME record (RFC 6672, section 2.2).
+unfoldable pub without_records : (zone name : List ℕ) (kind : ℕ) → Message → Said
+without_records zone name kind reply =
+    let found = proofs reply.authority zone in
+    if code reply == 6 then Failure
+    else if code reply == 3 then MissingName (found ++ start reply.authority zone name)
+    else elim (cut reply.authority zone name kind) [
+      | some below ↦
+          let servers = about reply.authority zone below.owner 2 in
+          Referral below.owner servers (addresses reply.additional zone servers)
+            (found ++ about reply.authority zone below.owner 43)
+      | none ↦
+          if has_start reply.authority zone name
+            then MissingType (found ++ start reply.authority zone name)
+            else Nothing
+    ]
+
+unfoldable pub without_dname : (zone name : List ℕ) (kind : ℕ) → Message → Said
+without_dname zone name kind reply =
+    let found = proofs reply.authority zone in
+    let records = about reply.answers zone name kind in
+    let aliases = about reply.answers zone name 5 in
+    if has records kind then Records records found
+    else elim (target aliases) [
+      | some target ↦ Alias target aliases found
+      | none ↦ without_records zone name kind reply
+    ]
+
+unfoldable pub said : (zone name : List ℕ) (kind : ℕ) → Message → Said
+said zone name kind reply =
+    if not (code reply == 0 || code reply == 3 || code reply == 6) then Failure
+    else elim (dname_above reply.answers zone name) [
+      | none ↦ without_dname zone name kind reply
+      | some above ↦
+          let records = about reply.answers zone above.owner 39 in
+          elim (moved name above.owner above.rdata) [
+            | none ↦ TooLong records (proofs reply.authority zone)
+            | some target ↦ Alias target records (proofs reply.authority zone)
+          ]
+    ]

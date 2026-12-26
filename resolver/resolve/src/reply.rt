@@ -1,0 +1,316 @@
+//! What the reply of a server says. Nothing here is known to be true: that is up to DNSSEC.
+
+use packet::{is_same, is_within, moved, whole_name, Message, Name, Record};
+
+const IN: u16 = 1;
+
+const A: u16 = 1;
+const NS: u16 = 2;
+const CNAME: u16 = 5;
+const SOA: u16 = 6;
+const AAAA: u16 = 28;
+const DNAME: u16 = 39;
+const OPT: u16 = 41;
+const DS: u16 = 43;
+const RRSIG: u16 = 46;
+const NSEC: u16 = 47;
+const NSEC3: u16 = 50;
+
+const NO_ERROR: u32 = 0;
+const NAME_ERROR: u32 = 3;
+const TOO_LONG: u32 = 6;
+
+/// Of so many servers of a zone the addresses are used. A packet could name thousands of both, and each server is
+/// compared with each address.
+const MOST_SERVERS: usize = 32;
+
+/// Whether the message is the reply to a query with this ID for this name and type. Whoever calls this also compares the
+/// addresses and ports.
+pub fn is_reply(id: u16, name: &Name, kind: u16, reply: &Message) -> bool
+    ensures { result ≡ specs.is_reply id name.now kind reply.now }
+{
+    // The highest bit marks a reply, and the next four are the opcode.
+    if reply.id != id || reply.flags / 2048 != 16 || reply.questions.len() != 1 {
+        return false;
+    }
+    let question = &reply.questions[0];
+    question.kind == kind && question.class == IN && is_same(question.owner.bytes(), name.bytes())
+}
+
+/// What a reply says about one name and type. Records come with their signatures. `proofs` has NSEC and NSEC3 records.
+#[derive(Drop)]
+pub enum Said {
+    /// The records that were asked for.
+    Records { records: Vec<Record>, proofs: Vec<Record> },
+    /// The name is an alias of `target`, because of a CNAME record or a DNAME record above it.
+    Alias { target: Name, records: Vec<Record>, proofs: Vec<Record> },
+    /// The DNAME record gives a name that is too long.
+    TooLong { records: Vec<Record>, proofs: Vec<Record> },
+    /// `proofs` also has the SOA record.
+    MissingName { proofs: Vec<Record> },
+    MissingType { proofs: Vec<Record> },
+    /// Others know more. `proofs` also has the DS records of `zone`.
+    Referral { zone: Name, servers: Vec<Record>, addresses: Vec<Record>, proofs: Vec<Record> },
+    /// No error, but no records either, and no SOA record that shows that the server knows this name.
+    Nothing,
+    /// An error of the server.
+    Failure,
+}
+
+/// What a server of `zone` says about a name in that zone. To follow aliases, ask again for the target.
+pub fn said(zone: &Name, name: &Name, kind: u16, reply: &Message) -> Said
+    ensures { result ≡ specs.said zone.now name.now kind reply.now }
+{
+    let code = code(reply);
+    if code != NO_ERROR && code != NAME_ERROR && code != TOO_LONG {
+        return Said::Failure;
+    }
+    let mut proofs = Vec::new();
+    add_proofs(&reply.authority, zone, &mut proofs);
+    // The server adds its own version of the alias to a DNAME record, so that record goes first.
+    if let Some(above) = dname_above(&reply.answers, zone, name) {
+        let mut records = Vec::new();
+        add_about(&reply.answers, zone, &above.owner, DNAME, &mut records);
+        return match moved(name.bytes(), above.owner.bytes(), &above.rdata) {
+            Some(target) => Said::Alias { target, records, proofs },
+            None => Said::TooLong { records, proofs },
+        };
+    }
+    let mut records = Vec::new();
+    add_about(&reply.answers, zone, name, kind, &mut records);
+    if has(&records, kind) {
+        return Said::Records { records, proofs };
+    }
+    let mut records = Vec::new();
+    add_about(&reply.answers, zone, name, CNAME, &mut records);
+    if let Some(target) = target(&records) {
+        return Said::Alias { target, records, proofs };
+    }
+    if code == TOO_LONG {
+        return Said::Failure;
+    }
+    if code == NAME_ERROR {
+        add_start(&reply.authority, zone, name, &mut proofs);
+        return Said::MissingName { proofs };
+    }
+    if let Some(below) = cut(&reply.authority, zone, name, kind) {
+        let mut servers = Vec::new();
+        add_about(&reply.authority, zone, &below.owner, NS, &mut servers);
+        let addresses = addresses(&reply.additional, zone, &servers);
+        add_about(&reply.authority, zone, &below.owner, DS, &mut proofs);
+        return Said::Referral { zone: below.owner.copy(), servers, addresses, proofs };
+    }
+    if !add_start(&reply.authority, zone, name, &mut proofs) {
+        return Said::Nothing;
+    }
+    Said::MissingType { proofs }
+}
+
+/// The error code, of which an OPT record has the high bits (RFC 6891, section 6.1.3).
+pub fn code(reply: &Message) -> u32
+    ensures { result ≡ specs.code reply.now }
+{
+    let low = reply.flags as u32 % 16;
+    for record in &reply.additional {
+        if record.kind == OPT {
+            return record.ttl / 0x100_0000 * 16 + low;
+        }
+    }
+    low
+}
+
+/// Records of another class or from outside the zone don't count.
+fn counts(record: &Record, zone: &Name) -> bool
+    ensures { result ≡ specs.counts zone.now record.now }
+{
+    record.class == IN && is_within(record.owner.bytes(), zone.bytes())
+}
+
+/// Whether the record has this type, or is a signature of that type.
+fn is_about(record: &Record, kind: u16) -> bool
+    ensures { result ≡ specs.is_about kind record.now }
+{
+    record.kind == kind || record.kind == RRSIG && covered(&record.rdata) == kind
+}
+
+/// The type that a signature covers.
+fn covered(rdata: &[u8]) -> u16
+    ensures { result ≡ specs.covered rdata.now }
+{
+    if rdata.len() < 2 {
+        return 0;
+    }
+    u16::from_be_bytes([rdata[0], rdata[1]])
+}
+
+fn belongs(record: &Record, zone: &Name, owner: &Name, kind: u16) -> bool
+    ensures { result ≡ specs.belongs zone.now owner.now kind record.now }
+{
+    is_about(record, kind) && is_same(record.owner.bytes(), owner.bytes()) && counts(record, zone)
+}
+
+fn add_about(records: &[Record], zone: &Name, owner: &Name, kind: u16, out: &mut Vec<Record>)
+    ensures { out.new ≡ out.old ++ specs.about records.now zone.now owner.now kind }
+{
+    for record in records {
+        if belongs(record, zone, owner, kind) {
+            out.push(record.copy());
+        }
+    }
+}
+
+fn proves(record: &Record, zone: &Name) -> bool
+    ensures { result ≡ specs.proves zone.now record.now }
+{
+    (is_about(record, NSEC) || is_about(record, NSEC3)) && counts(record, zone)
+}
+
+fn add_proofs(records: &[Record], zone: &Name, out: &mut Vec<Record>)
+    ensures { out.new ≡ out.old ++ specs.proofs records.now zone.now }
+{
+    for record in records {
+        if proves(record, zone) {
+            out.push(record.copy());
+        }
+    }
+}
+
+/// An SOA record of a zone that has the name.
+fn starts(record: &Record, zone: &Name, name: &Name) -> bool
+    ensures { result ≡ specs.starts zone.now name.now record.now }
+{
+    record.kind == SOA && is_within(name.bytes(), record.owner.bytes()) && counts(record, zone)
+}
+
+/// Tells whether there is an SOA record.
+fn add_start(records: &[Record], zone: &Name, name: &Name, out: &mut Vec<Record>) -> bool
+    ensures adds { out.new ≡ out.old ++ specs.start records.now zone.now name.now }
+    ensures tells { result ≡ specs.has_start records.now zone.now name.now }
+{
+    for record in records {
+        if starts(record, zone, name) {
+            add_about(records, zone, &record.owner, SOA, out);
+            return true;
+        }
+    }
+    false
+}
+
+fn is_above(one: &Name, name: &Name) -> bool
+    ensures { result ≡ specs.is_above one.now name.now }
+{
+    is_within(name.bytes(), one.bytes()) && !is_same(name.bytes(), one.bytes())
+}
+
+fn moves(record: &Record, zone: &Name, name: &Name) -> bool
+    ensures { result ≡ specs.moves zone.now name.now record.now }
+{
+    record.kind == DNAME && is_above(&record.owner, name) && counts(record, zone)
+}
+
+/// A DNAME record above the name.
+fn dname_above<'a>(records: &'a [Record], zone: &Name, name: &Name) -> Option<&'a Record>
+    ensures {
+        elim result [
+            | None ↦ specs.dname_above records.now zone.now name.now ≡ None
+            | Some it ↦ specs.dname_above records.now zone.now name.now ≡ Some it.now
+        ]
+    }
+{
+    for record in records {
+        if moves(record, zone, name) {
+            return Some(record);
+        }
+    }
+    None
+}
+
+/// The DS records of a zone belong to its parent, so for those the cut has to be above the name.
+fn cuts(record: &Record, zone: &Name, name: &Name, kind: u16) -> bool
+    ensures { result ≡ specs.cuts zone.now name.now kind record.now }
+{
+    let has_name = if kind == DS {
+        is_above(&record.owner, name)
+    } else {
+        is_within(name.bytes(), record.owner.bytes())
+    };
+    record.kind == NS && !is_same(record.owner.bytes(), zone.bytes()) && has_name && counts(record, zone)
+}
+
+/// An NS record of a zone below this one that has the name.
+fn cut<'a>(records: &'a [Record], zone: &Name, name: &Name, kind: u16) -> Option<&'a Record>
+    ensures {
+        elim result [
+            | None ↦ specs.cut records.now zone.now name.now kind ≡ None
+            | Some it ↦ specs.cut records.now zone.now name.now kind ≡ Some it.now
+        ]
+    }
+{
+    for record in records {
+        if cuts(record, zone, name, kind) {
+            return Some(record);
+        }
+    }
+    None
+}
+
+/// Whether one of the records has this type itself.
+fn has(records: &[Record], kind: u16) -> bool
+    ensures { result ≡ specs.has records.now kind }
+{
+    for record in records {
+        if record.kind == kind {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where the first CNAME record leads.
+fn target(records: &[Record]) -> Option<Name>
+    ensures { result ≡ specs.target records.now }
+{
+    for record in records {
+        if record.kind == CNAME {
+            return whole_name(&record.rdata);
+        }
+    }
+    None
+}
+
+fn is_server(record: &Record, name: &Name) -> bool
+    ensures { result ≡ specs.is_server name.now record.now }
+{
+    record.kind == NS && is_same(&record.rdata, name.bytes())
+}
+
+fn serves(servers: &[Record], name: &Name) -> bool
+    ensures { result ≡ specs.serves servers.now name.now }
+{
+    for server in servers {
+        if is_server(server, name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_address(record: &Record, zone: &Name, servers: &[Record]) -> bool
+    ensures { result ≡ specs.is_address zone.now servers.now record.now }
+{
+    (record.kind == A || record.kind == AAAA) && serves(servers, &record.owner) && counts(record, zone)
+}
+
+/// The addresses that come with a referral, for the servers that it names.
+fn addresses(records: &[Record], zone: &Name, servers: &[Record]) -> Vec<Record>
+    ensures { result ≡ specs.addresses records.now zone.now servers.now }
+{
+    let servers = &servers[..servers.len().min(MOST_SERVERS)];
+    let mut out = Vec::new();
+    for record in records {
+        if is_address(record, zone, servers) {
+            out.push(record.copy());
+        }
+    }
+    out
+}

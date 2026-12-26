@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "resolve",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//packet",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,46 @@
+-- R10: names that never cause a query.
+
+from Prim.Native.Nat use ℕ
+from Rattle.packet.specs.Names use written
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.packet.specs.Tree use is_within
+from Rattle.resolve.types use Loopback, Missing, special-Special as Special
+from std.Bool use Bool, false, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub localhost : List ℕ
+localhost = written [ [ b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't' ] ]
+
+-- The zone with the names of an IPv4 network, whose first numbers stand in it last (RFC 1035, section 3.5).
+abbrev pub reverse : (labels : List (List ℕ)) → List ℕ
+reverse labels =
+    written (labels ++ [ [ b'i', b'n', b'-', b'a', b'd', b'd', b'r' ], [ b'a', b'r', b'p', b'a' ] ])
+
+-- 16 to 31
+abbrev pub second_numbers : List (List ℕ)
+second_numbers = [
+  [ b'1', b'6' ], [ b'1', b'7' ], [ b'1', b'8' ], [ b'1', b'9' ], [ b'2', b'0' ], [ b'2', b'1' ], [ b'2', b'2' ],
+  [ b'2', b'3' ], [ b'2', b'4' ], [ b'2', b'5' ], [ b'2', b'6' ], [ b'2', b'7' ], [ b'2', b'8' ], [ b'2', b'9' ],
+  [ b'3', b'0' ], [ b'3', b'1' ]
+]
+
+abbrev pub missing_zones : List (List ℕ)
+missing_zones =
+    [
+      written [ [ b'i', b'n', b'v', b'a', b'l', b'i', b'd' ] ],
+      written [ [ b'o', b'n', b'i', b'o', b'n' ] ],
+      reverse [ [ b'1', b'0' ] ]
+    ]
+    ++ map (λ second. reverse [ second, [ b'1', b'7', b'2' ] ]) second_numbers
+    ++ [ reverse [ [ b'1', b'6', b'8' ], [ b'1', b'9', b'2' ] ] ]
+
+abbrev pub is_within_any : (name : List ℕ) → List (List ℕ) → Bool
+is_within_any _ [] = false
+is_within_any name (zone ∷ others) = is_within name zone || is_within_any name others
+
+unfoldable pub special : (name : List ℕ) → Option Special
+special name =
+    if is_within name localhost then some Loopback
+    else if is_within_any name missing_zones then some Missing
+    else none

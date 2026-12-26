@@ -12,6 +12,9 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `storetest` | Go program that tests that memory |
 | `cacheshow` | Runs steps on the whole cache, for the next one |
 | `cachetest` | Go program that tests the rules |
+| `resolve` | Finds answers by asking name servers. So far it understands replies, addresses and special names |
+| `replyshow` | Prints what `resolve` makes of those, for the next one |
+| `replytest` | Go program that tests `resolve` |
 
 ## Packets
 
@@ -80,6 +83,33 @@ All of it ends without a panic, and the proofs have no axioms.
 
 **Tested:** `storetest` compares random steps on stores of many sizes with a plain list, and tries the longest keys and long values. With `-speed`, it measures a store of 16 MB with 40-byte values: about 10 µs for adding one entry and 1 µs for finding one, on the computer where it was written.
 
+## Resolving
+
+This part isn't finished: nothing sends queries yet. `said` tells what a reply says about a name: records, an alias, a referral, that the name or type is missing, or nothing useful. `is_reply` compares a reply with its query, `may_ask` judges an address, and `special` a name.
+
+**Proven:** these functions do exactly what [`specs`](resolve/specs) define, end without a panic, and use no axioms. [`Rules.antt`](resolve/proofs/Rules.antt) derives from those contracts:
+
+- **R1:** ID, name, type and class match, and the packet is marked as a reply to an ordinary query, with exactly one question.
+- **R2, R4:** every record that `said` gives was in the reply, has class IN, and is at or below the zone. Records given as an answer have the name and type that were asked, or are signatures of that type.
+- **R3:** a referral leads to a zone below the current one, at or above the name. For DS records it is above the name.
+- **R5:** if a DNAME record above the name counts, only that decides where the alias leads.
+- **R6:** if `may_ask` allows an address, it is a root server, or it is on no list of forbidden addresses. `::ffff:a.b.c.d` is the same address as `a.b.c.d`.
+- **R10:** `special` recognises every name at or below `localhost`, `invalid`, `onion`, or a reverse zone of a private IPv4 network (RFC 6303, section 4.1).
+
+**Not proven:** the addresses and ports of R1, and everything about sending: R7 to R9, and that nobody forgets to call these functions. That comes with the rest of this part.
+
+**Tested:** `replytest` compares random replies with a model in Go that was written from the rules, and has cases with fixed results for each rule above, among them both ends of every range of addresses. With `-speed`, it measures a reply with 1,300 servers and as many addresses: about 0.6 ms, on the computer where it was written.
+
+**Choices that the rules leave open.** The owner hasn't approved them yet:
+
+- **Of a referral, only the first 32 servers get the addresses that came with it.** A packet could name over 1,000 servers and as many addresses, and each pair has to be compared.
+- **A DNAME record above the name goes before anything else in the reply,** also before records of the name itself. Of several, the first one counts.
+- **An alias counts even if the error code says that the name is missing,** because that code is about the end of the chain (RFC 6604, section 3).
+- **Answers count without the AA flag.** Some servers don't set it, and DNSSEC vouches for the data.
+- **A referral without error goes before an SOA record,** if a reply has both.
+- **For DS records, a referral to the name itself doesn't count,** because the parent knows them (RFC 4035, section 3.1.4.1).
+- **Only codes 0, 3 and 6 are read further.** Any other code, with its high bits from the OPT record, is a failure of the server.
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
@@ -90,4 +120,5 @@ bazel build //...                # proves
 go run ./packettest bazel-bin/show/show
 go run ./storetest bazel-bin/storeshow/storeshow
 go run ./cachetest bazel-bin/cacheshow/cacheshow
+go run ./replytest bazel-bin/replyshow/replyshow
 ```

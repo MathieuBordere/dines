@@ -1,0 +1,51 @@
+//! Names that never cause a query.
+
+use packet::is_within;
+
+const LOCALHOST: &[u8] = b"\x09localhost\x00";
+
+/// `invalid`, `onion`, and the reverse zones of 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16.
+const MISSING: [&[u8]; 20] = [
+    b"\x07invalid\x00",
+    b"\x05onion\x00",
+    b"\x0210\x07in-addr\x04arpa\x00",
+    b"\x0216\x03172\x07in-addr\x04arpa\x00",
+    b"\x0217\x03172\x07in-addr\x04arpa\x00",
+    b"\x0218\x03172\x07in-addr\x04arpa\x00",
+    b"\x0219\x03172\x07in-addr\x04arpa\x00",
+    b"\x0220\x03172\x07in-addr\x04arpa\x00",
+    b"\x0221\x03172\x07in-addr\x04arpa\x00",
+    b"\x0222\x03172\x07in-addr\x04arpa\x00",
+    b"\x0223\x03172\x07in-addr\x04arpa\x00",
+    b"\x0224\x03172\x07in-addr\x04arpa\x00",
+    b"\x0225\x03172\x07in-addr\x04arpa\x00",
+    b"\x0226\x03172\x07in-addr\x04arpa\x00",
+    b"\x0227\x03172\x07in-addr\x04arpa\x00",
+    b"\x0228\x03172\x07in-addr\x04arpa\x00",
+    b"\x0229\x03172\x07in-addr\x04arpa\x00",
+    b"\x0230\x03172\x07in-addr\x04arpa\x00",
+    b"\x0231\x03172\x07in-addr\x04arpa\x00",
+    b"\x03168\x03192\x07in-addr\x04arpa\x00",
+];
+
+#[derive(Clone, Copy)]
+pub enum Special {
+    /// The computer itself.
+    Loopback,
+    /// Doesn't exist.
+    Missing,
+}
+
+pub fn special(name: &[u8]) -> Option<Special>
+    ensures { result ≡ specs.special name.now }
+{
+    if is_within(name, LOCALHOST) {
+        return Some(Special::Loopback);
+    }
+    for zone in &MISSING {
+        if is_within(name, zone) {
+            return Some(Special::Missing);
+        }
+    }
+    None
+}

@@ -1,0 +1,99 @@
+//! The addresses of name servers, and which of them may be asked.
+
+const MAPPED: u128 = 0xffff_0000_0000;
+
+/// An IPv4 address is kept as the IPv6 address that stands for it, `::ffff:a.b.c.d`. So it doesn't matter how it was
+/// written.
+#[derive(Clone, Copy)]
+pub struct Address {
+    pub number: u128,
+}
+
+impl Address {
+    /// An address of 4 or 16 bytes, as in the records A and AAAA.
+    pub fn new(bytes: &[u8]) -> Option<Address>
+        ensures { result ≡ specs.address bytes.now }
+    {
+        if bytes.len() == 4 {
+            let four = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            return Some(Address { number: MAPPED + four as u128 });
+        }
+        if bytes.len() == 16 {
+            let mut all = [0; 16];
+            all.copy_from_slice(bytes);
+            return Some(Address { number: u128::from_be_bytes(all) });
+        }
+        None
+    }
+
+    pub fn is_four(self) -> bool
+        ensures { result ≡ specs.is_four self }
+    {
+        self.is_in(MAPPED, 96)
+    }
+
+    /// Whether the first `bits` bits are those of `start`.
+    fn is_in(self, start: u128, bits: u32) -> bool
+        requires { (1 ≤ bits) × (bits ≤ 128) }
+        ensures { result ≡ specs.is_in self (start, bits) }
+    {
+        self.number >> (128 - bits) == start >> (128 - bits)
+    }
+}
+
+/// Which addresses the configuration lets us ask.
+#[derive(Drop)]
+pub struct Reach {
+    /// Those of the setting `root-server`.
+    pub roots: Vec<Address>,
+    /// `allow-private-servers`
+    pub private: bool,
+    /// `ipv4`
+    pub four: bool,
+    /// `ipv6`
+    pub six: bool,
+}
+
+impl Reach {
+    pub fn may_ask(&self, address: Address) -> bool
+        ensures { result ≡ specs.may_ask self.now address }
+    {
+        let version = if address.is_four() { self.four } else { self.six };
+        version && (self.is_root(address) || !(is_unusable(address) || !self.private && is_private(address)))
+    }
+
+    fn is_root(&self, address: Address) -> bool
+        ensures { result ≡ specs.is_one_of address self.now.roots }
+    {
+        for root in &self.roots {
+            if root.number == address.number {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Addresses that no name server on the internet can have.
+fn is_unusable(address: Address) -> bool
+    ensures { result ≡ specs.is_in_any address specs.unusable }
+{
+    address.is_in(MAPPED, 104) // 0.0.0.0/8
+        || address.is_in(MAPPED + 0x7f00_0000, 104) // 127.0.0.0/8
+        || address.is_in(MAPPED + 0xa9fe_0000, 112) // 169.254.0.0/16
+        || address.is_in(MAPPED + 0xe000_0000, 99) // 224.0.0.0/3
+        || address.is_in(0, 128) // ::
+        || address.is_in(1, 128) // ::1
+        || address.is_in(0xfe80 << 112, 10) // fe80::/10
+        || address.is_in(0xff00 << 112, 8) // ff00::/8
+}
+
+fn is_private(address: Address) -> bool
+    ensures { result ≡ specs.is_in_any address specs.private }
+{
+    address.is_in(MAPPED + 0x0a00_0000, 104) // 10.0.0.0/8
+        || address.is_in(MAPPED + 0xac10_0000, 108) // 172.16.0.0/12
+        || address.is_in(MAPPED + 0xc0a8_0000, 112) // 192.168.0.0/16
+        || address.is_in(MAPPED + 0x6440_0000, 106) // 100.64.0.0/10
+        || address.is_in(0xfc00 << 112, 7) // fc00::/7
+}
