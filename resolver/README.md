@@ -100,12 +100,12 @@ This part isn't finished: nothing sends queries yet. `said` tells what a reply s
 
 **Tested:** `replytest` compares random replies with a model in Go that was written from the rules, and has cases with fixed results for each rule above, among them both ends of every range of addresses. With `-speed`, it measures a reply with 1,300 servers and as many addresses: about 0.6 ms, on the computer where it was written.
 
-**Choices that the rules leave open.** The owner hasn't approved them yet:
+**Choices that the rules leave open.** The owner approved them on 26 December 2026:
 
 - **Of a referral, only the first 32 servers get the addresses that came with it.** A packet could name over 1,000 servers and as many addresses, and each pair has to be compared.
 - **A DNAME record above the name goes before anything else in the reply,** also before records of the name itself. Of several, the first one counts.
 - **An alias counts even if the error code says that the name is missing,** because that code is about the end of the chain (RFC 6604, section 3). Other records contradict an error, and don't count then.
-- **Answers count without the AA flag.** Some servers don't set it, and DNSSEC vouches for the data.
+- **Answers count without the AA flag.** Some servers don't set it. DNSSEC vouches for the data of signed zones. For other zones, it is as trustworthy as the server that was asked.
 - **A referral without error goes before an SOA record,** if a reply has both.
 - **For DS records, a referral to the name itself doesn't count,** because the parent knows them (RFC 4035, section 3.1.4.1).
 - **Only codes 0, 3 and 6 are read further.** Any other code, with its high bits from the OPT record, is a failure of the server.
