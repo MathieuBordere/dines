@@ -1,30 +1,31 @@
 # Design: the theorem about the whole program
 
-Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below.
+Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below. **The theorem is proven** up to the sockets: [`Promises.antt`](../resolver/serve/specs/Promises.antt) states it, and [`Runs.antt`](../resolver/serve/specs/Runs.antt) says what a run is. The second theorem, about `main`, isn't started.
 
-Each part is proven, but nothing says yet that the parts fit together. For example, `serve` proves that a reply is what `lookup` found, and `lookup` that each question ends in time. That each *client* gets a reply in time follows from neither alone.
+That each part is proven doesn't say that they fit together. For example, `serve` proves that a reply is what `lookup` found, and `lookup` that each question ends in time. That each *client* gets a reply in time follows from neither alone.
 
-## What it will say
+## What it says
 
 Take any configuration that `config::read` accepts, and any finite series of events: packets, pieces of streams, connections that open or break, and timers. They may hold anything, come in any order, and come from an attacker. Then:
 
 1. **Who gets a reply.** Each reply belongs to one question that came earlier, and goes to where that came from: the same address over UDP, the same connection over TCP. That address is in an `allow` network, and the question wasn't marked as a reply. No question gets two replies. (N1, N2)
 2. **What is in it.** The ID and question of the client, and what was found for exactly that name and type, or one of the errors of A2 in [`serve`'s design](../resolver/serve/DESIGN.md). (D17, R8)
-3. **What the labels mean.** With the AD flag, there is a complete chain of valid signatures from a trust anchor in the settings to the data. If the client didn't set the CD flag, what it gets is secure, or insecure for a reason of D11, or a local name such as `localhost`. Bogus data only gives SERVFAIL. Each check went by the calendar time of an event of this run. One question costs at most 60 signature checks. (C11, D1 to D14, D16)
-4. **When it comes.** Each question that was accepted has its reply within 13 seconds, unless its connection is gone or the reply fits in no packet. This holds if `next` is called until it has nothing left, at the times that `next_timer` gives. Over TCP, the time starts when `next` takes the question: a connection with 64 open questions, or over 64 KB that the client didn't take yet, has to wait. (R8)
+3. **What the labels mean.** With the AD flag, there is a complete chain of valid signatures from a trust anchor in the settings to the data. If the client didn't set the CD flag, what it gets is secure, or insecure for a reason of D11, or a local name such as `localhost`. Bogus data only gives SERVFAIL. Each check went by the calendar time of an event of this run. A question starts with 60 signature checks and never gets more. (C11, D1 to D14, D16)
+4. **When it comes.** Each question that was accepted has its reply within 13 seconds, unless its connection is gone. This holds if `next` is called until it has nothing left, at the times that `next_timer` gives. Over TCP, the time starts when `next` takes the question: a connection with 64 open questions, or over 64 KB that the client didn't take yet, has to wait. (R8)
 5. **What goes out.** Queries only go to addresses that may be asked, never about a special name, at most 150 for one question and the same one at most 3 times over UDP and 3 times over TCP, and with an ID from the random number of their event. Over UDP, a packet that doesn't fit an open query changes no question and nothing in the cache, and sends nothing. (R1, R6, R9, R10, N3)
 6. **Limits.** At most 500 questions, 4,000 clients that wait for them and 150 connections are open, and the cache's memory stays within `cache-bytes`, without what the allocator adds. (N4, C7)
-7. **Reports.** Unknown root keys, and a root whose keys fit no anchor, are only reported if a check found that. After a report, the next check with one starts a day later, or after the calendar went back by more than a day. (O2, O3)
+7. **Reports.** Unknown root keys, and a root whose keys fit no anchor, are only reported if a check found that. After a report, the next check starts at least a day later, or after the calendar went back by more than a day. (O2, O3)
 
 ## How it is stated
 
 - `Step` says what one event may do to a `Server`: state before, event, state after, actions. One function, `Server::step`, takes any event and promises its `Step`, so the event in the theorem is the one that the code got.
 - `Run` is a chain of steps from `Server::new`, with all events and actions so far.
-- The theorem says of every `Run` that the seven points hold for its events and actions. The aim is one file of about 200 lines that says what is promised, on top of the formal rules that the parts have already.
+- The theorem says of every `Run` that the seven points hold for its events and actions. It takes 300 lines to say what is promised, on top of the formal rules that the parts have already.
+- `Happens` is any property of calendar times that holds at each event with a question. With "was the time of an event of this run", the theorem says that each signature was checked at such a time.
 
-It will be an ordinary theorem, checked like all others, without axioms.
+It is an ordinary theorem, checked like all others, without axioms.
 
-## What has to change first
+## What had to change first
 
 | Gap | Change |
 |---|---|
@@ -59,7 +60,9 @@ So a second theorem could be about `main` itself: *after every system call of th
 - **Linux and the hardware** do what those models say.
 - **Without the second theorem, also the loop:** it passes on each packet with its true sender and the time of the clocks, takes new random numbers from the kernel, gives each query its own socket and a random port, sends what `Server` returns to where it says, and calls `next` in time.
 
-## What it won't say
+## What it doesn't say
+
+The [main README](../README.md#what-isnt-proven) has the whole list, with why and whether tests cover it. The main points:
 
 - That an existing answer is found, that valid data is never called bogus, or that an answer that fits is sent whole. SERVFAIL, or the flag to ask again over TCP, is always allowed.
 - That an insecure answer is what its zone has. Nobody can know that.
@@ -79,7 +82,13 @@ So a second theorem could be about `main` itself: *after every system call of th
 - **T5.** D16's single budget is part of the theorem.
 - **T6.** The second theorem, about `main`, comes after the first, and in two stages. First: no panics, all of UDP, and no connection to a server that may not be asked. Then the owner decides about what goes over TCP connections, which is much harder. I recommend the first stage, because the loop is the largest part of our own code that is only tested, and a mistake there breaks points 1 to 5.
 - **T7.** If a point turns out to be false or unprovable, work on it stops and the owner decides. It isn't weakened quietly.
-- **T8.** Afterwards, one list in the main README says all that isn't proven, for the whole program: each item with why, and whether a test covers it. The lists of the parts agree with it.
+- **T8.** Afterwards, [one list in the main README](../README.md#what-isnt-proven) says all that isn't proven, for the whole program: each item with why, and whether a test covers it. The lists of the parts agree with it.
+
+**Changed while proving it**, and not approved yet:
+
+- **Point 7** said "the next check *with a report* starts a day later". That is false in one corner: a report, a check without a result a day later, then the calendar goes back by a few hours, then a check with a report. Now the point is about the next check of any kind, which is what the program ensures.
+- **Point 3** said "one question costs at most 60 checks". The theorem sees the budget and that it never grows, not each check.
+- **Point 4** had an exception for replies that fit in no packet. There are none.
 
 ## Effort
 

@@ -1,0 +1,145 @@
+-- R8: nobody waits longer than the question that will answer them, and that one started before they asked.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.lookup.specs.Tables use Asks, GoesOn, Joins, Moves, Starts, View, people, views
+from Rattle.lookup.types use
+    query-Query as Query, question-Finished as Finished, question-Moment as Moment, question-Turn as Turn
+from Rattle.resolve.types use address-Reach as Reach
+from Rattle.serve.crate.proofs.Runs.Answering use Open, clients
+from Rattle.serve.crate.proofs.Runs.Permutations use
+    all_append, all_cons, all_first, all_left, all_moved, all_others, all_right, all_weaker, none_at_all
+from Rattle.serve.specs.Promises use All, InOrder, moment_of, time_of
+from Rattle.serve.specs.Runs use
+    Entry, Happening, History, arrived, broke, came, checked, connected, other, read, rested, took, woke, wrote
+from Rattle.trust.types use path-Found as Found
+from std.Bool use Bool
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, subst, sym, ◌≡◌
+
+-- Whoever has this number asked at this time or later.
+abbrev pub AskedAfter : (started : ℕ) → List Open → (number : ℕ) → Type 0
+AskedAfter started live number = All (λ it. it.number ≡ number → started ≤ it.question.since) live
+
+abbrev pub IsEarly : List Open → (time : ℕ) → View → Type 0
+IsEarly live time one = (one.asked.started ≤ time) × All (AskedAfter one.asked.started live) one.asked.clients
+
+abbrev pub Timely : List View → List Open → (time : ℕ) → Type 0
+Timely views live time = All (IsEarly live time) views
+
+pub later_too : {views : List View} {live : List Open} {time later : ℕ} → time ≤ later → Timely views live time
+    → Timely views live later
+later_too larger = all_weaker (λ _ is. (omega (is.0, larger), is.1))
+
+pub fewer_too : {views : List View} {live gone after : List Open} {time : ℕ} → Permᴰ live (gone ++ after)
+    → Timely views live time → Timely views after time
+fewer_too {gone = gone} moves =
+    all_weaker (λ _ is. (is.0, all_weaker (λ _ all. all_right _ gone (all_moved _ moves all)) is.1))
+
+-- Whoever comes new has a number that nobody had.
+pub one_more_waits : {views : List View} {live : List Open} {time : ℕ} (new : Open)
+    → All (λ n. n < new.number) (people views) → Timely views live time → Timely views (live ++ [ new ]) time
+unfolding people
+one_more_waits {views = []} _ _ _ = none_at_all
+one_more_waits {views = first ∷ others} {live} {time} new below all =
+    all_cons (IsEarly (live ++ [ new ]) time)
+      ((all_first (IsEarly live time) all).0,
+        λ n client has. all_append _ live ((all_first (IsEarly live time) all).1 n client has)
+          (all_cons (λ it. it.number ≡ client → first.asked.started ≤ it.question.since) {others = []}
+            (λ same. absurd (omega (all_left _ first.asked.clients below n client has, same))) none_at_all))
+      (one_more_waits new (all_right _ first.asked.clients below) (all_others (IsEarly live time) all))
+
+mod _ {W : Type 0} where
+  goes_early : {one : View} {others after : List View} {reach : Reach} {turn : Turn} {queries : List Query}
+      {finished : List (Finished W)} {live : List Open} {time : ℕ} → GoesOn one others after reach turn queries finished
+      → Timely (one ∷ others) live time → Timely after live time
+  goes_early {live = live} {time} (inl (_, _, back, _, _, _)) all =
+      all_moved (IsEarly live time) (Permᴰ.symm back)
+        (all_cons (IsEarly live time) (all_first (IsEarly live time) all) (all_others (IsEarly live time) all))
+  goes_early {live = live} {time} (inr (_, _, same, _, _)) all = rw same (all_others (IsEarly live time) all)
+
+  pub moves_early : {before after : List View} {reach : Reach} {turn : Turn} {queries : List Query}
+      {finished : List (Finished W)} {live : List Open} {time : ℕ} → Moves before after reach turn queries finished
+      → Timely before live time → Timely after live time
+  moves_early (inl (same, _, _)) all = rw same all
+  moves_early {turn = turn} {live = live} {time} (inr (_, _, taken, goes)) all =
+      goes_early {turn = turn} goes (all_moved (IsEarly live time) taken all)
+
+  -- `client` asks now, and those who wait know that.
+  pub asks_early : {moment : Moment} {client : ℕ} {name : List ℕ} {kind : ℕ} {checking_disabled : Bool} {reach : Reach}
+      {token : ℕ} {before after : List View} {queries : List Query} {finished : List (Finished W)} {live : List Open}
+      → Asks moment client name kind checking_disabled reach token before after queries finished
+      → AskedAfter moment.now live client → Timely before live moment.now → Timely after live moment.now
+  asks_early {moment} {client} {name} {kind} {checking_disabled} {reach} {token} {before} {after} {queries}
+      {live = live}
+      (middle, _, rest, evicts, _, place) is_new all = arrives place
+    where
+      left : Timely middle live moment.now
+      left = elim evicts [
+          | inl parts ↦ rw parts.0 all
+          | inr parts ↦ let (_, _, _, taken, _, _, _, _) = parts in
+              all_others (IsEarly live moment.now) (all_moved (IsEarly live moment.now) taken all)
+        ]
+
+      arrives : ((after ≡ middle) × (queries ≡ [])
+            × (found : Found W) × (rest ≡ [ record { clients = [ client ]; found = found; } ])
+            × (found.name ≡ name) × (found.kind ≡ kind) × (found.checking_disabled ≡ checking_disabled))
+          ⊎ (Joins client name kind checking_disabled middle after × (queries ≡ []) × (rest ≡ []))
+          ⊎ Starts client name kind checking_disabled middle after reach
+          (record { moment = moment; token = token }) queries
+              rest
+          → Timely after live moment.now
+      arrives (inl (same, _, _, _, _, _, _)) = rw same left
+      arrives (inr (inl ((one, others, taken, _, back), _, _))) =
+          let all_there = all_moved (IsEarly live moment.now) taken left in
+          let first = all_first (IsEarly live moment.now) all_there in
+          all_moved (IsEarly live moment.now) (Permᴰ.symm back)
+            (all_cons (IsEarly live moment.now)
+              (first.0, all_append (AskedAfter one.asked.started live) one.asked.clients first.1
+                (all_cons (AskedAfter one.asked.started live) {others = []}
+                  (all_weaker (λ _ new same. omega (first.0, new same)) is_new) none_at_all))
+              (all_others (IsEarly live moment.now) all_there))
+      arrives (inr (inr (asked, only, _, _, _, started, goes))) =
+          goes_early {turn = record { moment = moment; token = token }} goes
+            (all_cons (IsEarly live moment.now)
+              (omega started, subst (All (AskedAfter asked.started live)) (sym only)
+                (all_cons (AskedAfter asked.started live) {others = []}
+                  (all_weaker (λ _ new same. omega (started, new same)) is_new) none_at_all))
+              left)
+
+-- ---- When
+
+-- Before this entry, the clock showed no more.
+pub earlier : (entry : Entry) (history : History) (time : ℕ) → InOrder (entry ∷ history) time
+    → (before : ℕ) × (before ≤ time) × InOrder history before
+unfolding InOrder
+earlier entry history time in_order = elim (time_of entry.what) as (λ last. (elim last as (λ _. Type 0) [
+        | none ↦ InOrder history time
+        | some now ↦ (now ≤ time) × InOrder history now
+      ]) → (before : ℕ) × (before ≤ time) × InOrder history before) [
+    | none ↦ λ all. (time, omega, all)
+    | some now ↦ λ parts. (now, parts.0, parts.1)
+  ] in_order
+
+same_time : {one two : Moment} → some one ≡ some two → some one.now ≡ some two.now
+same_time {one} {two} is = ap (λ (m : Moment). some m.now) {x = one} {y = two} (cc only is)
+
+time_from : (what : Happening) (moment : Moment) → moment_of what ≡ some moment → time_of what ≡ some moment.now
+time_from (came _ _ _) _ is = same_time is
+time_from (took _ _ _) _ is = same_time is
+time_from (checked _) _ is = same_time is
+time_from (woke _) _ is = same_time is
+time_from (arrived _ _ _) _ is = same_time is
+time_from (broke _ _) _ is = same_time is
+time_from (connected _ _ _) _ never = absurd (cc only never)
+time_from (read _ _) _ never = absurd (cc only never)
+time_from (wrote _ _ _) _ never = absurd (cc only never)
+time_from (rested _) _ never = absurd (cc only never)
+time_from other _ never = absurd (cc only never)
+
+pub at_moment : (entry : Entry) (history : History) (time : ℕ) (moment : Moment) → moment_of entry.what ≡ some moment
+    → InOrder (entry ∷ history) time → (moment.now ≤ time) × InOrder history moment.now
+unfolding InOrder
+at_moment entry history time moment is in_order = rw (time_from entry.what moment is) at in_order

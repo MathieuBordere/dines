@@ -1,8 +1,9 @@
 -- Which questions are open, who waits for them, and what an event may change about that.
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cache.specs.Store use Memory
 from Rattle.lookup.specs.Queries use HasAt, Sent
-from Rattle.lookup.specs.Questions use IsOf, IsStrange, Question, Sends, checks_left
+from Rattle.lookup.specs.Questions use IsInTime, IsOf, IsStrange, Question, Sends, checks_left
 from Rattle.lookup.types use
     Ask, At, End, Full, New, query-Origin as Origin, query-Query as Query, question-Asked as Asked,
     question-Finished as Finished, question-Moment as Moment, question-Step as Step, question-Turn as Turn,
@@ -10,6 +11,7 @@ from Rattle.lookup.types use
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌
 from Rattle.packet.specs.Tree use is_same
 from Rattle.resolve.types use address-Reach as Reach
+from Rattle.trust.specs.Entries use Fits
 from Rattle.trust.types use path-Found as Found
 from native.List use length
 from std.Bool use Bool, true
@@ -105,6 +107,13 @@ mod _ {W : Type 0} where
       ((it : Question W) × HasAt questions at it × IsFor it.asked name kind checking_disabled)
       × (length (people (views questions)) < 4000)
   IsPlace questions _ _ _ New = (length questions < 500) × (length (people (views questions)) < 4000)
+
+  -- What is held in memory (N4 and C7), and that no question has a timer after its end.
+  pub record IsWithin (size : ℕ) (questions : List (Question W)) (memory : Memory) : Type 0 where
+    pub few : length questions ≤ 500
+    pub clients : length (people (views questions)) ≤ 4000
+    pub fits : Fits size memory
+    pub timers : (i : ℕ) (one : Question W) → HasAt questions i one → IsInTime one
 
   -- ---- Events
 

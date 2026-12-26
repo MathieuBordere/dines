@@ -147,7 +147,7 @@ Each query has the ID that comes from the random bytes of its event (N3), and on
 - That an existing answer is found, and that the records of an insecure answer are what the zone has.
 - For R7, that a server's reply showed that a name lies in its zone before it sees more of the name.
 - That the cache only gets what `said` gave, and that each socket is closed.
-- What the caller has to do: give each query a new socket with a random port, pass on every event with the right time, call `wake` when `next_timer` says so, and give each client a new number.
+- What the caller has to do: give each query a new socket with a random port, pass on every event with the right time, and call `wake` when `next_timer` says so. `serve` gives each client a new number, which is proven there.
 
 **Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
 
@@ -194,7 +194,7 @@ It rests on the settings that the program started with, and on the calendar time
 **Not proven:**
 
 - That valid data is never called bogus.
-- That a question has only one budget of 60 checks and 300 hashes (D16). That each budget is kept is proven.
+- That a question has only one budget of 60 checks and 300 hashes (D16). It is proven that each budget is kept, and that the one that `lookup` shows for a question never gets more checks.
 - That data ends with the signatures of its zone's keys. It ends with its own signatures, and with those of the proofs that came with it.
 - That signatures in an answer are valid. They are only passed on.
 
@@ -233,19 +233,22 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 
 **Proven:** no event makes it panic, and the functions do what [`specs`](serve/specs) define. [`Rules.antt`](serve/proofs/Rules.antt) derives some of the rules from those contracts. The proofs have no axioms.
 
+`step` takes any event. [`Promises.antt`](serve/specs/Promises.antt) says what holds after every series of events, in seven points, and `keeps_promises` in [`Keeping.antt`](serve/proofs/Runs/Keeping.antt) proves it. [The design](../docs/THEOREM.md) explains them. In short:
+
 - **N1, N2:** a stranger gets no packet and no connection, and changes nothing. Neither does a packet that is marked as a reply, or has under 12 bytes.
-- **Each question gets at most one reply, and it is its own:** it goes to the address or connection that asked, with the ID and question of that client. Its records are what `lookup` found for exactly that question, or it has none.
+- **R8:** each question has one reply or waits for it. When `next` has nothing left to do, nobody waits for 13 seconds or longer.
+- **Each reply is its own:** it goes to the address or connection that asked, with the ID and question of that client. Its records are what `lookup` found for exactly that question, or it has none. Over TCP, what a client got is always the first part of its replies, one after the other.
+- **R6, R9, R10, D16:** each query belongs to a question. The queries of one question stay within the limits together, and so do its signature checks.
 - **D13:** the AD flag is only set if the answer is secure, the client asked for it, and it didn't set the CD flag.
 - **D17 and A2:** `lookup` only gets questions with one name, class IN, the RD flag and a type that a record can have.
 - **A4, A5:** without the DO flag nobody gets signatures or proofs that they didn't ask for, and no reply is longer than the client accepts.
 - **Numbers never repeat:** no connection, client or query gets a number from 2^62 on, so none is ever used twice. A client gets SERVFAIL if they run out.
 - **N4:** there are at most 150 connections and 4,001 clients that wait. A connection has at most 64 open questions, 64 KB that nobody looked at yet, and 256 KB of replies that wait. If there is no place for a new connection, the one that has rested longest gives way. `sweep` closes exactly the connections whose time is over (A8).
-- **O2, O3:** a report is only about a key that O2 describes, or keys that O3 describes, and none is left out.
+- **O2, O3:** a report is only about a key that O2 describes, or keys that O3 describes, and none is left out. After a report, the next check begins at least a day later, or after the calendar went back by more than a day.
 
 **Not proven:**
 
-- That a question gets a reply at all: this depends on `lookup`, on servers, and on calls of `next`.
-- That two reports are a day apart. The contracts say when a check may begin, but no theorem follows them over several events yet.
+- That `next` is called in time, on which the 13 seconds depend.
 - That every connection gets its turn, and that the first check begins soon.
 - That a client gets the records whenever they fit. The contract also allows an empty reply with the TC flag, or SERVFAIL over TCP.
 - That the root itself sent the keys that a report about O3 is about. It is proven that the cache holds them as failed.
@@ -258,7 +261,7 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 
 **Proven:** it has no undefined behaviour, and it calls the other crates as their contracts ask. All data is judged by the validation settings of the configuration.
 
-**Not proven, only tested:** that it passes on events and packets correctly. Mistakes here could send a packet to the wrong client, for example, although `serve` says where it goes. It may also panic, which ends the program. This is why it is small and decides nothing.
+**Not proven, only tested:** that it passes on events and packets correctly. Mistakes here could send a packet to the wrong client, for example, although `serve` says where it goes. It may also panic, which ends the program. This is why it is small and decides nothing. The [main README](../README.md#what-isnt-proven) lists what isn't proven of the whole program.
 
 **Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for replies, connections, open questions and files (A5 to A8, A11), that every connection gets its turn, and the log (A14).
 

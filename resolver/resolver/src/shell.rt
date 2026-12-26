@@ -2,10 +2,10 @@
 
 use crate::inbox::Inbox;
 use crate::log;
-use crate::system::{is_exhausted, random, Epoll, Event, GONE, IN, OUT};
+use crate::system::{is_exhausted, random, Epoll, Event as Ready, GONE, IN, OUT};
 use crate::upstream::Upstream;
 use lookup::Moment;
-use serve::{Actions, Server};
+use serve::{Actions, Event, Outcome, Server};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
@@ -27,8 +27,8 @@ const BUFFER: usize = 65_535;
 /// A connection keeps at most 64 KB that weren't looked at. This always fits beside a part of a question.
 const PIECE: usize = 32_768;
 
-/// The sort of a token for epoll. The number of the connection or query is below it, and they don't get this large
-/// within centuries.
+/// The sort of a token for epoll. The number of the connection or query is below it, because `serve` and `lookup` give
+/// none from here on.
 const CLIENT: u64 = 1 << 62;
 const UPSTREAM: u64 = 2 << 62;
 const NUMBER: u64 = CLIENT - 1;
@@ -131,7 +131,7 @@ impl<W: World> Shell<W> {
             }
             self.hear_datagrams(&mut buffer)?;
             is_busy = self.go_on(&mut buffer)?;
-            self.server.sweep(self.now);
+            self.server.step(Event::Sweep(self.now));
             is_busy |= self.settle() | !self.inbox.is_empty();
             if was_full {
                 // Files may be free again by now.
@@ -163,7 +163,7 @@ impl<W: World> Shell<W> {
 
     #[unconfined]
     #[partial]
-    fn handle(&mut self, event: Event, buffer: &mut [u8]) -> io::Result<()>
+    fn handle(&mut self, event: Ready, buffer: &mut [u8]) -> io::Result<()>
         requires { (now : ℕ) → W-World.happens now }
     {
         if event.token >= UPSTREAM {
@@ -189,8 +189,8 @@ impl<W: World> Shell<W> {
             let Some((from, packet)) = self.inbox.next() else {
                 return Ok(());
             };
-            let actions = self.server.packet(self.moment()?, from, &packet);
-            self.perform(actions)?;
+            let moment = self.moment()?;
+            self.pass_on(Event::Packet(moment, from, &packet))?;
             self.inbox.fill(buffer);
         }
         Ok(())
@@ -211,11 +211,11 @@ impl<W: World> Shell<W> {
                 }
             };
             // Else the stream closes here.
-            if let Some(number) = self.server.connected(self.now, from.ip()) {
+            if let Outcome::Opened(number) = self.server.step(Event::Connected(self.now, from.ip())) {
                 if self.prepare(&stream, number).is_ok() {
                     self.clients.push(Client { number, stream, flags: IN });
                 } else {
-                    self.server.disconnected(number);
+                    self.server.step(Event::Disconnected(number));
                 }
             }
         }
@@ -235,7 +235,7 @@ impl<W: World> Shell<W> {
     #[partial]
     fn hear_client(&mut self, number: u64, flags: u32, buffer: &mut [u8]) {
         if flags & GONE != 0 {
-            self.server.disconnected(number);
+            self.server.step(Event::Disconnected(number));
             return;
         }
         // With a question left, there may be no room for more.
@@ -253,20 +253,26 @@ impl<W: World> Shell<W> {
             return;
         };
         match (&client.stream).read(piece) {
-            Ok(0) => self.server.ended(number),
+            Ok(0) => {
+                self.server.step(Event::Ended(number));
+            }
             Ok(count) => {
                 if let Some(data) = piece.get(..count) {
-                    self.server.heard(number, data);
+                    self.server.step(Event::Heard(number, data));
                 }
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {}
-            Err(_) => self.server.disconnected(number),
+            Err(_) => {
+                self.server.step(Event::Disconnected(number));
+            }
         }
     }
 
     #[unconfined]
     #[partial]
-    fn hear_server(&mut self, token: u64, buffer: &mut [u8]) -> io::Result<()> {
+    fn hear_server(&mut self, token: u64, buffer: &mut [u8]) -> io::Result<()>
+        requires { (now : ℕ) → W-World.happens now }
+    {
         // An earlier event may have closed it.
         let Some(upstream) = self.upstreams.iter_mut().find(|it| it.token == token) else {
             return Ok(());
@@ -278,14 +284,14 @@ impl<W: World> Shell<W> {
             if self.place(token).is_none() {
                 return Ok(());
             }
-            let actions = self.server.arrived(self.moment()?, origin, &packet);
-            self.perform(actions)?;
+            let moment = self.moment()?;
+            self.pass_on(Event::Arrived(moment, origin, &packet))?;
         }
         if heard.is_broken {
             if let Some(at) = self.place(token) {
                 self.upstreams.swap_remove(at);
-                let actions = self.server.broken(self.moment()?, token);
-                self.perform(actions)?;
+                let moment = self.moment()?;
+                self.pass_on(Event::Broken(moment, token))?;
             }
         }
         Ok(())
@@ -302,12 +308,25 @@ impl<W: World> Shell<W> {
         requires { (now : ℕ) → W-World.happens now }
     {
         for _ in 0..STEPS {
-            let Some(actions) = self.server.next(self.moment()?) else {
+            let moment = self.moment()?;
+            if !self.pass_on(Event::Next(moment))? {
                 return Ok(false);
-            };
-            self.perform(actions)?;
+            }
             self.inbox.fill(buffer);
         }
+        Ok(true)
+    }
+
+    /// Returns whether there was something to do.
+    #[unconfined]
+    #[partial]
+    fn pass_on(&mut self, event: Event) -> io::Result<bool>
+        requires { (now : ℕ) → W-World.happens now }
+    {
+        let Outcome::Do(actions) = self.server.step(event) else {
+            return Ok(false);
+        };
+        self.perform(actions)?;
         Ok(true)
     }
 
@@ -336,7 +355,10 @@ impl<W: World> Shell<W> {
                         continue;
                     }
                 }
-                todo.push(self.server.broken(self.moment()?, query.token));
+                let moment = self.moment()?;
+                if let Outcome::Do(more) = self.server.step(Event::Broken(moment, query.token)) {
+                    todo.push(more);
+                }
             }
         }
         Ok(())
@@ -374,12 +396,12 @@ impl<W: World> Shell<W> {
         if !stream.waiting().is_empty() {
             match (&client.stream).write(stream.waiting()) {
                 Ok(count) => {
-                    self.server.took(self.now, number, count);
+                    self.server.step(Event::Took(self.now, number, count));
                     has_moved = true;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {}
                 Err(_) => {
-                    self.server.disconnected(number);
+                    self.server.step(Event::Disconnected(number));
                     return None;
                 }
             }
@@ -390,7 +412,7 @@ impl<W: World> Shell<W> {
         if hears | writes != client.flags {
             client.flags = hears | writes;
             if self.epoll.change(client.stream.as_raw_fd(), client.flags, CLIENT | number).is_err() {
-                self.server.disconnected(number);
+                self.server.step(Event::Disconnected(number));
                 return None;
             }
         }

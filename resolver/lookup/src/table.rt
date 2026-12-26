@@ -57,6 +57,14 @@ impl<W: World> Table<W> {
         Table { settings, memory, questions: Vec::new(), token: 0 }
     }
 
+    /// Does nothing. Other crates can't see what always holds for a table, unless a function promises it.
+    pub fn promise(&self)
+        ensures { specs.IsWithin W-World.cache_size self.now.questions self.now.memory.vault.cache }
+    {
+        self.memory.vault.promise();
+        let _: &[Question<W>] = &self.questions;
+    }
+
     pub fn settings(&self) -> &dnssec::Settings
         ensures { result.now ≡ W-World.settings }
     {

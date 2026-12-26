@@ -1,0 +1,399 @@
+-- The parts together: every run keeps the promises.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.config.types use network-Network as Network
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.specs.Questions use IsInTime, Question
+from Rattle.lookup.specs.Tables use NoneDue, people, view, views
+from Rattle.lookup.types use query-Origin as Origin, question-Moment as Moment
+from Rattle.packet.specs.Lemmas.Taken use same_length
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.resolve.types use address-Reach as Reach
+from Rattle.serve.crate.proofs.Runs.Answering use Open, answered_with, checker, clients, questions
+from Rattle.serve.crate.proofs.Runs.Changes use Alters, CanClose, Change, Shape, Shifts, alters, closes,
+    asks as asks_it, checks as checks_keys, goes as goes_it,
+    opens as opens_it, replies as replies_it, rests, shape
+from Rattle.serve.crate.proofs.Runs.Connecting use
+    Connected, IsInside, Packet, delivered, gets, gets_one, known_still, packet_of, shifted, unconnected
+from Rattle.serve.crate.proofs.Runs.Permutations use
+    all_append, all_cons, all_first, all_left, all_map, all_moved, all_right, all_unmap, all_weaker, map_append,
+    none_at_all
+from Rattle.serve.crate.proofs.Runs.Querying use Queried, all_together, most, starts, step_queries, together
+from Rattle.serve.crate.proofs.Runs.Reporting use Reported, nothing_reported, step_reports
+from Rattle.serve.crate.proofs.Runs.Serving use Served, Serving, asked_more, step_serving
+from Rattle.serve.crate.proofs.Runs.Timing use IsEarly, Timely
+from Rattle.serve.specs.Frames use framed
+from Rattle.serve.specs.Promises use
+    All, Answered, Asking, Begins, InOrder, IsKnown, LeavesAlone, Promise, asked, asked_by, bytes_written, checks,
+    datagrams, over_stream,
+    over_udp, sendings, wants
+from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.Runs use
+    Entry, Happening, History, IsNew, IsWithin, Run, Step, arrived, begins, broke, came, checked, connected, goes,
+    other,
+    quiet, read, rested, took, woke, wrote
+from Rattle.serve.specs.Servers use Delivers, may_ask
+from Rattle.serve.specs.States use Office, State
+from Rattle.serve.specs.Streams use Stream
+from Rattle.serve.types use
+    Arrived, Broken, Connected as IsConnected, Datagram, Disconnected, Do, Ended, Heard, Next, Nothing, Opened, Sweep,
+    Took,
+    Packet as IsPacket, Stream as OverStream, desk-Place as Place, desk-Reply as Reply, server-Datagram,
+    server-Event as Event,
+    desk-Work as Work, server-Actions as Actions, server-Outcome as Outcome
+from Rattle.std.specs.System.NetRanges use ip_of
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, Permᴰ, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What goes out
+
+udp : List Packet → List server-Datagram
+udp [] = []
+udp (first ∷ others) =
+    elim first.0 [ | Datagram to ↦ [ record { to = to; packet = first.1; } ] | OverStream _ ↦ [] ] ++ udp others
+
+udp_append : (one two : List Packet) → udp (one ++ two) ≡ udp one ++ udp two
+unfolding udp
+udp_append [] _ = refl
+udp_append (first ∷ others) two =
+    ap (λ l. elim first.0 [ | Datagram to ↦ [ record { to = to; packet = first.1; } ] | OverStream _ ↦ [] ] ++ l)
+      (udp_append others two) ∙ sym (append_assoc _ (udp others) (udp two))
+
+same_udp : (done : List Answered) → over_udp done ≡ udp (map answered_with done)
+unfolding udp over_udp
+same_udp [] = refl
+same_udp (first ∷ others) = rw (same_udp others) refl
+
+same_one : (number : ℕ) (place : Place) (packet : List ℕ)
+    → elim place [ | Datagram _ ↦ [] | OverStream this ↦ if this == number then framed packet else [] ]
+      ≡ gets_one number (place, packet)
+same_one _ (Datagram _) _ = refl
+same_one _ (OverStream _) _ = refl
+
+same_stream : (number : ℕ) (done : List Answered) → over_stream number done ≡ gets number (map answered_with done)
+unfolding gets over_stream
+same_stream _ [] = refl
+same_stream number (first ∷ others) =
+    rw (same_stream number others) (ap (λ l. l ++ gets number (map answered_with others))
+      (same_one number first.question.place first.packet))
+
+more_datagrams : (entry : Entry) (history : History)
+    → datagrams (entry ∷ history) ≡ datagrams history ++ entry.actions.datagrams
+unfolding datagrams
+more_datagrams _ _ = refl
+
+sent_so : {now : ℕ} {replies : List Reply} {before after : List Stream} {sent : List server-Datagram}
+    → Delivers now replies before after sent → sent ≡ udp (map packet_of replies)
+unfolding udp
+sent_so Delivers.nothing = refl
+sent_so (Delivers.datagram {replies} reply to delivers is) =
+    ap (λ l. l ++ [ record { to = to; packet = reply.packet; } ]) (sent_so delivers)
+    ∙ ap (λ p. udp (map packet_of replies) ++ udp [ (p, reply.packet) ]) (sym is)
+    ∙ sym (ap udp (map_append packet_of replies [ reply ]) ∙ udp_append (map packet_of replies) [ packet_of reply ])
+sent_so (Delivers.stream {replies} reply number delivers is _) =
+    sent_so delivers ∙ sym (append-nil (udp (map packet_of replies)))
+    ∙ ap (λ p. udp (map packet_of replies) ++ udp [ (p, reply.packet) ]) (sym is)
+    ∙ sym (ap udp (map_append packet_of replies [ reply ]) ∙ udp_append (map packet_of replies) [ packet_of reply ])
+
+-- ---- Questions over a connection come from one that is there
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (allow : List Network) (reach : Reach) where
+  pub record Kept (history : History) (now : State W) : Type 0 where
+    pub same_allow : now.allow ≡ allow
+    pub same_reach : now.office.reach ≡ reach
+    pub done : List Answered
+    pub serving : Serving W settings Happens allow history done now.office
+    pub connected : Connected allow history (map answered_with done) now.streams now.next
+    pub udp : datagrams history ≡ over_udp done
+    pub queried : Queried reach (sendings history) (views now.office.questions) now.office.token (most allow history)
+    pub reported : Reported W settings Happens history now.office.watch
+    pub known : All (λ it. (moment : Moment) (number : ℕ) (packet : List ℕ) → it.what ≡ took moment number packet
+      → IsKnown allow history number) history
+    pub inside : All (λ it. IsInside now.next it.place) (asked allow history)
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : List Network} {reach : Reach} where
+  Holds : History → State W → Type 0
+  Holds = Kept W settings Happens allow reach
+
+  -- A message is only taken from a connection that is there.
+  taken_from : {what : Happening} {before after : List Stream} {next now_next : ℕ} {moment : Moment} {number : ℕ}
+      {packet : List ℕ} → what ≡ took moment number packet → Shifts allow what before after next now_next
+      → (it : Stream) × (others : List Stream) × (it.number ≡ number) × Permᴰ before (it ∷ others) × (now_next ≡ next)
+  taken_from is (closes _ _ _ _ can _) = absurd (subst CanClose is can)
+  taken_from {before} {moment = moment} {number} {packet} is (alters it new others out _ same _ _ alters_so _) =
+      (it, others, sym (subst (λ w. Alters w it new) is alters_so).0, out, same)
+  taken_from is (opens_it _ _ _ _ never _ _ _ _) = absurd (cc only (sym is ∙ never))
+
+  no_smaller : {what : Happening} {before after : List Stream} {next now_next : ℕ}
+      → Shifts allow what before after next now_next → next ≤ now_next
+  no_smaller (closes _ _ same _ _ _) = omega same
+  no_smaller (alters _ _ _ _ _ same _ _ _ _) = omega same
+  no_smaller (opens_it _ _ _ _ _ _ same _ _) = omega same
+
+  still_inside : {next later : ℕ} (place : Place) → next ≤ later → IsInside next place → IsInside later place
+  still_inside (Datagram _) _ _ = record {}
+  still_inside (OverStream _) larger is = omega (is, larger)
+
+  if_any : {P : Asking → Type 0} (is_one : Bool) {one : Asking} → P one → All P (if is_one then [ one ] else [])
+  unfolding if◌then◌else◌
+  if_any {P} true holds = all_cons P {others = []} holds none_at_all
+  if_any false _ = none_at_all
+
+  -- New questions come from anywhere over UDP, or from a connection that is there.
+  new_inside : {history : History} {given : List Packet} {before after : List Stream} {next now_next : ℕ}
+      (what : Happening)
+      → Shifts allow what before after next now_next → Connected allow history given before next
+      → All (λ it. IsInside now_next it.place) (asked_by allow what)
+  unfolding asked_by
+  new_inside (came moment from packet) _ _ =
+      if_any {P = λ it. IsInside _ it.place} (may_ask allow (ip_of from) && wants (verdict packet)) record {}
+  new_inside {next = next} {now_next} (took moment number packet) shifts old =
+      let (it, others, is, out, same) = taken_from refl shifts in
+      if_any {P = λ it. IsInside now_next it.place} (wants (verdict packet))
+        (omega (all_first (λ one. one.number < next) (all_moved (λ one. one.number < next) out old.inside), is, same))
+  new_inside (connected _ _ _) _ _ = none_at_all
+  new_inside (read _ _) _ _ = none_at_all
+  new_inside (wrote _ _ _) _ _ = none_at_all
+  new_inside (checked _) _ _ = none_at_all
+  new_inside (woke _) _ _ = none_at_all
+  new_inside (arrived _ _ _) _ _ = none_at_all
+  new_inside (broke _ _) _ _ = none_at_all
+  new_inside (rested _) _ _ = none_at_all
+  new_inside other _ _ = none_at_all
+
+  same_reach_too : {before after : Office W} {work : Work} {what : Happening}
+      → Change W settings Happens allow what before after work → after.reach ≡ before.reach
+  same_reach_too (rests same _ _ _ _ _) = ap (λ o. o.reach) same
+  same_reach_too (replies_it _ _ same _ _ _ _ _ _ _) = ap (λ o. o.reach) same
+  same_reach_too (asks_it _ _ _ _ _ _ _ _ _ _ table) = table.0
+  same_reach_too (checks_keys _ _ _ _ table) = table.0
+  same_reach_too (goes_it _ _ _ _ table) = table.0
+
+  -- ---- The start
+
+  at_first : (now : State W) → IsNew allow reach now → Holds [] now
+  unfolding Holds udp over_udp datagrams sendings asked people checks InOrder
+  at_first now new = record {
+      same_allow = new.allow; same_reach = new.reach; done = [];
+      serving = record {
+        live = []; replies = Permᴰ.nil; right = none_at_all; waits = new.waiting; are_clients = none_at_all;
+        below = none_at_all; positive = omega new.number;
+        known = rw (new.questions, ap (λ w. w.is_checking) new.watch.1) Permᴰ.nil;
+        timely = λ _ _. rw new.questions none_at_all;
+      };
+      connected = rw new.streams (unconnected allow now.next); udp = refl;
+      queried = rw new.questions (starts reach now.office.token); reported = nothing_reported; known = none_at_all;
+      inside = none_at_all;
+    }
+
+  -- ---- A step
+
+  goes_on : {history : History} {before after : State W} (entry : Entry) → Shape W settings Happens before after entry
+      → Holds history before → Holds (entry ∷ history) after
+  unfolding Holds
+  goes_on {history} {before} {after} entry shaped old = record {
+      same_allow = shaped.allow ∙ old.same_allow; same_reach = same_reach_too change ∙ old.same_reach; done = done;
+      serving = served.serving;
+      connected = subst (λ l. Connected allow (entry ∷ history) l after.streams after.next)
+        (ap (λ l. map answered_with old.done ++ l) (sym served.sent)
+            ∙ sym (map_append answered_with old.done served.new))
+        (delivered shaped.delivers inside_replies (shifted entry history shifts old.connected));
+      udp = datagrams_more ∙ sym (same_udp done);
+      queried = step_queries entry history old.same_reach change shaped.queries old.queried;
+      reported = step_reports entry history change shaped.reports old.reported;
+      known = all_cons (IsFromKnown (entry ∷ history)) from_known (all_weaker (λ _ known moment number packet is.
+        known_still entry number (known moment number packet is)) old.known);
+      inside = inside;
+    }
+    where
+      IsFromKnown : History → Entry → Type 0
+      IsFromKnown all it = (moment : Moment) (number : ℕ) (packet : List ℕ) → it.what ≡ took moment number packet
+          → IsKnown allow all number
+
+      change : Change W settings Happens allow entry.what before.office after.office shaped.work
+      change = rw old.same_allow at shaped.change
+
+      shifts : Shifts allow entry.what before.streams shaped.streams before.next after.next
+      shifts = rw old.same_allow at shaped.shifts
+
+      served : Served W settings Happens allow entry history old.done after.office shaped.work
+      served = step_serving entry history old.done change old.serving
+
+      done : List Answered
+      done = old.done ++ served.new
+
+      inside : All (λ it. IsInside after.next it.place) (asked allow (entry ∷ history))
+      inside = subst (All (λ it. IsInside after.next it.place)) (sym (asked_more entry history))
+          (all_append (λ it. IsInside after.next it.place) (asked_by allow entry.what)
+            (new_inside entry.what shifts old.connected)
+            (all_weaker (λ it. still_inside it.place (no_smaller shifts)) old.inside))
+
+      inside_replies : All (λ it. IsInside after.next it.to) shaped.work.replies
+      inside_replies =
+          all_unmap packet_of (λ p. IsInside after.next p.0) shaped.work.replies
+            (subst (All (λ p. IsInside after.next p.0)) served.sent
+              (all_map answered_with (λ p. IsInside after.next p.0) served.new
+                (all_right (λ a. IsInside after.next a.question.place) old.done
+                  (all_unmap (λ a. a.question) (λ q. IsInside after.next q.place) done
+                    (all_left (λ q. IsInside after.next q.place) (map (λ a. a.question) done)
+                      (all_moved (λ q. IsInside after.next q.place) served.serving.replies inside))))))
+
+      datagrams_more : datagrams (entry ∷ history) ≡ udp (map answered_with done)
+      datagrams_more =
+          more_datagrams entry history
+          ∙ ap (λ l. l ++ entry.actions.datagrams) (old.udp ∙ same_udp old.done)
+          ∙ ap (λ l. udp (map answered_with old.done) ++ l) (sent_so shaped.delivers ∙ ap udp (sym served.sent))
+          ∙ sym (ap udp (map_append answered_with old.done served.new)
+              ∙ udp_append (map answered_with old.done) (map answered_with served.new))
+
+      from_known : IsFromKnown (entry ∷ history) entry
+      from_known moment number packet is =
+          let (it, others, same, out, _) = taken_from is shifts in
+          known_still entry number (subst (IsKnown allow history) same
+            (all_first (λ one. IsKnown allow history one.number)
+              (all_moved (λ one. IsKnown allow history one.number) out old.connected.are_known)))
+
+  keeps : {size : ℕ} {history : History} {now : State W} → Run W settings Happens allow reach size history now
+      → Holds history now
+  unfolding Holds
+  keeps (begins {it} new _) = at_first it new
+  keeps (goes {history} {before} {after} {entry} event outcome run step _) =
+      let old = keeps run in
+      goes_on entry (shape event outcome before after entry old.connected.distinct step) old
+
+  -- ---- The limits
+
+  has_limits : {size : ℕ} {history : History} {now : State W} → Run W settings Happens allow reach size history now
+      → IsWithin size now
+  has_limits (begins _ within) = within
+  has_limits (goes _ _ _ _ within) = within
+
+  few_clients : {waiting : List ℕ} (is_checking : Bool) (live : List Open)
+      → Permᴰ (checker is_checking ++ clients live) waiting
+      → length waiting ≤ 4000 → length (questions live) ≤ 4000
+  few_clients is_checking live known few =
+      omega (same_length known, together (checker is_checking) (clients live), same_count live, few)
+    where
+      same_count : (list : List Open) → length (questions list) ≡ length (clients list)
+      same_count [] = refl
+      same_count (_ ∷ others) = grind (same_count others)
+
+  -- ---- When
+
+  -- Each client waits for one of the open questions.
+  waited_for : (list : List (Question W))
+      → All (λ n. (at : ℕ) × (one : Question W) × HasAt list at one × (i : ℕ) × HasAt one.asked.clients i n)
+      (people (views list))
+  unfolding people
+  waited_for [] = none_at_all
+  waited_for (first ∷ others) =
+      all_append (λ n. (at : ℕ) × (one : Question W) × HasAt (first ∷ others) at one × (i : ℕ)
+          × HasAt one.asked.clients i n)
+        first.asked.clients (λ i n has. (0, first, refl, i, has))
+        (all_weaker (λ n found. let (at, one, has, i, has_client) = found in (suc at, one, has, i, has_client))
+            (waited_for others))
+
+  all_in_time : {time : ℕ} {watching : Bool} {live : List Open} (list : List (Question W))
+      → Permᴰ (checker watching ++ clients live) (people (views list)) → Timely (views list) live time
+      → NoneDue time list (length list) → ((i : ℕ) (one : Question W) → HasAt list i one → IsInTime one)
+      → All (λ it. time < it.since + 13000) (questions live)
+  all_in_time {time} {watching} {live} list known timely none_due in_time =
+      all_map (λ it. it.question) (λ q. time < q.since + 13000) live (λ n it has.
+        let (at, one, has_one, i, has_client) =
+          all_unmap (λ it. it.number)
+              (λ n. (at : ℕ) × (one : Question W) × HasAt list at one × (i : ℕ) × HasAt one.asked.clients i n) live
+            (all_right _ (checker watching) (all_moved _ (Permᴰ.symm known) (waited_for list))) n it has in
+        let early = (all_unmap view
+            (IsEarly live time) list timely at one has_one).1 i it.number has_client n it has refl in
+        omega (early, none_due at one (at_bound list at has_one) has_one, in_time at one has_one))
+
+  -- An entry says that nothing was left to do only if that is true.
+  none_due_then : (event : Event) (outcome : Outcome) {before after : State W} {entry : Entry} (time : ℕ)
+      → Step W settings Happens before after event outcome entry → entry ≡ quiet (rested time)
+      → NoneDue time after.office.questions (length after.office.questions)
+  none_due_then (Next moment) Nothing {before} {after} time (is, same, none, _) rests_ =
+      let when : moment.now ≡ time = cc only (sym is ∙ rests_) in
+      rw same (subst (λ t. NoneDue t before.office.questions (length before.office.questions)) when none)
+  none_due_then (IsPacket _ _ _) Nothing _ never _ = absurd never
+  none_due_then (IsPacket _ _ _) (Opened _) _ never _ = absurd never
+  none_due_then (IsPacket _ _ _) (Do _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (IsConnected _ _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (IsConnected _ _) (Opened _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (IsConnected _ _) (Do _) _ never _ = absurd never
+  none_due_then (Heard _ _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Heard _ _) (Opened _) _ never _ = absurd never
+  none_due_then (Heard _ _) (Do _) _ never _ = absurd never
+  none_due_then (Ended _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Ended _) (Opened _) _ never _ = absurd never
+  none_due_then (Ended _) (Do _) _ never _ = absurd never
+  none_due_then (Disconnected _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Disconnected _) (Opened _) _ never _ = absurd never
+  none_due_then (Disconnected _) (Do _) _ never _ = absurd never
+  none_due_then (Took _ _ _) Nothing _ step rests_ = absurd (cc only (sym step.1 ∙ rests_))
+  none_due_then (Took _ _ _) (Opened _) _ never _ = absurd never
+  none_due_then (Took _ _ _) (Do _) _ never _ = absurd never
+  none_due_then (Arrived _ _ _) Nothing _ never _ = absurd never
+  none_due_then (Arrived _ _ _) (Opened _) _ never _ = absurd never
+  none_due_then (Arrived _ _ _) (Do _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Broken _ _) Nothing _ never _ = absurd never
+  none_due_then (Broken _ _) (Opened _) _ never _ = absurd never
+  none_due_then (Broken _ _) (Do _) _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Sweep _) Nothing _ step rests_ = absurd (cc only (sym step.0 ∙ rests_))
+  none_due_then (Sweep _) (Opened _) _ never _ = absurd never
+  none_due_then (Sweep _) (Do _) _ never _ = absurd never
+  none_due_then (Next _) (Opened _) _ never _ = absurd never
+  none_due_then (Next _) (Do _) _ (inl (is, _, _)) rests_ = absurd (cc only (sym is ∙ rests_))
+  none_due_then (Next _) (Do _) _ (inr (inl (is, _))) rests_ = absurd (cc only (sym is ∙ rests_))
+  none_due_then (Next _) (Do _) _ (inr (inr (inl (_, _, is, _)))) rests_ = absurd (cc only (sym is ∙ rests_))
+  none_due_then (Next _) (Do _) _ (inr (inr (inr (_, is, _)))) rests_ = absurd (cc only (sym is ∙ rests_))
+
+  waits_shortly : {size : ℕ} {history : History} {now : State W} → Run W settings Happens allow reach size history now
+      → (live : List Open) → Permᴰ (checker now.office.watch.is_checking ++ clients live)
+      (people (views now.office.questions))
+      → ((time : ℕ) → InOrder history time → Timely (views now.office.questions) live time)
+      → (time : ℕ) (before : History) → history ≡ quiet (rested time) ∷ before → InOrder history time
+      → All (λ it. time < it.since + 13000) (questions live)
+  waits_shortly (begins _ _) _ _ _ _ _ never _ = absurd (cc only never)
+  waits_shortly (goes {after} event outcome _ step within) live known timely time before is in_order =
+      all_in_time after.office.questions known (timely time in_order)
+        (none_due_then event outcome time step (cc only is)) within.table.timers
+
+  -- ---- The theorem
+
+  pub keeps_promises : {size : ℕ} {history : History} {now : State W}
+      → Run W settings Happens allow reach size history now
+      → Promise W settings Happens allow reach size history now
+  unfolding Holds
+  keeps_promises {size} {history} {now} run =
+      let kept = keeps run in
+      let within = has_limits run in
+      let serving = kept.serving in
+      let connected = kept.connected in
+      let queried = kept.queried in
+      record {
+        done = kept.done; waiting = questions serving.live; replies = serving.replies; udp = kept.udp;
+        tcp = λ n. subst (Begins (bytes_written n history)) (sym (same_stream n kept.done)) (connected.written n);
+        tcp_waits = λ n it has. same_stream it.number kept.done ∙ connected.waits n it has;
+        heard = connected.heard; to_hear = connected.to_hear; known = kept.known; connections = connected.opened;
+        right = serving.right;
+        in_time = waits_shortly run serving.live serving.known serving.timely;
+        groups = queried.live ++ queried.ended;
+        queries = subst (Permᴰ (sendings history)) (sym (all_together queried.live queried.ended)) queried.are_all;
+        no_more = omega (together queried.live queried.ended, queried.few); tokens = queried.distinct;
+        within = within;
+        few_wait = few_clients now.office.watch.is_checking serving.live serving.known within.table.clients;
+        budget = all_unmap view (λ it. it.checks ≤ 60) now.office.questions queried.budget;
+        reports = kept.reported.founded; daily = kept.reported.daily;
+      }
+
+pub leaves_alone : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {before after : State W} {moment : Moment}
+    {origin : Origin} {packet : _} {actions : Actions} {entry : Entry}
+    → Step W settings Happens before after (Arrived moment origin packet) (Do actions) entry
+    → LeavesAlone W settings Happens before after moment origin packet.now actions
+leaves_alone (_, _, strange) = strange

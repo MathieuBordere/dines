@@ -1,0 +1,160 @@
+-- What one event may do to a server, and what a whole run of the server is. `Promises` says what follows.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.config.types use network-Network as Network
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.specs.Tables use AllStrange, IsWithin as IsTableWithin, NoneDue
+from Rattle.lookup.types use query-Origin as Origin, question-Moment as Moment
+from Rattle.resolve.types use address-Reach as Reach
+from Rattle.serve.specs.Desks use AsksLookup, Goes
+from Rattle.serve.specs.Servers use
+    Disconnects, EndsHearing, HearsBytes, IsSilent, NoneHas, NoneReady, Opens, Packets, Sweeps, Takes, Turns, Works,
+    may_ask,
+    no_actions
+from Rattle.serve.specs.States use State
+from Rattle.serve.specs.Streams use Stream
+from Rattle.serve.specs.Watching use begun, is_due, new_watch
+from Rattle.serve.types use
+    Arrived, Broken, Connected, Disconnected, Do, Ended, Heard, Next, Nothing, Opened, Packet, Sweep, TooLong, Took,
+    Whole, server-Actions as Actions, server-Event as Event, server-Outcome as Outcome
+from Rattle.std.specs.System.Net use SocketV4, SocketV6
+from native.List use length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- What happened
+
+-- One event, as the outside sees it. Connections go by their numbers.
+pub data Happening : Type 0 where
+  -- A packet came in over UDP.
+  came : Moment → (from : SocketV4 ⊎ SocketV6) → (packet : List ℕ) → Happening
+  -- A connection from this address was accepted.
+  connected : (now number : ℕ) (from : ℕ ⊎ ℕ) → Happening
+  -- These bytes came in over a connection, or went out over it.
+  read : (number : ℕ) (bytes : List ℕ) → Happening
+  wrote : (now number : ℕ) (bytes : List ℕ) → Happening
+  -- The next message of a connection had its turn.
+  took : Moment → (number : ℕ) (packet : List ℕ) → Happening
+  -- The daily check of the root keys began.
+  checked : Moment → Happening
+  -- The timer of a question was due.
+  woke : Moment → Happening
+  -- Something happened at the socket of a query.
+  arrived : Moment → Origin → (packet : List ℕ) → Happening
+  broke : Moment → (token : ℕ) → Happening
+  -- Nothing was left to do.
+  rested : (now : ℕ) → Happening
+  -- A connection was refused, ended or closed.
+  other : Happening
+
+pub record Entry : Type 0 where
+  pub what : Happening
+  pub actions : Actions
+
+-- The last one comes first.
+abbrev pub History : Type 0
+History = List Entry
+
+abbrev pub quiet : Happening → Entry
+quiet what = record { what = what; actions = no_actions; }
+
+-- ---- One step
+
+-- The calendar's time counts when somebody may ask something new.
+abbrev pub Occurs : (Happens : ℕ → Type 0) → Event → Type 0
+Occurs Happens (Packet moment _ _) = Happens moment.calendar
+Occurs Happens (Next moment) = Happens moment.calendar
+Occurs _ _ = Unit
+
+-- The bytes that a client took are the first that waited for it.
+abbrev pub AreFirst : (count number : ℕ) → List Stream → (bytes : List ℕ) → Type 0
+AreFirst count number streams bytes =
+    (NoneHas (length streams) number streams × (bytes ≡ []))
+    ⊎ ((at : ℕ) × (it : Stream) × HasAt streams at it × (it.number ≡ number) × (bytes ≡ take count it.waiting))
+
+mod _ {W : Type 0} where
+  -- Only connections change.
+  abbrev pub Keeps : (before after : State W) → Type 0
+  Keeps before after =
+      (after.allow ≡ before.allow) × (after.office ≡ before.office) × (after.next ≡ before.next)
+
+  -- What is held in memory (N4, C7, D16).
+  pub record IsWithin (size : ℕ) (it : State W) : Type 0 where
+    pub table : IsTableWithin size it.office.questions it.office.memory
+    pub streams : length it.streams ≤ 150
+
+  -- A server that did nothing yet.
+  pub record IsNew (networks : List Network) (known : Reach) (it : State W) : Type 0 where
+    pub allow : it.allow ≡ networks
+    pub reach : it.office.reach ≡ known
+    pub waiting : it.office.waiting ≡ []
+    pub number : it.office.number ≡ 1
+    pub questions : it.office.questions ≡ []
+    pub streams : it.streams ≡ []
+    pub watch : (is_on : Bool) × (it.office.watch ≡ new_watch is_on)
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
+  -- One thing was ready: the daily check, the timer of a question, or a message of a connection. If that is too long,
+  -- the connection gets closed.
+  abbrev pub WakesUp : Moment → (before after : State W) → Actions → Entry → Type 0
+  WakesUp moment before after actions entry =
+      ((entry ≡ record { what = checked moment; actions = actions })
+        × (is_due before.office.watch moment.calendar ≡ true)
+        × Works W settings Happens moment
+            (λ one other work. (other.number ≡ one.number)
+              × AsksLookup W settings Happens moment 0 [ 0 ] 48 false one.waiting (begun one.watch) one other work)
+            before.streams before after actions)
+      ⊎ ((entry ≡ record { what = woke moment; actions = actions })
+        × Works W settings Happens moment (Goes W settings Happens moment) before.streams before after actions)
+      ⊎ ((it : Stream) × (packet : List ℕ)
+        × (entry ≡ record { what = took moment it.number packet; actions = actions })
+        × Turns W settings Happens moment before after actions it (Whole packet))
+      ⊎ ((it : Stream) × (entry ≡ quiet other) × Turns W settings Happens moment before after actions it TooLong)
+
+  -- What the server answers to an event, what it becomes, and what goes into the history.
+  abbrev pub Step : (before after : State W) → Event → Outcome → Entry → Type 0
+  Step before after (Packet moment from packet) (Do actions) entry =
+      (entry ≡ record { what = came moment from packet.now; actions = actions })
+      × Packets W settings Happens moment from packet.now before after actions
+  Step before after (Connected now from) (Opened number) entry =
+      (entry ≡ quiet (connected now number from)) × (after.allow ≡ before.allow) × (after.office ≡ before.office)
+      × (may_ask before.allow from ≡ true) × (number ≡ before.next) × (number < 2 ^ 62) × (after.next ≡ number + 1)
+      × Opens now number before.streams after.streams
+  Step before after (Connected now from) Nothing entry = (entry ≡ quiet other) × (after ≡ before)
+  Step before after (Heard number bytes) Nothing entry =
+      (entry ≡ quiet (read number bytes.now)) × Keeps before after
+      × HearsBytes bytes.now number before.streams after.streams
+  Step before after (Ended number) Nothing entry =
+      (entry ≡ quiet other) × Keeps before after × EndsHearing number before.streams after.streams
+  Step before after (Disconnected number) Nothing entry =
+      (entry ≡ quiet other) × Keeps before after × Disconnects number before.streams after.streams
+  Step before after (Took now number count) Nothing entry =
+      (bytes : List ℕ) × (entry ≡ quiet (wrote now number bytes)) × AreFirst count number before.streams bytes
+      × Keeps before after × Takes now count number before.streams after.streams
+  Step before after (Arrived moment origin packet) (Do actions) entry =
+      (entry ≡ record { what = arrived moment origin packet.now; actions = actions })
+      × Works W settings Happens moment (Goes W settings Happens moment) before.streams before after actions
+      × (AllStrange before.office.questions origin packet.now → IsSilent W before after actions)
+  Step before after (Broken moment token) (Do actions) entry =
+      (entry ≡ record { what = broke moment token; actions = actions })
+      × Works W settings Happens moment (Goes W settings Happens moment) before.streams before after actions
+  Step before after (Next moment) (Do actions) entry = WakesUp moment before after actions entry
+  Step before after (Next moment) Nothing entry =
+      (entry ≡ quiet (rested moment.now)) × (after ≡ before)
+      × NoneDue moment.now before.office.questions (length before.office.questions) × NoneReady before.streams
+  Step before after (Sweep now) Nothing entry =
+      (entry ≡ quiet other) × Keeps before after × Sweeps now before.streams after.streams
+  Step _ _ _ _ _ = ⊥
+
+  -- ---- A whole run
+
+  -- Any events, in any order. `size` is that of the cache in bytes. `Happens` is anything that is true of the
+  -- calendar's time at each event with a new question, such as "that was the time of an event of this run".
+  pub data Run (allow : List Network) (reach : Reach) (size : ℕ) : History → State W → Type 0 where
+    begins : {it : State W} → IsNew allow reach it → IsWithin size it → Run allow reach size [] it
+    goes : {history : History} {before after : State W} {entry : Entry} (event : Event) (outcome : Outcome)
+        → Run allow reach size history before → Step before after event outcome entry → IsWithin size after
+        → Run allow reach size (entry ∷ history) after

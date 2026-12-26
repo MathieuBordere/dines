@@ -1,0 +1,448 @@
+-- What each event may change, sorted by what matters for the promises: first the desk, then the connections.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.config.types use network-Network as Network
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.types use question-Moment as Moment
+from Rattle.packet.specs.Lemmas.Taken use changed, same_some
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.serve.crate.proofs.Runs.Permutations use
+    all_unmap, all_weaker, distinct_moved, map_moved
+from Rattle.serve.specs.Desks use AsksLookup, Goes, Hears
+from Rattle.serve.specs.Frames use framed
+from Rattle.serve.specs.Promises use All, Asking, Distinct, IsRight, asked_by, moment_of, wants
+from Rattle.serve.specs.Questions use checking_disabled, verdict
+from Rattle.serve.specs.Runs use
+    AreFirst, Entry, Happening, Keeps, Step, WakesUp, arrived, broke, came, checked, connected, other, quiet, read,
+    took, woke, wrote
+from Rattle.serve.specs.Servers use Delivers, NoneHas, Packets, Takes, Works, may_ask, Touches, opened
+from Rattle.serve.specs.States use Office, State
+from Rattle.serve.specs.Streams use Stream, new_stream
+from Rattle.serve.specs.Watching use begun, is_due
+from Rattle.serve.types use
+    Arrived, Ask, Broken, Connected, Datagram, Disconnected, Do, Ended, Heard, More, Next, Nothing, Opened, Packet,
+    Refuse, Silence, Stream as OverStream, Sweep, Took, Whole, desk-Place as Place, desk-Reply as Reply, desk-Work as
+    Work, question-Asked as Asked, question-Verdict as Verdict, server-Actions as Actions, frames-Next as Message,
+    server-Event as Event, server-Outcome as Outcome
+from Rattle.std.specs.System.Net use SocketV4, SocketV6
+from Rattle.std.specs.System.NetRanges use ip_of
+from native.List use drop, length, set, take-append-drop
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, Permᴰ, [], map, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The daily check didn't begin here.
+abbrev pub IsNoCheck : Happening → Type 0
+IsNoCheck (checked _) = ⊥
+IsNoCheck _ = Unit
+
+abbrev pub idle : Work
+idle = record { closes = []; queries = []; replies = []; reports = [] }
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (allow : List Network) (what : Happening) where
+  pub data Change (before after : Office W) (work : Work) : Type 0 where
+    rests : after ≡ before → work.queries ≡ [] → work.reports ≡ [] → work.replies ≡ [] → asked_by allow what ≡ []
+        → IsNoCheck what → Change before after work
+    -- An error at once, or a failure because too many wait.
+    replies : (question : Asking) (reply : Reply) → after ≡ before → work.queries ≡ [] → work.reports ≡ []
+        → work.replies ≡ [ reply ] → reply.to ≡ question.place
+        → IsRight W settings Happens (record { question = question; packet = reply.packet })
+        → asked_by allow what ≡ [ question ] → IsNoCheck what → Change before after work
+    asks : (moment : Moment) (question : Asking) (asked : Asked) → moment_of what ≡ some moment → IsNoCheck what
+        → asked_by allow what ≡ [ question ] → question.since ≡ moment.now → verdict question.packet ≡ Ask asked
+        → before.number < 2 ^ 62 → after.number ≡ before.number + 1
+        → AsksLookup W settings Happens moment before.number asked.name asked.kind (checking_disabled asked.head)
+            (before.waiting ++ [ record { number = before.number; to = question.place; asked = asked } ]) before.watch
+            before after work
+        → Change before after work
+    checks : (moment : Moment) → what ≡ checked moment → is_due before.watch moment.calendar ≡ true
+        → after.number ≡ before.number
+        → AsksLookup W settings Happens moment 0 [ 0 ] 48 false before.waiting (begun before.watch) before after work
+        → Change before after work
+    goes : (moment : Moment) → moment_of what ≡ some moment → IsNoCheck what → asked_by allow what ≡ []
+        → Goes W settings Happens moment before after work → Change before after work
+
+-- Nothing about this connection.
+abbrev pub IsElsewhere : Happening → (number : ℕ) → Type 0
+IsElsewhere (read this _) number = this ≢ number
+IsElsewhere (wrote _ this bytes) number = (this ≢ number) ⊎ (bytes ≡ [])
+IsElsewhere (took _ this _) number = this ≢ number
+IsElsewhere _ _ = Unit
+
+-- How a connection changes when this happens to it.
+abbrev pub Alters : Happening → (before after : Stream) → Type 0
+Alters (read this bytes) before after =
+    (this ≡ before.number) × (after.heard ≡ before.heard ++ bytes) × (after.waiting ≡ before.waiting)
+Alters (wrote _ this bytes) before after =
+    (this ≡ before.number) × (after.heard ≡ before.heard) × (before.waiting ≡ bytes ++ after.waiting)
+Alters (took _ this packet) before after =
+    (this ≡ before.number) × (before.heard ≡ framed packet ++ after.heard) × (after.waiting ≡ before.waiting)
+Alters _ before after = (after.heard ≡ before.heard) × (after.waiting ≡ before.waiting)
+
+abbrev pub IsNoOpening : Happening → Type 0
+IsNoOpening (connected _ _ _) = ⊥
+IsNoOpening _ = Unit
+
+-- A connection may only close if nothing was taken from it or sent to it.
+abbrev pub CanClose : Happening → Type 0
+CanClose (took _ _ _) = ⊥
+CanClose (wrote _ _ bytes) = bytes ≡ []
+CanClose _ = Unit
+
+-- What happens to the connections before any reply goes out. `next` is the number of the next one.
+pub data Shifts (allow : List Network) (what : Happening) (before after : List Stream)
+    (next next_after : ℕ) : Type 0 where
+  closes : (gone : List Stream) → Permᴰ before (gone ++ after) → next_after ≡ next → IsNoOpening what → CanClose what
+      → All (λ it. IsElsewhere what it.number) after → Shifts allow what before after next next_after
+  alters : (it new : Stream) (others : List Stream) → Permᴰ before (it ∷ others) → Permᴰ after (new ∷ others)
+      → next_after ≡ next → IsNoOpening what → new.number ≡ it.number → Alters what it new
+      → All (λ it. IsElsewhere what it.number) others → Shifts allow what before after next next_after
+  opens : (now : ℕ) (from : ℕ ⊎ ℕ) (gone others : List Stream) → what ≡ connected now next from
+      → may_ask allow from ≡ true → next_after ≡ next + 1 → Permᴰ before (gone ++ others)
+      → after ≡ others ++ [ new_stream next now ] → Shifts allow what before after next next_after
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
+  pub record Shape (before after : State W) (entry : Entry) : Type 0 where
+    pub work : Work
+    pub streams : List Stream
+    pub now : ℕ
+    pub allow : after.allow ≡ before.allow
+    pub change : Change W settings Happens before.allow entry.what before.office after.office work
+    pub queries : entry.actions.queries ≡ work.queries
+    pub reports : entry.actions.reports ≡ work.reports
+    pub shifts : Shifts before.allow entry.what before.streams streams before.next after.next
+    pub delivers : Delivers now work.replies streams after.streams entry.actions.datagrams
+
+-- ---- Connections
+
+abbrev pub numbers : List Stream → List ℕ
+numbers = map (λ it. it.number)
+
+-- All others have other numbers.
+pub others_differ : {before others : List Stream} {it : Stream} → Distinct (numbers before) → Permᴰ before (it ∷ others)
+    → All (λ one. one.number ≢ it.number) others
+unfolding Distinct
+others_differ {others} {it} distinct moves =
+    all_unmap (λ one. one.number) (λ n. n ≢ it.number) others
+        (distinct_moved (map_moved (λ one. one.number) moves) distinct).0
+
+pub differ_from : {number : ℕ} {it : Stream} {others : List Stream} → it.number ≡ number
+    → All (λ one. one.number ≢ it.number) others → All (λ one. number ≢ one.number) others
+differ_from is = all_weaker (λ one differs same. differs (sym same ∙ sym is))
+
+pub none_has : {number : ℕ} {streams : List Stream} → NoneHas (length streams) number streams
+    → All (λ one. number ≢ one.number) streams
+none_has {streams} none at it has same = none at it (at_bound streams at has) has (sym same)
+
+opened_same : (now : ℕ) (it : Verdict) (one : Stream)
+    → ((opened now it one).number ≡ one.number) × ((opened now it one).heard ≡ one.heard)
+      × ((opened now it one).waiting ≡ one.waiting)
+opened_same _ Silence _ = (refl, refl, refl)
+opened_same _ (Refuse _) _ = (refl, refl, refl)
+opened_same _ (Ask _) _ = (refl, refl, refl)
+
+same_one : (streams : List Stream) → Distinct (numbers streams) → (at at_2 : ℕ) {one other : Stream}
+    → HasAt streams at one → HasAt streams at_2 other → one.number ≡ other.number → one ≡ other
+unfolding Distinct
+same_one [] _ _ _ never _ _ = absurd (cc only never)
+same_one (_ ∷ _) _ zero zero is is_2 _ = cc only (is, is_2)
+same_one (first ∷ others) (new, _) zero (suc at) {one} {other = two} is there same =
+    absurd (all_unmap (λ it. it.number) (λ n. n ≢ first.number) others new at two there
+      (sym same ∙ sym (ap (λ s. s.number) (same_some is))))
+same_one (first ∷ others) (new, _) (suc at) zero {one} {other = two} there is same =
+    absurd (all_unmap (λ it. it.number) (λ n. n ≢ first.number) others new at one there
+      (same ∙ sym (ap (λ s. s.number) (same_some is))))
+same_one (_ ∷ others) (_, distinct) (suc at) (suc at_2) there there_2 same =
+    same_one others distinct at at_2 there there_2 same
+
+pub untouched : (streams : List Stream) → Permᴰ streams ([] ++ streams)
+untouched streams = Permᴰ.refl streams
+
+stays : {allow : List Network} {what : Happening} (streams : List Stream) {next : ℕ} → IsNoOpening what → CanClose what
+    → All (λ it. IsElsewhere what it.number) streams → Shifts allow what streams streams next next
+stays streams kind may all = closes [] (untouched streams) refl kind may all
+
+everywhere : {what : Happening} {streams : List Stream} → ((number : ℕ) → IsElsewhere what number)
+    → All (λ it. IsElsewhere what it.number) streams
+everywhere anywhere _ it _ = anywhere it.number
+
+-- One connection changed or closed, if it was there.
+touched : {allow : List Network} {what : Happening} {Changes : (before after : Stream) → Type 0}
+    {Closes : Stream → Type 0}
+    {number next : ℕ} {before after : List Stream} → Distinct (numbers before) → IsNoOpening what → CanClose what
+    → ((other : ℕ) → number ≢ other → IsElsewhere what other)
+    → ((it new : Stream) → it.number ≡ number → Changes it new → (new.number ≡ it.number) × Alters what it new)
+    → Touches Changes Closes number before after → Shifts allow what before after next next
+touched {before} distinct kind may elsewhere _ (inl (none, same)) =
+    subst (λ l. Shifts _ _ before l _ _) (sym same)
+      (stays before kind may (all_weaker (λ one. elsewhere one.number) (none_has none)))
+touched {after} distinct kind _ elsewhere alters_it (inr (at, it, has, is, inl (new, changes, same))) =
+    let (others, taken_out, put_in) = changed _ at has in
+    let (number, alters_so) = alters_it it new is changes in
+    alters it new others taken_out
+        (subst (λ l. Permᴰ l (new ∷ others)) (sym same) (put_in new)) refl kind number alters_so
+      (all_weaker (λ one. elsewhere one.number) (differ_from {it = it} is (others_differ distinct taken_out)))
+touched distinct kind may elsewhere _ (inr (at, it, has, is, inr (_, moves))) =
+    closes [ it ] moves refl kind may
+        (all_weaker (λ one. elsewhere one.number) (differ_from {it = it} is (others_differ distinct moves)))
+
+-- ---- The desk
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : List Network} {what : Happening} where
+  hears : (moment : Moment) (place : Place) (packet : List ℕ) {before after : Office W} {work : Work} (found : Verdict)
+      → verdict packet ≡ found → moment_of what ≡ some moment → IsNoCheck what
+      → asked_by allow what
+        ≡ (if wants found then [ record { place = place; packet = packet; since = moment.now } ] else [])
+      → Hears W settings Happens moment place found before after work
+      → Change W settings Happens allow what before after work
+  unfolding if◌then◌else◌
+  hears _ _ _ Silence _ _ kind asks_none (same, queries, reports, no_replies) =
+      rests same queries reports no_replies asks_none kind
+  hears moment place packet (Refuse error) is _ kind asks_it
+      (_, (same, queries, reports, reply, only, to, is_packet), right) =
+      replies (record { place = place; packet = packet; since = moment.now }) reply same queries reports only to
+        (rw (is, is_packet) right) asks_it kind
+  hears moment place packet (Ask asked) is _ kind asks_it
+      (inl (_, (same, queries, reports, reply, only, to, is_packet), right)) =
+      replies (record { place = place; packet = packet; since = moment.now }) reply same queries reports only to
+        (rw (is, is_packet) right) asks_it kind
+  hears moment place packet (Ask asked) is known kind asks_it (inr (room, number, looks)) =
+      asks moment (record { place =
+          place; packet = packet; since = moment.now }) asked known kind asks_it refl is room number
+        looks
+
+-- ---- All of it
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
+  abbrev Known : (before after : State W) → Entry → Type 0
+  Known = Shape W settings Happens
+
+  -- Only connections change.
+  only_streams : {before after : State W} (what : Happening) → Keeps before after → IsNoCheck what
+      → ((allow : List Network) → asked_by allow what ≡ [])
+      → Shifts before.allow what before.streams after.streams before.next after.next → Known before after (quiet what)
+  only_streams {after} what (allow, office, _) kind none shifts = record {
+      work = idle; streams = after.streams; now = 0; allow = allow;
+      change = rests office refl refl refl (none _) kind; queries = refl; reports = refl; shifts = shifts;
+      delivers = Delivers.nothing;
+    }
+
+  stands : (before : State W) (what : Happening) → IsNoOpening what → CanClose what
+      → ((number : ℕ) → IsElsewhere what number)
+      → Shifts before.allow what before.streams before.streams before.next before.next
+  stands before what kind may anywhere = stays before.streams kind may (everywhere anywhere)
+
+  -- Nothing at all.
+  nothing_new : (before after : State W) (what : Happening) → after ≡ before → IsNoCheck what → IsNoOpening what
+      → CanClose what
+      → ((allow : List Network) → asked_by allow what ≡ []) → ((number : ℕ) → IsElsewhere what number)
+      → Known before after (quiet what)
+  nothing_new before after what same no_check kind may none anywhere = record {
+      work = idle; streams = after.streams; now = 0; allow = ap (λ s. s.allow) same;
+      change = rests (ap (λ s. s.office) same) refl refl refl (none before.allow) no_check; queries = refl;
+          reports = refl;
+      shifts = rw same (stands before what kind may anywhere); delivers = Delivers.nothing;
+    }
+
+  -- The desk does this at this moment, and its replies go out.
+  works : (before after : State W) {actions : Actions} (what : Happening) (moment : Moment) {streams : List Stream}
+      (Does : (before after : Office W) → Work → Type 0)
+      → ((work : Work) → Does before.office after.office work
+          → Change W settings Happens before.allow what before.office after.office work)
+      → Shifts before.allow what before.streams streams before.next before.next
+      → Works W settings Happens moment Does streams before after actions
+      → Known before after (record { what = what; actions = actions })
+  works before after what moment {streams} _ gives shifts (allow, next, work, does, queries, reports, delivers) =
+      record {
+      work = work; streams = streams; now = moment.now; allow = allow; change = gives work does; queries = queries;
+      reports = reports; shifts = subst (Shifts before.allow what before.streams streams before.next) (sym next) shifts;
+      delivers = delivers;
+    }
+
+  never_both : (may : Bool) {question : List Asking} → (if may && false then question else []) ≡ []
+  unfolding if◌then◌else◌
+  never_both true = refl
+  never_both false = refl
+
+  -- A packet over UDP.
+  came_in : (moment : Moment) (from : SocketV4 ⊎ SocketV6) (packet : List ℕ) (before after : State W)
+      (actions : Actions)
+      → Packets W settings Happens moment from packet before after actions
+      → Known before after (record { what = came moment from packet; actions = actions })
+  unfolding asked_by if◌then◌else◌
+  came_in moment from packet before after actions (inl (why, same, nothing)) =
+      subst (λ a. Known before after (record { what = came moment from packet; actions = a })) (sym nothing)
+        (record {
+          work = idle; streams = after.streams; now = 0; allow = ap (λ s. s.allow) same;
+          change = rests (ap (λ s. s.office) same) refl refl refl unasked record {}; queries = refl; reports = refl;
+          shifts = rw same (stands before (came moment from packet) record {} record {} (λ _. record {}));
+              delivers = Delivers.nothing;
+        })
+    where
+      unasked : asked_by before.allow (came moment from packet) ≡ []
+      unasked = elim why [
+          | inl stranger ↦ rw stranger refl
+          | inr silent ↦ rw silent (never_both (may_ask before.allow (ip_of from)))
+        ]
+  came_in moment from packet before after actions (inr (may, does)) =
+      works before after (came moment from packet) moment
+        (Hears W settings Happens moment (Datagram from) (verdict packet))
+        (λ _. hears moment (Datagram from) packet (verdict packet) refl refl record {} (rw may refl))
+        (stands before (came moment from packet) record {} record {} (λ _. record {})) does
+
+  -- A server that wakes up.
+  wakes : (moment : Moment) (before after : State W) (actions : Actions) (entry : Entry)
+      → Distinct (numbers before.streams)
+      → WakesUp W settings Happens moment before after actions entry → Known before after entry
+  unfolding asked_by if◌then◌else◌
+  wakes moment before after actions entry distinct (inl (is, due, does)) =
+      subst (Known before after) (sym is)
+        (works before after (checked moment) moment
+          (λ one other work. (other.number ≡ one.number)
+            × AsksLookup W settings Happens moment 0 [ 0 ] 48 false one.waiting (begun one.watch) one other work)
+          (λ _ parts. checks moment refl due parts.0 parts.1)
+          (stands before (checked moment) record {} record {} (λ _. record {})) does)
+  wakes moment before after actions entry distinct (inr (inl (is, does))) =
+      subst (Known before after) (sym is)
+        (works before after (woke moment) moment (Goes W settings Happens moment) (λ _. goes moment refl record {} refl)
+          (stands before (woke moment) record {} record {} (λ _. record {})) does)
+  wakes moment before after actions entry distinct (inr (inr (inl (it, packet, is, (at, rest, has, _, takes, does))))) =
+      subst (Known before after) (sym is)
+        (works before after (took moment it.number packet) moment
+          (Hears W settings Happens moment (OverStream it.number) (verdict packet))
+          (λ _. hears moment (OverStream it.number) packet (verdict packet) refl refl record {} refl) taken_out does)
+    where
+      now : Stream
+      now = opened moment.now (verdict packet) rest
+
+      message : ◌≡◌ {A = Message} (Whole packet) More → ⊥
+      message never = absurd (cc only never)
+
+      became : (now.number ≡ it.number) × Alters (took moment it.number packet) it now
+      became = let (number, heard, waiting) = opened_same moment.now (verdict packet) rest in elim takes [
+          | inl paused ↦ absurd (message paused.2)
+          | inr parts ↦
+              (number ∙ ap (λ s. s.number) parts.1, (refl, parts.2.0 ∙ ap (λ l. framed packet ++ l) (sym heard),
+                waiting ∙ ap (λ s. s.waiting) parts.1))
+        ]
+
+      taken_out : Shifts before.allow (took moment it.number packet) before.streams
+          (set before.streams at now) before.next
+          before.next
+      taken_out =
+          let (others, out, back) = changed before.streams at has in
+          alters it now others out (back now) refl record {} became.0 became.1
+            (all_weaker (λ one differs same. differs (sym same)) (others_differ distinct out))
+  wakes moment before after actions entry distinct (inr (inr (inr (it, is, (at, rest, _, _, _, (same, moves, _)))))) =
+      subst (Known before after) (sym is)
+        (only_streams other (ap (λ s. s.allow) same, ap (λ s. s.office) same, ap (λ s. s.next) same) record {}
+            (λ _. refl)
+          (rw (ap (λ s. s.next) same)
+              (closes [ it ] moves refl record {} record {} (everywhere {what = other} (λ _. record {})))))
+
+  pub shape : (event : Event) (outcome : Outcome) (before after : State W) (entry : Entry)
+      → Distinct (numbers before.streams)
+      → Step W settings Happens before after event outcome entry → Known before after entry
+  unfolding asked_by if◌then◌else◌
+  shape (Packet moment from packet) (Do actions) before after entry distinct (is, does) =
+      subst (Known before after) (sym is) (came_in moment from packet.now before after actions does)
+  shape (Next moment) (Do actions) before after entry distinct does =
+      wakes moment before after actions entry distinct does
+  shape (Connected now from) (Opened number) before after entry distinct
+      (is, allow, office, may, same, _, next, (others, new, how)) =
+      subst (Known before after) (sym is) (record {
+          work = idle; streams = after.streams; now = 0; allow = allow;
+          change = rests office refl refl refl refl record {}; queries = refl; reports = refl;
+          shifts = opens now from left.0 others (ap (λ n. connected now n from) same) may
+              (next ∙ ap (λ n. n + 1) same) left.1
+            (new ∙ ap (λ n. others ++ [ new_stream n now ]) same);
+          delivers = Delivers.nothing;
+        })
+    where
+      left : (gone : List Stream) × Permᴰ before.streams (gone ++ others)
+      left = elim how [
+          | inl room ↦ ([], subst (Permᴰ before.streams) (sym room.1) (untouched before.streams))
+          | inr full ↦ let (_, _, _, _, it, _, moves) = full in ([ it ], moves)
+        ]
+  shape (Connected now from) Nothing before after entry distinct (is, same) =
+      subst (Known before after) (sym is)
+          (nothing_new before after _ same record {} record {} record {} (λ _. refl) (λ _. record {}))
+  shape (Heard number bytes) Nothing before after entry distinct (is, keeps, touches) =
+      subst (Known before after) (sym is)
+        (only_streams (read number bytes.now) keeps record {} (λ _. refl)
+          (rw keeps.2 (touched distinct record {} record {} (λ _ differs. differs)
+            (λ it new same becomes. (ap (λ s. s.number) becomes,
+              (sym same, ap (λ s. s.heard) becomes, ap (λ s. s.waiting) becomes)))
+            touches)))
+  shape (Ended number) Nothing before after entry distinct (is, keeps, touches) =
+      subst (Known before after) (sym is)
+        (only_streams other keeps record {} (λ _. refl)
+          (rw keeps.2 (touched distinct record {} record {} (λ _ _. record {})
+            (λ it new same becomes. (ap (λ s. s.number) becomes,
+              (ap (λ s. s.heard) becomes, ap (λ s. s.waiting) becomes)))
+            touches)))
+  shape (Disconnected number) Nothing before after entry distinct (is, keeps, touches) =
+      subst (Known before after) (sym is)
+        (only_streams other keeps record {} (λ _. refl)
+          (rw keeps.2 (touched distinct record {} record {} (λ _ _. record {}) (λ _ _ _ never. absurd never) touches)))
+  shape (Took now number count) Nothing before after entry distinct (bytes, is, first, keeps, touches) =
+      subst (Known before after) (sym is)
+        (only_streams (wrote now number bytes) keeps record {} (λ _. refl) (rw keeps.2 (went first touches)))
+    where
+      went : AreFirst count number before.streams bytes → Takes now count number before.streams after.streams
+          → Shifts before.allow (wrote now number bytes) before.streams after.streams before.next before.next
+      went (inl (none, no_bytes)) (inl (_, same)) =
+          rw same (stays before.streams record {} no_bytes (λ _ _ _. inr no_bytes))
+      went (inl (none, _)) (inr (at, it, has, is, _)) = absurd (none at it (at_bound before.streams at has) has is)
+      went (inr (at, it, has, is, _)) (inl (none, _)) = absurd (none at it (at_bound before.streams at has) has is)
+      went (inr (at, it, has, is, taken_bytes)) (inr (at_2, it_2, has_2, is_2, inr (never, _))) = absurd never
+      went (inr (at, it, has, is, taken_bytes)) (inr (at_2, it_2, has_2, is_2, inl (new, becomes, same))) =
+          let itself : it_2 ≡ it = same_one before.streams distinct at_2 at has_2 has (is_2 ∙ sym is) in
+          let (others, out, back) = changed before.streams at_2 has_2 in
+          alters it_2 new others out (subst (λ l. Permᴰ l (new ∷ others)) (sym same) (back new)) refl record {}
+            (ap (λ s. s.number) becomes)
+            (sym is_2, ap (λ s. s.heard) becomes,
+              ap (λ s. s.waiting) itself ∙ sym (take-append-drop count it.waiting)
+              ∙ ap (λ l. l ++ drop count it.waiting) (sym taken_bytes)
+              ∙ ap (λ l. bytes ++ l) (sym (ap (λ s. s.waiting) becomes ∙ ap (λ s. drop count s.waiting) itself)))
+            (all_weaker (λ one differs. inl (λ this. differs (sym this ∙ sym is_2))) (others_differ distinct out))
+  shape (Arrived moment origin packet) (Do actions) before after entry distinct (is, does, _) =
+      subst (Known before after) (sym is)
+        (works before after (arrived moment origin packet.now) moment (Goes W settings Happens moment)
+          (λ _. goes moment refl record {} refl)
+          (stands before (arrived moment origin packet.now) record {} record {} (λ _. record {})) does)
+  shape (Broken moment token) (Do actions) before after entry distinct (is, does) =
+      subst (Known before after) (sym is)
+        (works before after (broke moment token) moment (Goes W settings Happens moment)
+          (λ _. goes moment refl record {} refl)
+          (stands before (broke moment token) record {} record {} (λ _. record {})) does)
+  shape (Next moment) Nothing before after entry distinct (is, same, _, _) =
+      subst (Known before after) (sym is)
+          (nothing_new before after _ same record {} record {} record {} (λ _. refl) (λ _. record {}))
+  shape (Sweep now) Nothing before after entry distinct (is, keeps, (gone, moves, _, _)) =
+      subst (Known before after) (sym is)
+        (only_streams other keeps record {} (λ _. refl)
+          (rw keeps.2 (closes gone moves refl record {} record {} (everywhere {what = other} (λ _. record {})))))
+  shape (Packet _ _ _) Nothing _ _ _ _ never = absurd never
+  shape (Packet _ _ _) (Opened _) _ _ _ _ never = absurd never
+  shape (Connected _ _) (Do _) _ _ _ _ never = absurd never
+  shape (Heard _ _) (Opened _) _ _ _ _ never = absurd never
+  shape (Heard _ _) (Do _) _ _ _ _ never = absurd never
+  shape (Ended _) (Opened _) _ _ _ _ never = absurd never
+  shape (Ended _) (Do _) _ _ _ _ never = absurd never
+  shape (Disconnected _) (Opened _) _ _ _ _ never = absurd never
+  shape (Disconnected _) (Do _) _ _ _ _ never = absurd never
+  shape (Took _ _ _) (Opened _) _ _ _ _ never = absurd never
+  shape (Took _ _ _) (Do _) _ _ _ _ never = absurd never
+  shape (Arrived _ _ _) Nothing _ _ _ _ never = absurd never
+  shape (Arrived _ _ _) (Opened _) _ _ _ _ never = absurd never
+  shape (Broken _ _) Nothing _ _ _ _ never = absurd never
+  shape (Broken _ _) (Opened _) _ _ _ _ never = absurd never
+  shape (Next _) (Opened _) _ _ _ _ never = absurd never
+  shape (Sweep _) (Opened _) _ _ _ _ never = absurd never
+  shape (Sweep _) (Do _) _ _ _ _ never = absurd never

@@ -81,6 +81,13 @@ impl<W: World> Desk<W> {
         Desk { table, watch, waiting: Vec::new(), number: 1 }
     }
 
+    /// Does nothing at run time, like `Table::promise`.
+    pub fn promise(&self)
+        ensures { specs.IsTableWithin W-World.cache_size self.now.table.questions self.now.table.memory.vault.cache }
+    {
+        self.table.promise();
+    }
+
     /// A question of a client that may ask, or something that gets an error.
     pub fn hear(&mut self, moment: Moment, to: Place, verdict: Verdict) -> Work
         requires { W-World.happens moment.calendar }

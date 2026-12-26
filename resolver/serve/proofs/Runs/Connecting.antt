@@ -1,0 +1,550 @@
+-- What went through each connection in a whole run.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.config.types use network-Network as Network
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.packet.specs.Lemmas.Taken use changed
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.serve.crate.proofs.Runs.Changes use
+    Alters, CanClose, IsElsewhere, IsNoOpening, Shifts, alters, closes, differ_from, none_has, numbers,
+    opens as opens_it, others_differ
+from Rattle.serve.crate.proofs.Runs.Permutations use
+    all_append, all_cons, all_first, all_left, all_map, all_moved, all_others, all_right, all_weaker, distinct_moved,
+    distinct_right,     map_append, map_moved, none_at_all
+from Rattle.serve.specs.Frames use framed
+from Rattle.serve.specs.Promises use
+    All, Begins, Distinct, IsKnown, bytes_read, bytes_written, connections, messages, opened_by, opens, read_by,
+    taken_by, written_by
+from Rattle.serve.specs.Runs use
+    Entry, Happening, History, arrived, broke, came, checked, connected, other, read, rested, took, woke, wrote
+from Rattle.serve.specs.Servers use Answers, Delivers, may_ask
+from Rattle.serve.specs.Streams use Stream, answered, new_stream
+from Rattle.serve.types use Datagram, Stream as OverStream, desk-Place as Place, desk-Reply as Reply,
+    server-Actions as Actions, server-Datagram
+from Rattle.std.specs.System.Net use SocketV4, SocketV6
+from native.List use set
+from std.Bool use Bool, false, true
+from std.List use List, Permᴰ, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A reply and where it goes.
+abbrev pub Packet : Type 0
+Packet = Place × List ℕ
+
+abbrev pub packet_of : Reply → Packet
+packet_of reply = (reply.to, reply.packet)
+
+abbrev pub IsInside : (next : ℕ) → Place → Type 0
+IsInside next (OverStream number) = number < next
+IsInside _ _ = Unit
+
+-- What these replies are for this connection.
+abbrev pub gets_one : (number : ℕ) → Packet → List ℕ
+gets_one number (Datagram _, _) = []
+gets_one number (OverStream this, packet) = if this == number then framed packet else []
+
+unfoldable pub gets : (number : ℕ) → List Packet → List ℕ
+gets _ [] = []
+gets number (first ∷ others) = gets_one number first ++ gets number others
+
+mod _ (allow : List Network) where
+  pub record Connected (history : History) (given : List Packet) (streams : List Stream) (next : ℕ) : Type 0 where
+    pub written : (number : ℕ) → Begins (bytes_written number history) (gets number given)
+    pub waits : All (λ it. gets it.number given ≡ bytes_written it.number history ++ it.waiting) streams
+    pub heard : (number : ℕ) → Begins (messages number history) (bytes_read number history)
+    pub to_hear : All (λ it. bytes_read it.number history ≡ messages it.number history ++ it.heard) streams
+    pub no_bytes : (number : ℕ) → next ≤ number → bytes_written number history ≡ []
+    pub no_replies : (number : ℕ) → next ≤ number → gets number given ≡ []
+    pub no_messages : (number : ℕ) → next ≤ number → messages number history ≡ []
+    pub distinct : Distinct (numbers streams)
+    pub inside : All (λ it. it.number < next) streams
+    pub are_known : All (λ it. IsKnown allow history it.number) streams
+    pub opened : Distinct (connections history)
+    pub opened_inside : All (λ number. number < next) (connections history)
+
+  pub unconnected : (next : ℕ) → Connected [] [] [] next
+  unfolding bytes_written bytes_read messages gets connections Distinct
+  unconnected _ = record {
+      written = λ _. ([], refl); waits = none_at_all; heard = λ _. ([], refl); to_hear = none_at_all;
+          no_bytes = λ _ _. refl;
+      no_replies = λ _ _. refl; no_messages = λ _ _. refl; distinct = record {}; inside = none_at_all;
+      are_known = none_at_all; opened = record {}; opened_inside = none_at_all;
+    }
+
+-- ---- Numbers
+
+if_other : {A : Type 0} (this number : ℕ) {one other : A} → this ≢ number
+    → (if this == number then one else other) ≡ other
+unfolding if◌then◌else◌
+if_other this number differs = grind_qf differs
+
+if_same : {A : Type 0} (this number : ℕ) {one other : A} → this ≡ number → (if this == number then one else other) ≡ one
+unfolding if◌then◌else◌
+if_same this number is = grind_qf is
+
+not_read : (what : Happening) (number : ℕ) → IsElsewhere what number → read_by number what ≡ []
+not_read (read this _) number differs = if_other this number differs
+not_read (came _ _ _) _ _ = refl
+not_read (connected _ _ _) _ _ = refl
+not_read (wrote _ _ _) _ _ = refl
+not_read (took _ _ _) _ _ = refl
+not_read (checked _) _ _ = refl
+not_read (woke _) _ _ = refl
+not_read (arrived _ _ _) _ _ = refl
+not_read (broke _ _) _ _ = refl
+not_read (rested _) _ _ = refl
+not_read other _ _ = refl
+
+-- Nothing went out, and nothing was taken.
+IsStill : Happening → (number : ℕ) → Type 0
+IsStill what number = (written_by number what ≡ []) × (taken_by number what ≡ [])
+
+either : {A : Type 0} (is_it : Bool) {one : A} → (if is_it then one else one) ≡ one
+unfolding if◌then◌else◌
+either true = refl
+either false = refl
+
+while_closing : (what : Happening) (number : ℕ) → CanClose what → IsStill what number
+unfolding IsStill
+while_closing (wrote _ this _) number empty = (rw empty (either (this == number)), refl)
+while_closing (took _ _ _) _ never = absurd never
+while_closing (read _ _) _ _ = (refl, refl)
+while_closing (came _ _ _) _ _ = (refl, refl)
+while_closing (connected _ _ _) _ _ = (refl, refl)
+while_closing (checked _) _ _ = (refl, refl)
+while_closing (woke _) _ _ = (refl, refl)
+while_closing (arrived _ _ _) _ _ = (refl, refl)
+while_closing (broke _ _) _ _ = (refl, refl)
+while_closing (rested _) _ _ = (refl, refl)
+while_closing other _ _ = (refl, refl)
+
+-- One connection changes: what came in is behind what it had, and what went out or was taken came first.
+IsMoved : Happening → (it new : Stream) → Type 0
+IsMoved what it new =
+    (it.waiting ≡ written_by it.number what ++ new.waiting)
+    × (it.heard ++ read_by it.number what ≡ taken_by it.number what ++ new.heard)
+    × ((number : ℕ) → it.number ≢ number → IsStill what number)
+
+plain : (it new : Stream) (what : Happening) → read_by it.number what ≡ [] → written_by it.number what ≡ []
+    → taken_by it.number what ≡ [] → (new.heard ≡ it.heard) × (new.waiting ≡ it.waiting)
+    → ((number : ℕ) → IsStill what number) → IsMoved what it new
+unfolding IsMoved
+plain it new what none_read none_written none_taken (heard, waiting) still =
+    (rw (none_written, waiting) refl, rw (none_read, none_taken, heard) (append-nil it.heard), λ n _. still n)
+
+moved : (what : Happening) (it new : Stream) → IsNoOpening what → Alters what it new → IsMoved what it new
+unfolding IsMoved IsStill
+moved (read this bytes) it new _ (is, heard, waiting) =
+    (sym waiting, ap (λ l. it.heard ++ l) (if_same this it.number is) ∙ sym heard, λ _ _. (refl, refl))
+moved (wrote _ this bytes) it new _ (is, heard, waiting) =
+    (waiting ∙ ap (λ l. l ++ new.waiting) (sym (if_same this it.number is)), append-nil it.heard ∙ sym heard,
+      λ n differs. (if_other this n (λ same. differs (sym is ∙ same)), refl))
+moved (took _ this packet) it new _ (is, heard, waiting) =
+    (sym waiting, append-nil it.heard ∙ heard ∙ ap (λ l. l ++ new.heard) (sym (if_same this it.number is)),
+      λ n differs. (refl, if_other this n (λ same. differs (sym is ∙ same))))
+moved (came moment from packet) it new _ same =
+    plain it new (came moment from packet) refl refl refl same (λ _. (refl, refl))
+moved (connected _ _ _) _ _ never _ = absurd never
+moved (checked moment) it new _ same = plain it new (checked moment) refl refl refl same (λ _. (refl, refl))
+moved (woke moment) it new _ same = plain it new (woke moment) refl refl refl same (λ _. (refl, refl))
+moved (arrived moment origin packet) it new _ same =
+    plain it new (arrived moment origin packet) refl refl refl same (λ _. (refl, refl))
+moved (broke moment token) it new _ same = plain it new (broke moment token) refl refl refl same (λ _. (refl, refl))
+moved (rested now) it new _ same = plain it new (rested now) refl refl refl same (λ _. (refl, refl))
+moved other it new _ same = plain it new other refl refl refl same (λ _. (refl, refl))
+
+nothing_opened : (what : Happening) → IsNoOpening what
+    → ((number : ℕ) → opens number what ≡ false) × (opened_by what ≡ [])
+nothing_opened (connected _ _ _) never = absurd never
+nothing_opened (came _ _ _) _ = (λ _. refl, refl)
+nothing_opened (read _ _) _ = (λ _. refl, refl)
+nothing_opened (wrote _ _ _) _ = (λ _. refl, refl)
+nothing_opened (took _ _ _) _ = (λ _. refl, refl)
+nothing_opened (checked _) _ = (λ _. refl, refl)
+nothing_opened (woke _) _ = (λ _. refl, refl)
+nothing_opened (arrived _ _ _) _ = (λ _. refl, refl)
+nothing_opened (broke _ _) _ = (λ _. refl, refl)
+nothing_opened (rested _) _ = (λ _. refl, refl)
+nothing_opened other _ = (λ _. refl, refl)
+
+pub same_or_not : (one two : ℕ) → (one ≡ two) ⊎ (one ≢ two)
+same_or_not one two = decided (one == two) refl
+  where
+    decided : (is_same : Bool) → (one == two) ≡ is_same → (one ≡ two) ⊎ (one ≢ two)
+    decided true is = inl (grind only is)
+    decided false is = inr (λ same. grind only (is, same))
+
+-- ---- One entry more
+
+written_more : (entry : Entry) (history : History) (number : ℕ)
+    → bytes_written number (entry ∷ history) ≡ bytes_written number history ++ written_by number entry.what
+unfolding bytes_written
+written_more _ _ _ = refl
+
+taken_more : (entry : Entry) (history : History) (number : ℕ)
+    → messages number (entry ∷ history) ≡ messages number history ++ taken_by number entry.what
+unfolding messages
+taken_more _ _ _ = refl
+
+read_more : (entry : Entry) (history : History) (number : ℕ) → opens number entry.what ≡ false
+    → bytes_read number (entry ∷ history) ≡ bytes_read number history ++ read_by number entry.what
+unfolding bytes_read if◌then◌else◌
+read_more _ _ _ none_new = rw none_new refl
+
+adds_nothing : {A : Type 0} (list : List A) {more : List A} → more ≡ [] → list ++ more ≡ list
+adds_nothing list empty = ap (λ l. list ++ l) empty ∙ append-nil list
+
+pub known_still : {allow : List Network} {history : History} (entry : Entry) (number : ℕ) → IsKnown allow history number
+    → IsKnown allow (entry ∷ history) number
+known_still _ _ (at, one, has, now, from, is, may) = (suc at, one, has, now, from, is, may)
+
+reads_on : {taken read : List ℕ} (more : List ℕ) → Begins taken read → Begins taken (read ++ more)
+reads_on {taken} more (rest, is) = (rest ++ more, ap (λ l. l ++ more) is ∙ append_assoc taken rest more)
+
+mod _ {allow : List Network} where
+  -- No connection got bytes, and none said a message.
+  while_still : (entry : Entry) (history : History) {given : List Packet} {before after : List Stream} {next : ℕ}
+      (gone : List Stream) → Connected allow history given before next → Permᴰ before (gone ++ after)
+      → IsNoOpening entry.what → CanClose entry.what → All (λ it. IsElsewhere entry.what it.number) after
+      → Connected allow (entry ∷ history) given after next
+  unfolding IsStill connections
+  while_still entry history {given} {before} {after} {next} gone old moves kind can elsewhere = record {
+      written = λ n. subst (λ l. Begins l (gets n given)) (sym (same_written n)) (old.written n);
+      waits = λ n it has. left
+          (λ it. gets it.number given ≡ bytes_written it.number history ++ it.waiting) old.waits n it has
+        ∙ ap (λ l. l ++ it.waiting) (sym (same_written it.number));
+      heard = λ n. subst (λ l. Begins l (bytes_read n (entry ∷ history))) (sym (same_taken n))
+        (subst (Begins (messages n history)) (sym (read_more entry history n (none.0 n)))
+          (reads_on (read_by n entry.what) (old.heard n)));
+      to_hear = λ n it has. read_more entry history it.number (none.0 it.number)
+        ∙ adds_nothing (bytes_read it.number history) (not_read entry.what it.number (elsewhere n it has))
+        ∙ left (λ it. bytes_read it.number history ≡ messages it.number history ++ it.heard) old.to_hear n it has
+        ∙ ap (λ l. l ++ it.heard) (sym (same_taken it.number));
+      no_bytes = λ n above. same_written n ∙ old.no_bytes n above; no_replies = old.no_replies;
+      no_messages = λ n above. same_taken n ∙ old.no_messages n above;
+      distinct = distinct_right (map (λ it. it.number) gone)
+        (subst Distinct (map_append (λ it. it.number) gone after)
+          (distinct_moved (map_moved (λ it. it.number) moves) old.distinct));
+      inside = left (λ it. it.number < next) old.inside;
+      are_known = all_weaker (λ it. known_still entry it.number)
+          (left (λ it. IsKnown allow history it.number) old.are_known);
+      opened = subst (λ l. Distinct (l ++ connections history)) (sym none.1) old.opened;
+      opened_inside = subst (λ l. All (λ n. n < next) (l ++ connections history)) (sym none.1) old.opened_inside;
+    }
+    where
+      none : ((n : ℕ) → opens n entry.what ≡ false) × (opened_by entry.what ≡ [])
+      none = nothing_opened entry.what kind
+
+      same_written : (n : ℕ) → bytes_written n (entry ∷ history) ≡ bytes_written n history
+      same_written n = written_more entry history n
+          ∙ adds_nothing (bytes_written n history) (while_closing entry.what n can).0
+
+      same_taken : (n : ℕ) → messages n (entry ∷ history) ≡ messages n history
+      same_taken n = taken_more entry history n ∙ adds_nothing (messages n history) (while_closing entry.what n can).1
+
+      left : (P : Stream → Type 0) → All P before → All P after
+      left P all = all_right P gone (all_moved P moves all)
+
+  -- One connection got bytes, said more, or a message was taken from it.
+  while_moving : (entry : Entry) (history : History) {given : List Packet} {before after : List Stream} {next : ℕ}
+      (it new : Stream) (others : List Stream) → Connected allow history given before next → Permᴰ before (it ∷ others)
+      → Permᴰ after (new ∷ others) → IsNoOpening entry.what → new.number ≡ it.number → Alters entry.what it new
+      → All (λ one. IsElsewhere entry.what one.number) others → Connected allow (entry ∷ history) given after next
+  unfolding IsStill IsMoved connections Distinct
+  while_moving entry history {given} {before} {after}
+      {next} it new others old out back kind number alters_so elsewhere = record {
+      written = λ n. elim (same_or_not it.number n) [
+        | inl is ↦ subst (λ n. Begins (bytes_written n (entry ∷ history)) (gets n given)) is (new.waiting, now_waits)
+        | inr differs ↦ subst (λ l. Begins l (gets n given)) (sym (same_written n differs)) (old.written n)
+      ];
+      waits = put (λ one. gets one.number given ≡ bytes_written one.number (entry ∷ history) ++ one.waiting)
+        (subst (λ n. gets n given ≡ bytes_written n (entry ∷ history) ++ new.waiting) (sym number) now_waits)
+        (λ n one has.
+          rest (λ one. gets one.number given ≡ bytes_written one.number history ++ one.waiting) old.waits n one has
+          ∙ ap (λ l. l ++ one.waiting) (sym (same_written one.number (apart n one has))));
+      heard = λ n. elim (same_or_not it.number n) [
+        | inl is ↦
+            subst (λ n. Begins (messages n (entry ∷ history)) (bytes_read n (entry ∷ history))) is
+                (new.heard, now_hears)
+        | inr differs ↦ subst (λ l. Begins l (bytes_read n (entry ∷ history))) (sym (same_taken n differs))
+            (subst (Begins (messages n history)) (sym (read_more entry history n (none.0 n)))
+              (reads_on (read_by n entry.what) (old.heard n)))
+      ];
+      to_hear = put (λ one. bytes_read one.number (entry ∷ history) ≡ messages one.number
+          (entry ∷ history) ++ one.heard)
+        (subst (λ n. bytes_read n (entry ∷ history) ≡ messages n (entry ∷ history) ++ new.heard) (sym number) now_hears)
+        (λ n one has. read_more entry history one.number (none.0 one.number)
+          ∙ adds_nothing (bytes_read one.number history) (not_read entry.what one.number (elsewhere n one has))
+          ∙ rest (λ one. bytes_read one.number history ≡ messages one.number history ++ one.heard) old.to_hear n one has
+          ∙ ap (λ l. l ++ one.heard) (sym (same_taken one.number (apart n one has))));
+      no_bytes = λ n above. same_written n (below n above) ∙ old.no_bytes n above; no_replies = old.no_replies;
+      no_messages = λ n above. same_taken n (below n above) ∙ old.no_messages n above;
+      distinct = distinct_moved (Permᴰ.symm (map_moved (λ one. one.number) back))
+        (subst (λ n. Distinct (n ∷ numbers others)) (sym number)
+          (distinct_moved (map_moved (λ one. one.number) out) old.distinct));
+      inside = put (λ one. one.number < next) (subst (λ n. n < next) (sym number) is_inside)
+        (rest (λ one. one.number < next) old.inside);
+      are_known = put (λ one. IsKnown allow (entry ∷ history) one.number)
+        (subst (IsKnown allow (entry ∷ history)) (sym number)
+          (known_still entry it.number (mine (λ one. IsKnown allow history one.number) old.are_known)))
+        (all_weaker (λ one. known_still entry one.number)
+            (rest (λ one. IsKnown allow history one.number) old.are_known));
+      opened = subst (λ l. Distinct (l ++ connections history)) (sym none.1) old.opened;
+      opened_inside = subst (λ l. All (λ n. n < next) (l ++ connections history)) (sym none.1) old.opened_inside;
+    }
+    where
+      none : ((n : ℕ) → opens n entry.what ≡ false) × (opened_by entry.what ≡ [])
+      none = nothing_opened entry.what kind
+
+      changes : IsMoved entry.what it new
+      changes = moved entry.what it new kind alters_so
+
+      mine : (P : Stream → Type 0) → All P before → P it
+      mine P all = all_first P (all_moved P out all)
+
+      rest : (P : Stream → Type 0) → All P before → All P others
+      rest P all = all_others P (all_moved P out all)
+
+      put : (P : Stream → Type 0) → P new → All P others → All P after
+      put P one all = all_moved P (Permᴰ.symm back) (all_cons P one all)
+
+      is_inside : it.number < next
+      is_inside = mine (λ one. one.number < next) old.inside
+
+      below : (n : ℕ) → next ≤ n → it.number ≢ n
+      below n above same = omega (is_inside, above, same)
+
+      apart : (n : ℕ) (one : Stream) → HasAt others n one → it.number ≢ one.number
+      apart n one has same = others_differ old.distinct out n one has (sym same)
+
+      same_written : (n : ℕ) → it.number ≢ n → bytes_written n (entry ∷ history) ≡ bytes_written n history
+      same_written n differs =
+          written_more entry history n ∙ adds_nothing (bytes_written n history) (changes.2 n differs).0
+
+      same_taken : (n : ℕ) → it.number ≢ n → messages n (entry ∷ history) ≡ messages n history
+      same_taken n differs = taken_more entry history n ∙ adds_nothing (messages n history) (changes.2 n differs).1
+
+      now_waits : gets it.number given ≡ bytes_written it.number (entry ∷ history) ++ new.waiting
+      now_waits =
+          mine (λ one. gets one.number given ≡ bytes_written one.number history ++ one.waiting) old.waits
+          ∙ ap (λ l. bytes_written it.number history ++ l) changes.0
+          ∙ sym (append_assoc (bytes_written it.number history) (written_by it.number entry.what) new.waiting)
+          ∙ ap (λ l. l ++ new.waiting) (sym (written_more entry history it.number))
+
+      now_hears : bytes_read it.number (entry ∷ history) ≡ messages it.number (entry ∷ history) ++ new.heard
+      now_hears =
+          read_more entry history it.number (none.0 it.number)
+          ∙ ap (λ l. l ++ read_by it.number entry.what)
+              (mine (λ one. bytes_read one.number history ≡ messages one.number history ++ one.heard) old.to_hear)
+          ∙ append_assoc (messages it.number history) it.heard (read_by it.number entry.what)
+          ∙ ap (λ l. messages it.number history ++ l) changes.1
+          ∙ sym (append_assoc (messages it.number history) (taken_by it.number entry.what) new.heard)
+          ∙ ap (λ l. l ++ new.heard) (sym (taken_more entry history it.number))
+
+  -- A new connection.
+  while_opening : (now : ℕ) (from : ℕ ⊎ ℕ) (actions : Actions) (history : History) {given : List Packet}
+      {before : List Stream} {next : ℕ} (gone others : List Stream) → Connected allow history given before next
+      → Permᴰ before (gone ++ others) → may_ask allow from ≡ true
+      → Connected allow (record { what = connected now next from; actions = actions } ∷ history) given
+          (others ++ [ new_stream next now ]) (next + 1)
+  unfolding connections Distinct bytes_read
+  while_opening now from actions history {given} {before} {next} gone others old moves may = record {
+      written = λ n. subst (λ l. Begins l (gets n given)) (sym (same_written n)) (old.written n);
+      waits = put (λ one. gets one.number given ≡ bytes_written one.number after ++ one.waiting)
+        (λ n one has.
+          left (λ one. gets one.number given ≡ bytes_written one.number history ++ one.waiting) old.waits n one has
+          ∙ ap (λ l. l ++ one.waiting) (sym (same_written one.number)))
+        (old.no_replies next omega ∙ sym (ap (λ l. l ++ []) (same_written next ∙ old.no_bytes next omega)));
+      heard = λ n. elim (same_or_not next n) [
+        | inl is ↦ subst (λ n. Begins (messages n after) (bytes_read n after)) is
+            (bytes_read next after, ap (λ l. l ++ bytes_read next after) (sym (none_taken next omega)))
+        | inr differs ↦ subst (λ l. Begins l (bytes_read n after)) (sym (same_taken n))
+            (subst (Begins (messages n history)) (sym (same_read n differs)) (old.heard n))
+      ];
+      to_hear = put (λ one. bytes_read one.number after ≡ messages one.number after ++ one.heard)
+        (λ n one has. same_read one.number (apart n one has)
+          ∙ left (λ one. bytes_read one.number history ≡ messages one.number history ++ one.heard) old.to_hear n one has
+          ∙ ap (λ l. l ++ one.heard) (sym (same_taken one.number)))
+        (if_same next next refl ∙ sym (ap (λ l. l ++ []) (none_taken next omega)));
+      no_bytes = λ n above. same_written n ∙ old.no_bytes n (omega above);
+          no_replies = λ n above. old.no_replies n (omega above);
+      no_messages = λ n above. none_taken n (omega above);
+      distinct = distinct_moved
+          (Permᴰ.symm (map_moved (λ one. one.number) (Permᴰ.append_comm others [ new_stream next now ])))
+        (all_map (λ one. one.number) (λ n. n ≢ next) others (λ n one has same. apart n one has (sym same)),
+          distinct_right (numbers gone)
+            (subst Distinct (map_append (λ one. one.number) gone others)
+              (distinct_moved (map_moved (λ one. one.number) moves) old.distinct)));
+      inside = put (λ one. one.number < next + 1)
+        (all_weaker (λ _ smaller. omega smaller) (left (λ one. one.number < next) old.inside)) omega;
+      are_known = put (λ one. IsKnown allow after one.number)
+        (all_weaker (λ one. known_still _ one.number) (left (λ one. IsKnown allow history one.number) old.are_known))
+        (0, record { what = connected now next from; actions = actions }, refl, now, from, refl, may);
+      opened = (all_weaker (λ _ smaller same. omega (smaller, same)) old.opened_inside, old.opened);
+      opened_inside = all_cons (λ n. n < next + 1) omega (all_weaker (λ _ smaller. omega smaller) old.opened_inside);
+    }
+    where
+      after : History
+      after = record { what = connected now next from; actions = actions } ∷ history
+
+      left : (P : Stream → Type 0) → All P before → All P others
+      left P all = all_right P gone (all_moved P moves all)
+
+      put : (P : Stream → Type 0) → All P others → P (new_stream next now) → All P (others ++ [ new_stream next now ])
+      put P all one = all_append P others all (all_cons P {others = []} one none_at_all)
+
+      apart : (n : ℕ) (one : Stream) → HasAt others n one → next ≢ one.number
+      apart n one has same = omega (left (λ one. one.number < next) old.inside n one has, same)
+
+      same_written : (n : ℕ) → bytes_written n after ≡ bytes_written n history
+      same_written n = written_more _ history n ∙ append-nil (bytes_written n history)
+
+      same_taken : (n : ℕ) → messages n after ≡ messages n history
+      same_taken n = taken_more _ history n ∙ append-nil (messages n history)
+
+      none_taken : (n : ℕ) → next ≤ n → messages n after ≡ []
+      none_taken n above = same_taken n ∙ old.no_messages n above
+
+      same_read : (n : ℕ) → next ≢ n → bytes_read n after ≡ bytes_read n history
+      same_read n differs = if_other next n differs ∙ append-nil (bytes_read n history)
+
+  pub shifted : (entry : Entry) (history : History) {given : List Packet} {before after : List Stream}
+      {next now_next : ℕ}
+      → Shifts allow entry.what before after next now_next → Connected allow history given before next
+      → Connected allow (entry ∷ history) given after now_next
+  shifted entry history (closes gone moves same kind can elsewhere) old =
+      rw same (while_still entry history gone old moves kind can elsewhere)
+  shifted entry history (alters it new others out back same kind number alters_so elsewhere) old =
+      rw same (while_moving entry history it new others old out back kind number alters_so elsewhere)
+  shifted entry history {given} (opens_it now from gone others is may same moves new) old =
+      rw (same, new) (subst (λ w. Connected allow (record { what = w; actions = entry.actions } ∷ history) given _ _)
+          (sym is)
+        (while_opening now from entry.actions history gone others old moves may))
+
+  -- ---- Replies
+
+  gets_more : (number : ℕ) (given : List Packet) (one : Packet)
+      → gets number (given ++ [ one ]) ≡ gets number given ++ gets_one number one
+  unfolding gets
+  gets_more number [] one = append-nil (gets_one number one)
+  gets_more number (first ∷ others) one =
+      ap (λ l. gets_one number first ++ l) (gets_more number others one)
+      ∙ sym (append_assoc (gets_one number first) (gets number others) (gets_one number one))
+
+  -- A reply over UDP is none of any connection.
+  one_datagram : {history : History} {given : List Packet} {streams : List Stream} {next : ℕ} (to : SocketV4 ⊎ SocketV6)
+      (packet : List ℕ) → Connected allow history given streams next
+      → Connected allow history (given ++ [ (Datagram to, packet) ]) streams next
+  one_datagram {history} {given} to packet old = record {
+      written = λ n. subst (Begins (bytes_written n history)) (sym (same n)) (old.written n);
+      waits = λ n it has. same it.number ∙ old.waits n it has; heard = old.heard; to_hear = old.to_hear;
+      no_bytes = old.no_bytes; no_replies = λ n above. same n ∙ old.no_replies n above; no_messages = old.no_messages;
+      distinct = old.distinct; inside = old.inside; are_known = old.are_known; opened = old.opened;
+      opened_inside = old.opened_inside;
+    }
+    where
+      same : (n : ℕ) → gets n (given ++ [ (Datagram to, packet) ]) ≡ gets n given
+      same n = gets_more n given (Datagram to, packet) ∙ append-nil (gets n given)
+
+  -- A reply for a connection waits there, or the connection is gone.
+  one_answer : {now : ℕ} {history : History} {given : List Packet} {before after : List Stream} {next : ℕ} (number : ℕ)
+      (packet : List ℕ) → number < next → Answers now packet number before after
+      → Connected allow history given before next
+      → Connected allow history (given ++ [ (OverStream number, packet) ]) after next
+  one_answer {now} {history} {given} {before} {after} {next} number packet is_inside answers old = arrives answers
+    where
+      new : List Packet
+      new = given ++ [ (OverStream number, packet) ]
+
+      same : (n : ℕ) → number ≢ n → gets n new ≡ gets n given
+      same n differs = gets_more n given (OverStream number, packet)
+          ∙ adds_nothing (gets n given) (if_other number n differs)
+
+      goes_out : (n : ℕ) → Begins (bytes_written n history) (gets n new)
+      goes_out n = let (rest, is) = old.written n in
+          (rest ++ gets_one n (OverStream number, packet),
+            gets_more n given (OverStream number, packet) ∙ ap (λ l. l ++ gets_one n (OverStream number, packet)) is
+            ∙ append_assoc (bytes_written n history) rest (gets_one n (OverStream number, packet)))
+
+      -- Whichever connections are left, if none but the one that got the reply has the number.
+      builds : (streams : List Stream)
+          → All (λ it. gets it.number new ≡ bytes_written it.number history ++ it.waiting) streams
+          → All (λ it. bytes_read it.number history ≡ messages it.number history ++ it.heard) streams
+          → Distinct (numbers streams) → All (λ it. it.number < next) streams
+          → All (λ it. IsKnown allow history it.number) streams → Connected allow history new streams next
+      builds streams waits to_hear distinct inside are_known = record {
+          written = goes_out; waits = waits; heard = old.heard; to_hear = to_hear; no_bytes = old.no_bytes;
+          no_replies = λ n above. same n (λ is. omega (is_inside, is, above)) ∙ old.no_replies n above;
+          no_messages = old.no_messages; distinct = distinct; inside = inside; are_known = are_known;
+              opened = old.opened;
+          opened_inside = old.opened_inside;
+        }
+
+      others_wait : (streams : List Stream) → All (λ it. number ≢ it.number) streams
+          → All (λ it. gets it.number given ≡ bytes_written it.number history ++ it.waiting) streams
+          → All (λ it. gets it.number new ≡ bytes_written it.number history ++ it.waiting) streams
+      others_wait streams differ waits n it has = same it.number (differ n it has) ∙ waits n it has
+
+      arrives : Answers now packet number before after → Connected allow history new after next
+      arrives (inl (none, is)) = rw is
+          (builds before (others_wait before
+              (none_has none) old.waits) old.to_hear old.distinct old.inside old.are_known)
+      arrives (inr (at, it, has, is, inr (_, moves))) =
+          builds after
+            (others_wait after (differ_from {it = it} is (others_differ old.distinct moves))
+              (all_others _ (all_moved _ moves old.waits)))
+            (all_others _ (all_moved _ moves old.to_hear))
+            (distinct_right [ it.number ] (distinct_moved (map_moved (λ one. one.number) moves) old.distinct))
+            (all_others _ (all_moved _ moves old.inside)) (all_others _ (all_moved _ moves old.are_known))
+      arrives (inr (at, it, has, is, inl (becomes, are, set_so))) =
+          let (others, out, put_in) = changed before at has in
+          let back : Permᴰ (answered it now packet ∷ others) after =
+              Permᴰ.symm (subst (λ l. Permᴰ l (answered it now packet ∷ others))
+                  (sym (set_so ∙ ap (λ s. set before at s) are))
+                (put_in (answered it now packet))) in
+          let differ : All (λ one. number ≢ one.number) others =
+              differ_from {it = it} is (others_differ old.distinct out) in
+          builds after
+            (all_moved _ back (all_cons (λ it. gets it.number new ≡ bytes_written it.number history ++ it.waiting)
+              (gets_more it.number given (OverStream number, packet)
+                ∙ ap (λ l. gets it.number given ++ l) (if_same number it.number (sym is))
+                ∙ ap (λ l. l ++ framed packet) (all_first _ (all_moved _ out old.waits))
+                ∙ append_assoc (bytes_written it.number history) it.waiting (framed packet))
+              (others_wait others differ (all_others _ (all_moved _ out old.waits)))))
+            (all_moved _ back (all_cons (λ it. bytes_read it.number history ≡ messages it.number history ++ it.heard)
+              (all_first _ (all_moved _ out old.to_hear)) (all_others _ (all_moved _ out old.to_hear))))
+            (distinct_moved (map_moved (λ one. one.number) back)
+                (distinct_moved (map_moved (λ one. one.number) out) old.distinct))
+            (all_moved _ back (all_cons (λ it. it.number < next)
+              (all_first _ (all_moved _ out old.inside)) (all_others _ (all_moved _ out old.inside))))
+            (all_moved _ back (all_cons (λ it. IsKnown allow history it.number)
+              (all_first _ (all_moved _ out old.are_known)) (all_others _ (all_moved _ out old.are_known))))
+
+  snoc : (given : List Packet) (replies : List Reply) (reply : Reply) {place : Place} → reply.to ≡ place
+      → given ++ map packet_of (replies ++ [ reply ]) ≡ (given ++ map packet_of replies) ++ [ (place, reply.packet) ]
+  snoc given replies reply is =
+      ap (λ l. given ++ l) (map_append packet_of replies [ reply ])
+      ∙ sym (append_assoc given (map packet_of replies) [ packet_of reply ])
+      ∙ ap (λ p. (given ++ map packet_of replies) ++ [ (p, reply.packet) ]) is
+
+  pub delivered : {now : ℕ} {history : History} {given : List Packet} {replies : List Reply}
+      {before after : List Stream}
+      {sent : List server-Datagram} {next : ℕ} → Delivers now replies before after sent
+      → All (λ it. IsInside next it.to) replies → Connected allow history given before next
+      → Connected allow history (given ++ map packet_of replies) after next
+  delivered {history} {given} {before} {next} Delivers.nothing _ old =
+      subst (λ l. Connected allow history l before next) (sym (append-nil given)) old
+  delivered {now} {history} {given} {before} {after} {next}
+      (Delivers.datagram {replies} reply to delivers is) inside old =
+      subst (λ l. Connected allow history l after next) (sym (snoc given replies reply is))
+        (one_datagram to reply.packet (delivered delivers (all_left (λ it. IsInside next it.to) replies inside) old))
+  delivered {now} {history} {given} {before} {after} {next}
+      (Delivers.stream {replies} reply number delivers is answers) inside old =
+      subst (λ l. Connected allow history l after next) (sym (snoc given replies reply is))
+        (one_answer number reply.packet
+          (subst (IsInside next) is
+              (all_first (λ it. IsInside next it.to) {others = []}
+              (all_right (λ it. IsInside next it.to) replies inside)))
+          answers (delivered delivers (all_left (λ it. IsInside next it.to) replies inside) old))

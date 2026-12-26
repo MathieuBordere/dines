@@ -1,0 +1,155 @@
+-- Lists with the same elements in another order.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.serve.specs.Promises use All, Distinct
+from std.List use List, Permᴰ, [], map, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- `rest` is the list without one `x`.
+  abbrev Without : (x : A) (list rest : List A) → Type 0
+  Without _ [] _ = ⊥
+  Without x (first ∷ others) rest =
+      ((first ≡ x) × (rest ≡ others)) ⊎ ((less : List A) × (rest ≡ first ∷ less) × Without x others less)
+
+  put_back : {x : A} (list : List A) {rest : List A} → Without x list rest → Permᴰ list (x ∷ rest)
+  put_back [] never = absurd never
+  put_back (first ∷ others) (inl (is, same)) = Permᴰ.cons is (subst (Permᴰ others) (sym same) (Permᴰ.refl others))
+  put_back {x} (first ∷ others) (inr (less, same, without)) =
+      subst (λ l. Permᴰ (first ∷ others) (x ∷ l)) (sym same)
+        (Permᴰ.trans (Permᴰ.cons refl (put_back others without)) (Permᴰ.swap refl refl))
+
+  pull : {x : A} {one other : List A} → Permᴰ one other → (rest : List A) → Without x one rest
+      → (left : List A) × Without x other left × Permᴰ rest left
+  pull Permᴰ.nil _ never = absurd never
+  pull (Permᴰ.cons {a} {b} {l₁} {l₂} is moves) rest (inl (here, same)) =
+      (l₂, inl (sym is ∙ here, refl), subst (λ l. Permᴰ l l₂) (sym same) moves)
+  pull (Permᴰ.cons {a} {b} {l₁} {l₂} is moves) rest (inr (less, same, without)) =
+      let (left, there, others) = pull moves less without in
+      (b ∷ left, inr (left, refl, there), subst (λ l. Permᴰ l (b ∷ left)) (sym same) (Permᴰ.cons is others))
+  pull (Permᴰ.swap {a} {b} {a'} {b'} {l} first second) rest (inl (here, same)) =
+      (a' ∷ l, inr (l, refl, inl (sym first ∙ here, refl)),
+        subst (λ m. Permᴰ m (a' ∷ l)) (sym same) (Permᴰ.cons second (Permᴰ.refl l)))
+  pull (Permᴰ.swap {a} {b} {a'} {b'} {l} first second) rest (inr (less, same, inl (here, same_2))) =
+      (b' ∷ l, inl (sym second ∙ here, refl),
+        subst (λ m. Permᴰ m (b' ∷ l)) (sym (same ∙ ap (λ m. a ∷ m) same_2)) (Permᴰ.cons first (Permᴰ.refl l)))
+  pull (Permᴰ.swap {a} {b} {a'} {b'} {l} first second) rest (inr (less, same, inr (fewer, same_2, without))) =
+      (a' ∷ b' ∷ fewer, inr (b' ∷ fewer, refl, inr (fewer, refl, without)),
+        subst (λ m. Permᴰ m (a' ∷ b' ∷ fewer)) (sym (same ∙ ap (λ m. a ∷ m) same_2)) (Permᴰ.swap first second))
+  pull (Permᴰ.trans one two) rest without =
+      let (middle, there, moves) = pull one rest without in
+      let (left, last, others) = pull two middle there in
+      (left, last, Permᴰ.trans moves others)
+
+  -- An element that both lists have can leave both.
+  pub cancel : {x : A} {one other : List A} → Permᴰ (x ∷ one) (x ∷ other) → Permᴰ one other
+  cancel {x} {one} {other} same =
+      let (left, there, moves) = pull same one (inl (refl, refl)) in
+      elim there [
+        | inl parts ↦ subst (Permᴰ one) parts.1 moves
+        | inr parts ↦ Permᴰ.trans (subst (Permᴰ one) parts.1 moves) (Permᴰ.symm (put_back other parts.2))
+      ]
+
+  -- ---- What holds for all elements
+
+  pub none_at_all : {P : A → Type 0} → All P []
+  none_at_all _ _ never = absurd (cc only never)
+
+  pub all_cons : (P : A → Type 0) {first : A} {others : List A} → P first → All P others → All P (first ∷ others)
+  all_cons P one _ zero x is = let same : _ ≡ x = cc only is in subst P same one
+  all_cons _ _ all (suc n) x at = all n x at
+
+  pub all_first : (P : A → Type 0) {first : A} {others : List A} → All P (first ∷ others) → P first
+  all_first _ {first} all = all 0 first refl
+
+  pub all_others : (P : A → Type 0) {first : A} {others : List A} → All P (first ∷ others) → All P others
+  all_others _ all n x at = all (suc n) x at
+
+  pub all_append : (P : A → Type 0) (one : List A) {other : List A} → All P one → All P other → All P (one ++ other)
+  all_append P [] _ all = all
+  all_append P (first ∷ others) some_ more =
+      all_cons P (all_first P some_) (all_append P others (all_others P some_) more)
+
+  pub all_left : (P : A → Type 0) (one : List A) {other : List A} → All P (one ++ other) → All P one
+  all_left _ [] _ = none_at_all
+  all_left P (first ∷ others) all = all_cons P (all_first P all) (all_left P others (all_others P all))
+
+  pub all_right : (P : A → Type 0) (one : List A) {other : List A} → All P (one ++ other) → All P other
+  all_right _ [] all = all
+  all_right P (_ ∷ others) all = all_right P others (all_others P all)
+
+  pub all_moved : (P : A → Type 0) {one other : List A} → Permᴰ one other → All P one → All P other
+  all_moved _ Permᴰ.nil all = all
+  all_moved P (Permᴰ.cons is moves) all =
+      all_cons P (subst P is (all_first P all)) (all_moved P moves (all_others P all))
+  all_moved P (Permᴰ.swap {a} {b} {a'} {b'} {l} first second) all =
+      all_cons P {others = b' ∷ l} (subst P second (all 1 _ refl))
+        (all_cons P {others = l} (subst P first (all 0 _ refl)) (λ n x at. all (suc (suc n)) x at))
+  all_moved P (Permᴰ.trans one two) all = all_moved P two (all_moved P one all)
+
+  pub all_weaker : {P Q : A → Type 0} {list : List A} → ((it : A) → P it → Q it) → All P list → All Q list
+  all_weaker gives all n x at = gives x (all n x at)
+
+mod _ {A B : Type 0} (f : A → B) where
+  pub all_map : (P : B → Type 0) (list : List A) → All (λ it. P (f it)) list → All P (map f list)
+  all_map _ [] _ = none_at_all
+  all_map P (first ∷ others) all =
+      all_cons P (all_first (λ it. P (f it)) all) (all_map P others (all_others (λ it. P (f it)) all))
+
+  pub all_unmap : (P : B → Type 0) (list : List A) → All P (map f list) → All (λ it. P (f it)) list
+  all_unmap _ [] _ = none_at_all
+  all_unmap P (first ∷ others) all =
+      all_cons (λ it. P (f it)) (all_first P all) (all_unmap P others (all_others P all))
+
+  pub map_append : (one other : List A) → map f (one ++ other) ≡ map f one ++ map f other
+  map_append [] _ = refl
+  map_append (first ∷ others) other = ap (λ l. f first ∷ l) (map_append others other)
+
+  pub map_moved : {one other : List A} → Permᴰ one other → Permᴰ (map f one) (map f other)
+  map_moved Permᴰ.nil = Permᴰ.nil
+  map_moved (Permᴰ.cons is moves) = Permᴰ.cons (ap f is) (map_moved moves)
+  map_moved (Permᴰ.swap first second) = Permᴰ.swap (ap f first) (ap f second)
+  map_moved (Permᴰ.trans one two) = Permᴰ.trans (map_moved one) (map_moved two)
+
+  -- Whatever moves in the images can move in the list itself.
+  pub lifted : {one other : List B} → Permᴰ one other → (list : List A) → one ≡ map f list
+      → (moved : List A) × (other ≡ map f moved) × Permᴰ list moved
+  lifted Permᴰ.nil list is = (list, is, Permᴰ.refl list)
+  lifted (Permᴰ.cons _ _) [] never = absurd (cc only never)
+  lifted (Permᴰ.cons {a} {b} {l₁} {l₂} is moves) (first ∷ others) same =
+      let (moved, image, all) = lifted moves others (cc only same) in
+      let head : b ≡ f first = cc only (is, same) in
+      (first ∷ moved, ap (λ x. x ∷ l₂) head ∙ ap (λ l. f first ∷ l) image, Permᴰ.cons refl all)
+  lifted (Permᴰ.swap _ _) [] never = absurd (cc only never)
+  lifted (Permᴰ.swap _ _) (_ ∷ []) never = absurd (cc only never)
+  lifted (Permᴰ.swap {a} {b} {a'} {b'} {l} first second) (x ∷ y ∷ others) same =
+      let one : a' ≡ f y = cc only (second, same) in
+      let two : b' ≡ f x = cc only (first, same) in
+      let rest : l ≡ map f others = cc only same in
+      (y ∷ x ∷ others,
+        ap (λ z. z ∷ b' ∷ l) one ∙ ap (λ z. f y ∷ z ∷ l) two ∙ ap (λ m. f y ∷ f x ∷ m) rest,
+        Permᴰ.swap refl refl)
+  lifted (Permᴰ.trans one two) list is =
+      let (middle, image, first) = lifted one list is in
+      let (moved, last, second) = lifted two middle image in
+      (moved, last, Permᴰ.trans first second)
+
+-- ---- Numbers that are all different
+
+pub distinct_moved : {one other : List ℕ} → Permᴰ one other → Distinct one → Distinct other
+unfolding Distinct
+distinct_moved Permᴰ.nil all = all
+distinct_moved (Permᴰ.cons is moves) (new, others) =
+    (all_moved (λ it. it ≢ _) moves (subst (λ x. All (λ it. it ≢ x) _) is new), distinct_moved moves others)
+distinct_moved (Permᴰ.swap {l} first second) (new, (new_2, others)) =
+    (all_cons (λ it. it ≢ _) (λ same. all_first (λ it. it ≢ _) new (second ∙ sym same ∙ sym first))
+        (subst (λ x. All (λ it. it ≢ x) l) second new_2),
+      (subst (λ x. All (λ it. it ≢ x) l) first (all_others (λ it. it ≢ _) new), others))
+distinct_moved (Permᴰ.trans one two) all = distinct_moved two (distinct_moved one all)
+
+pub distinct_right : (one : List ℕ) {other : List ℕ} → Distinct (one ++ other) → Distinct other
+unfolding Distinct
+distinct_right [] all = all
+distinct_right (_ ∷ others) (_, all) = distinct_right others all

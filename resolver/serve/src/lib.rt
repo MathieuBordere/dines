@@ -13,6 +13,6 @@ mod stream;
 mod watch;
 
 pub use frames::{framed, Frames, Next};
-pub use server::{Actions, Datagram, Server};
+pub use server::{Actions, Datagram, Event, Outcome, Server};
 pub use stream::Stream;
 pub use watch::Report;

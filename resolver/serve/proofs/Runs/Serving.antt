@@ -1,0 +1,245 @@
+-- What the desk does for its clients in a whole run: each question waits or has its answer, and nobody waits too long.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.config.types use network-Network as Network
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.specs.Lemmas.People use asks_people, moves_people
+from Rattle.lookup.specs.Tables use View, people, served, views
+from Rattle.lookup.types use question-Finished as Finished, question-Moment as Moment
+from Rattle.serve.crate.proofs.Runs.Answering use
+    IsClient, Open, answered_with, checker, clients, questions, settled, waits_as
+from Rattle.serve.crate.proofs.Runs.Changes use
+    Change, asks as asks_it, checks as checks_keys, goes as goes_it, replies as replies_it, rests
+from Rattle.serve.crate.proofs.Runs.Connecting use packet_of
+from Rattle.serve.crate.proofs.Runs.Permutations use
+    all_append, all_cons, all_map, all_moved, all_right, all_weaker, map_append, map_moved, none_at_all
+from Rattle.serve.crate.proofs.Runs.Timing use
+    Timely, asks_early, at_moment, earlier, fewer_too, later_too, moves_early, one_more_waits
+from Rattle.serve.specs.Desks use Settles
+from Rattle.serve.specs.Promises use All, Answered, InOrder, IsRight, asked, asked_by, moment_of
+from Rattle.serve.specs.Runs use Entry, History, checked
+from Rattle.serve.specs.States use Office
+from Rattle.serve.specs.Watching use begun, is_due
+from Rattle.serve.types use desk-Work as Work, watch-Watch as Watch
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, Permᴰ, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub asked_more : {allow : List Network} (entry : Entry) (history : History)
+    → asked allow (entry ∷ history) ≡ asked_by allow entry.what ++ asked allow history
+unfolding asked
+asked_more _ _ = refl
+
+check_asks_none : {allow : List Network} (entry : Entry) (moment : Moment) → entry.what ≡ checked moment
+    → asked_by allow entry.what ≡ []
+unfolding asked_by
+check_asks_none _ _ is = rw is refl
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (allow : List Network) where
+  pub record Serving (history : History) (done : List Answered) (now : Office W) : Type 0 where
+    pub live : List Open
+    pub replies : Permᴰ (asked allow history) (map (λ it. it.question) done ++ questions live)
+    pub right : All (IsRight W settings Happens) done
+    pub waits : now.waiting ≡ map waits_as live
+    pub are_clients : All IsClient live
+    pub below : All (λ it. it.number < now.number) live
+    pub positive : 0 < now.number
+    pub known : Permᴰ (checker now.watch.is_checking ++ clients live) (people (views now.questions))
+    pub timely : (time : ℕ) → InOrder history time → Timely (views now.questions) live time
+
+  pub record Served (entry : Entry) (history : History) (done : List Answered) (after : Office W)
+      (work : Work) : Type 0 where
+    pub new : List Answered
+    pub sent : map answered_with new ≡ map packet_of work.replies
+    pub serving : Serving (entry ∷ history) (done ++ new) after
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {allow : List Network} where
+  -- Who waited (`live`) is now done or still waits, and what `lookup` still knows are the clients that wait.
+  goes_along : {after : Office W} {work : Work} {watch : Watch} {finished : List (Finished W)}
+      (entry : Entry) (history : History) (done : List Answered) (moment : Moment) (live : List Open)
+      → moment_of entry.what ≡ some moment
+      → Permᴰ (asked allow (entry ∷ history)) (map (λ it. it.question) done ++ questions live)
+      → All (IsRight W settings Happens) done → All IsClient live → All (λ it. it.number < after.number) live
+      → 0 < after.number
+      → Settles W settings Happens moment.calendar after.memory (map waits_as live) watch
+      (served finished) after.waiting
+          after.watch work.replies work.reports
+      → Permᴰ (checker watch.is_checking ++ clients live) (served finished ++ people (views after.questions))
+      → (InOrder history moment.now → Timely (views after.questions) live moment.now)
+      → Served W settings Happens allow entry history done after work
+  goes_along {after} {work} entry history done moment live is_moment replies right are_clients below positive settles known
+      early =
+      let end = settled live (people (views after.questions)) settles refl are_clients known in
+      record {
+        new = end.done; sent = end.are_replies;
+        serving = record {
+          live = end.after;
+          replies = Permᴰ.trans replies
+            (subst (Permᴰ (map (λ it. it.question) done ++ questions live))
+              (ap (λ l. map (λ it. it.question) done ++ l)
+                  (map_append (λ it. it.question) end.gone end.after
+                      ∙ ap (λ l. l ++ questions end.after) (sym end.are_done))
+                ∙ sym (append_assoc (map (λ it. it.question) done) (map (λ it. it.question) end.done)
+                (questions end.after))
+                ∙ ap (λ l. l ++ questions end.after) (sym (map_append (λ it. it.question) done end.done)))
+              (Permᴰ.append_left (map (λ it. it.question) done) (map_moved (λ it. it.question) end.all)));
+          right = all_append (IsRight W settings Happens) done right end.are_right; waits = end.are_left;
+          are_clients = all_right IsClient end.gone (all_moved IsClient end.all are_clients);
+          below = all_right (λ it. it.number < after.number) end.gone
+              (all_moved (λ it. it.number < after.number) end.all below);
+          positive = positive; known = end.known;
+          timely = λ time in_order. let (no_later, in_order_then) =
+              at_moment entry history time moment is_moment in_order in
+            later_too no_later (fewer_too {gone = end.gone} end.all (early in_order_then));
+        };
+      }
+
+  -- The desk did nothing for the clients.
+  same_timely : {views : List View} {live : List Open} (entry : Entry) (history : History)
+      → ((time : ℕ) → InOrder history time → Timely views live time)
+      → (time : ℕ) → InOrder (entry ∷ history) time → Timely views live time
+  same_timely entry history old time in_order =
+      let (before, no_later, in_order_then) =
+          earlier entry history time in_order in later_too no_later (old before in_order_then)
+
+  all_known : {before : Office W} {history : History} {done : List Answered}
+      → Serving W settings Happens allow history done before
+      → All (λ n. n < before.number) (people (views before.questions))
+  all_known {before} old =
+      all_moved (λ n. n < before.number) old.known
+        (all_append (λ n. n < before.number) (checker before.watch.is_checking) (none before.watch.is_checking)
+          (all_map (λ it. it.number) (λ n. n < before.number) old.live old.below))
+    where
+      none : (is_checking : Bool) → All (λ n. n < before.number) (checker is_checking)
+      none true = all_cons (λ n. n < before.number) {others = []} old.positive none_at_all
+      none false = none_at_all
+
+  not_checking : (watch : Watch) (now : ℕ) → is_due watch now ≡ true → watch.is_checking ≡ false
+  not_checking watch now due = parts watch.is_on watch.is_checking _ due
+    where
+      parts : (is_on is_checking late : Bool) → (is_on && not is_checking && late) ≡ true → is_checking ≡ false
+      parts true false _ _ = refl
+      parts true true _ never = absurd (cc only never)
+      parts false _ _ never = absurd (cc only never)
+
+  pub step_serving : {before after : Office W} {work : Work} (entry : Entry) (history : History) (done : List Answered)
+      → Change W settings Happens allow entry.what before after work
+      → Serving W settings Happens allow history done before
+      → Served W settings Happens allow entry history done after work
+  step_serving {before} {after} entry history done (rests same _ _ none asks_none _) old = record {
+      new = []; sent = sym (ap (map packet_of) none);
+      serving = subst (Serving W settings Happens allow (entry ∷ history) (done ++ [])) (sym same) (record {
+        live = old.live;
+        replies = subst (λ l. Permᴰ l (map (λ it. it.question) (done ++ []) ++ questions old.live))
+          (sym (asked_more entry history ∙ ap (λ l. l ++ asked allow history) asks_none))
+          (subst (λ d. Permᴰ (asked allow history) (map (λ it. it.question) d ++ questions old.live))
+              (sym (append-nil done))
+            old.replies);
+        right = subst (All (IsRight W settings Happens)) (sym (append-nil done)) old.right; waits = old.waits;
+        are_clients = old.are_clients; below = old.below; positive = old.positive; known = old.known;
+        timely = same_timely entry history old.timely;
+      });
+    }
+  step_serving {before} {after} {work} entry history done
+      (replies_it question reply same _ _ only to right asks_one _) old =
+      record {
+        new = [ record { question = question; packet = reply.packet } ];
+        sent = ap (λ p. [ (p, reply.packet) ]) (sym to) ∙ sym (ap (map packet_of) only);
+        serving = subst (Serving W settings Happens allow (entry ∷ history)
+            (done ++ [ record { question = question; packet = reply.packet } ])) (sym same) (record {
+          live = old.live;
+          replies = subst (λ l. Permᴰ l
+              (map (λ it. it.question)
+              (done ++ [ record { question = question; packet = reply.packet } ]) ++ questions old.live))
+            (sym (asked_more entry history ∙ ap (λ l. l ++ asked allow history) asks_one))
+            (subst (λ d. Permᴰ (question ∷ asked allow history) (d ++ questions old.live))
+              (sym (map_append (λ it. it.question) done [ record { question = question; packet = reply.packet } ]))
+              (Permᴰ.trans (Permᴰ.cons refl old.replies)
+                (subst (Permᴰ (question ∷ (map (λ it. it.question) done ++ questions old.live)))
+                  (sym (append_assoc (map (λ it. it.question) done) [ question ] (questions old.live)))
+                  (Permᴰ.symm (Permᴰ.middle question (map (λ it. it.question) done) (questions old.live))))));
+          right = all_append (IsRight W settings Happens) done old.right
+            (all_cons (IsRight W settings Happens) {others = []} right none_at_all);
+          waits = old.waits; are_clients = old.are_clients; below = old.below; positive = old.positive;
+              known = old.known;
+          timely = same_timely entry history old.timely;
+        });
+      }
+  step_serving {before} {after} {work} entry history done
+      (asks_it moment question asked_it is_moment _ asks_one since is_question _ number
+          (_, _, finished, table, settles)) old =
+      goes_along entry history done moment (old.live ++ [ new ]) is_moment
+        (subst (λ l. Permᴰ l (map (λ it. it.question) done ++ questions (old.live ++ [ new ])))
+          (sym (asked_more entry history ∙ ap (λ l. l ++ asked allow history) asks_one))
+          (Permᴰ.trans (Permᴰ.cons refl old.replies)
+            (subst (Permᴰ (question ∷ (map (λ it. it.question) done ++ questions old.live)))
+              (append_assoc (map (λ it. it.question) done) (questions old.live) [ question ]
+                ∙ ap (λ l. map (λ it. it.question) done ++ l) (sym (map_append (λ it. it.question) old.live [ new ])))
+              (Permᴰ.append_comm [ question ] (map (λ it. it.question) done ++ questions old.live)))))
+        old.right (all_append IsClient old.live old.are_clients
+            (all_cons IsClient {others = []} (positive, is_question) none_at_all))
+        (all_append (λ it. it.number < after.number) old.live
+          (all_weaker (λ _ smaller. omega (smaller, number)) old.below)
+          (all_cons (λ it. it.number < after.number) {others = []} (omega number) none_at_all))
+        (omega number)
+        (subst (λ w. Settles W settings Happens moment.calendar after.memory w before.watch
+            (served finished) after.waiting
+            after.watch work.replies work.reports)
+          (ap (λ l. l ++ [ waits_as new ]) old.waits ∙ sym (map_append waits_as old.live [ new ])) settles)
+        (Permᴰ.trans
+          (subst (λ l. Permᴰ (checker before.watch.is_checking ++ l)
+              (before.number ∷ (checker before.watch.is_checking ++ clients old.live)))
+            (sym (map_append (λ it. it.number) old.live [ new ]))
+            (subst (λ l. Permᴰ l (before.number ∷ (checker before.watch.is_checking ++ clients old.live)))
+              (append_assoc (checker before.watch.is_checking) (clients old.live) [ before.number ])
+              (Permᴰ.append_comm (checker before.watch.is_checking ++ clients old.live) [ before.number ])))
+          (Permᴰ.trans (Permᴰ.cons refl old.known)
+            (Permᴰ.trans (asks_people {moment = moment} table)
+                (Permᴰ.append_comm (people (views after.questions)) (served finished)))))
+        (λ in_order. asks_early {moment = moment} table
+          (all_append (λ it. it.number ≡ before.number → moment.now ≤ it.question.since) old.live
+            (all_weaker (λ _ smaller same. absurd (omega (smaller, same))) old.below)
+            (all_cons (λ it. it.number ≡ before.number → moment.now ≤ it.question.since) {others = []}
+                (λ _. omega since) none_at_all))
+          (one_more_waits new (all_known old) (old.timely moment.now in_order)))
+    where
+      new : Open
+      new = record { question = question; number = before.number; asked = asked_it }
+
+      positive : before.number ≢ 0
+      positive same = omega (same, old.positive)
+  step_serving {before} {after} {work} entry history done
+      (checks_keys moment is due number (_, _, finished, table, settles)) old =
+      goes_along entry history done moment old.live (rw is refl)
+        (subst (λ l. Permᴰ l (map (λ it. it.question) done ++ questions old.live))
+          (sym (asked_more entry history
+              ∙ ap (λ l. l ++ asked allow history) (check_asks_none entry moment is))) old.replies)
+        old.right old.are_clients (all_weaker (λ _ smaller. omega (smaller, number)) old.below)
+            (omega (number, old.positive))
+        (subst (λ w. Settles W settings Happens moment.calendar after.memory w (begun before.watch)
+            (served finished) after.waiting
+            after.watch work.replies work.reports) old.waits settles)
+        (Permᴰ.trans (Permᴰ.cons refl (rw (not_checking before.watch moment.calendar due) at old.known))
+          (Permᴰ.trans (asks_people {moment = moment} table)
+              (Permᴰ.append_comm (people (views after.questions)) (served finished))))
+        (λ in_order. asks_early {moment = moment} table
+            (all_weaker (λ _ client same. absurd (client.0 same)) old.are_clients)
+          (old.timely moment.now in_order))
+  step_serving {before} {after} {work} entry history done
+      (goes_it moment is_moment _ asks_none (_, number, _, finished, moves, settles)) old =
+      goes_along entry history done moment old.live is_moment
+        (subst (λ l. Permᴰ l (map (λ it. it.question) done ++ questions old.live))
+          (sym (asked_more entry history ∙ ap (λ l. l ++ asked allow history) asks_none)) old.replies)
+        old.right old.are_clients (all_weaker (λ _ smaller. omega (smaller, number)) old.below)
+            (omega (number, old.positive))
+        (subst (λ w. Settles W settings Happens moment.calendar after.memory w before.watch
+            (served finished) after.waiting
+            after.watch work.replies work.reports) old.waits settles)
+        (Permᴰ.trans old.known
+          (Permᴰ.trans (moves_people {turn = record { moment = moment; token = before.token }} moves)
+              (Permᴰ.append_comm (people (views after.questions)) (served finished))))
+        (λ in_order. moves_early {turn = record { moment = moment; token = before.token }} moves
+            (old.timely moment.now in_order))

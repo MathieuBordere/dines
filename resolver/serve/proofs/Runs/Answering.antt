@@ -1,0 +1,154 @@
+-- R8 and N1 for a whole run: whoever asks waits or has its answer, and never both.
+
+from Prim.Native.Nat use ℕ
+from Rattle.cache.specs.Store use Memory
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.serve.crate.proofs.Runs.Connecting use Packet, packet_of
+from Rattle.serve.crate.proofs.Runs.Permutations use
+    all_append, all_cons, all_first, all_map, all_moved, all_right, all_unmap, all_weaker, cancel, lifted, map_append,
+    map_moved, none_at_all
+from Rattle.serve.specs.Desks use Ends, IsFound, NobodyIs, Settles, check, ends, nobody, nothing, way
+from Rattle.serve.specs.Promises use All, Answered, Asking, IsRight
+from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.Watching use Checks, ends as ends_check, idle
+from Rattle.serve.types use
+    Ask, desk-Reply as Reply, desk-Waiting as Waiting, question-Asked as Asked, watch-Report as Report, watch-Watch as
+    Watch
+from std.Bool use Bool, false, true
+from std.List use List, Permᴰ, [], append_assoc, map, ◌++◌, ◌∷◌
+use std.List.Permᴰ
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A question that waits, with the number of its client.
+pub record Open : Type 0 where
+  pub question : Asking
+  pub number : ℕ
+  pub asked : Asked
+
+abbrev pub waits_as : Open → Waiting
+waits_as it = record { number = it.number; to = it.question.place; asked = it.asked }
+
+abbrev pub clients : List Open → List ℕ
+clients = map (λ it. it.number)
+
+abbrev pub questions : List Open → List Asking
+questions = map (λ it. it.question)
+
+abbrev pub answered_with : Answered → Packet
+answered_with it = (it.question.place, it.packet)
+
+-- The check of the root keys asks as client 0.
+abbrev pub checker : (is_checking : Bool) → List ℕ
+checker true = [ 0 ]
+checker false = []
+
+abbrev pub IsClient : Open → Type 0
+IsClient it = (it.number ≢ 0) × (verdict it.question.packet ≡ Ask it.asked)
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
+  -- Some of the `before` got their answer, and `after` are the others. `rest` are those that `lookup` still knows.
+  pub record Settled (before : List Open) (left : List Waiting) (watch : Watch) (replies : List Reply)
+      (rest : List ℕ) : Type 0 where
+    pub done : List Answered
+    pub gone : List Open
+    pub after : List Open
+    pub are_left : left ≡ map waits_as after
+    pub are_replies : map answered_with done ≡ map packet_of replies
+    pub are_right : All (IsRight W settings Happens) done
+    pub are_done : map (λ it. it.question) done ≡ questions gone
+    pub all : Permᴰ before (gone ++ after)
+    pub known : Permᴰ (checker watch.is_checking ++ clients after) rest
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
+  -- Only the check of the root keys is client 0.
+  none_is_zero : {before after gone : List Open} → All IsClient before → Permᴰ before (gone ++ after)
+      → All (λ n. n ≢ 0) (clients after)
+  none_is_zero {after = after} {gone} all moves =
+      all_map (λ it. it.number) (λ n. n ≢ 0) after
+        (all_weaker (λ _ is. is.0) (all_right IsClient gone (all_moved IsClient moves all)))
+
+  ends_checking : {now : ℕ} {memory : Memory} {before : List Open} {left : List Waiting} {one two : Watch}
+      {replies : List Reply} {reports : List Report} {rest : List ℕ}
+      → Settled W settings Happens before left one replies (0 ∷ rest) → All IsClient before
+      → Checks W settings Happens now memory one two reports → Settled W settings Happens before left two replies rest
+  ends_checking {rest} it all (idle is_idle) =
+      let there : Permᴰ (clients it.after) (0 ∷ rest) = rw is_idle at it.known in
+      absurd (all_first (λ n. n ≢ 0) (all_moved (λ n. n ≢ 0) there (none_is_zero {gone = it.gone} all it.all)) refl)
+  ends_checking {rest} it all (ends_check _ is_checking _) = record {
+      done = it.done; gone = it.gone; after = it.after; are_left = it.are_left; are_replies = it.are_replies;
+      are_right = it.are_right; are_done = it.are_done; all = it.all;
+      known = cancel (rw is_checking at it.known);
+    }
+
+  nobody_there : {before : List Open} {left : List Waiting} {one : Watch} {replies : List Reply} {rest : List ℕ}
+      (number : ℕ) → number ≢ 0 → NobodyIs number left
+      → Settled W settings Happens before left one replies (number ∷ rest) → ⊥
+  nobody_there {left} {one} number is_one none it =
+      all_first (λ n. n ≢ number) (all_moved (λ n. n ≢ number) it.known (all_append (λ n. n ≢ number)
+        (checker one.is_checking) (no_checker one.is_checking) (all_map (λ it. it.number) (λ n. n ≢ number) it.after
+          (all_unmap waits_as (λ w. w.number ≢ number) it.after (subst (NobodyIs number) it.are_left none))))) refl
+    where
+      no_checker : (is_checking : Bool) → All (λ n. n ≢ number) (checker is_checking)
+      no_checker true = all_cons (λ n. n ≢ number) {others = []} (λ same. is_one (sym same)) none_at_all
+      no_checker false = none_at_all
+
+  one_answered : {before : List Open} {middle left : List Waiting} {one : Watch} {replies : List Reply} {rest : List ℕ}
+      (it : Waiting) (reply : Reply) → Permᴰ middle (it ∷ left) → Ends W settings Happens it reply → All IsClient before
+      → Settled W settings Happens before middle one replies (it.number ∷ rest)
+      → Settled W settings Happens before left one (replies ++ [ reply ]) rest
+  one_answered {before} {left} {one} {replies} {rest} it reply taken (to, found) all old =
+      let (moved, image, moves) = lifted waits_as taken old.after old.are_left in split moved image moves
+    where
+      split : (moved : List Open) → it ∷ left ≡ map waits_as moved → Permᴰ old.after moved
+          → Settled W settings Happens before left one (replies ++ [ reply ]) rest
+      split [] never _ = absurd (cc only never)
+      split (first ∷ others) image moves =
+          let is : it ≡ waits_as first = cc only image in
+          let now_all : Permᴰ before (old.gone ++ (first ∷ others)) =
+              Permᴰ.trans old.all (Permᴰ.append_left old.gone moves) in
+          let first_is : IsClient first =
+              all_first IsClient {others = others} (all_right IsClient old.gone (all_moved IsClient now_all all)) in
+          record {
+            done = old.done ++ [ record { question = first.question; packet = reply.packet } ];
+                gone = old.gone ++ [ first ];
+            after = others; are_left = cc only image;
+            are_replies = map_append answered_with old.done [ _ ]
+              ∙ ap (λ l. l ++ [ (first.question.place, reply.packet) ]) old.are_replies
+              ∙ ap (λ p. map packet_of replies ++ [ (p, reply.packet) ]) (sym (to ∙ ap (λ w. w.to) is))
+              ∙ sym (map_append packet_of replies [ reply ]);
+            are_right = all_append (IsRight W settings Happens) old.done old.are_right
+              (all_cons (IsRight W settings Happens) {others = []}
+                (rw first_is.1 (subst (λ w. IsFound W settings Happens w.asked
+                    (way w.to) reply.packet) is found)) none_at_all);
+            are_done = map_append (λ a. a.question) old.done [ _ ] ∙ ap (λ l. l ++ [ first.question ]) old.are_done
+              ∙ sym (map_append (λ o. o.question) old.gone [ first ]);
+            all = subst (Permᴰ before) (sym (append_assoc old.gone [ first ] others)) now_all;
+            known = cancel (Permᴰ.trans
+              (Permᴰ.symm (Permᴰ.middle first.number (checker one.is_checking) (clients others)))
+              (Permᴰ.trans (Permᴰ.append_left (checker one.is_checking) (Permᴰ.symm (map_moved (λ o. o.number) moves)))
+                (subst (λ n. Permᴰ (checker one.is_checking ++ clients old.after) (n ∷ rest)) (ap (λ w. w.number) is)
+                  old.known)));
+          }
+
+  pub settled : {now : ℕ} {memory : Memory} {waiting : List Waiting} {watch : Watch} {numbers : List ℕ}
+      {left : List Waiting}
+      {one : Watch} {replies : List Reply} {reports : List Report} (before : List Open) (rest : List ℕ)
+      → Settles W settings Happens now memory waiting watch numbers left one replies reports
+      → waiting ≡ map waits_as before → All IsClient before
+      → Permᴰ (checker watch.is_checking ++ clients before) (numbers ++ rest)
+      → Settled W settings Happens before left one replies rest
+  settled before rest nothing are all same = record {
+      done = []; gone = []; after = before; are_left = are; are_replies = refl; are_right = none_at_all;
+          are_done = refl;
+      all = Permᴰ.refl before; known = same;
+    }
+  settled {watch} before rest (check {clients = numbers} settles checks) are all same =
+      ends_checking (settled before (0 ∷ rest) settles are all
+        (subst (Permᴰ (checker watch.is_checking ++ clients before)) (append_assoc numbers [ 0 ] rest) same)) all checks
+  settled {watch} before rest (nobody {clients = numbers} number is_one settles none) are all same =
+      absurd (nobody_there number is_one none (settled before (number ∷ rest) settles are all
+        (subst (Permᴰ (checker watch.is_checking ++ clients before)) (append_assoc numbers [ number ] rest) same)))
+  settled {watch} before rest (ends {clients = numbers} it reply is_one settles taken answer) are all same =
+      one_answered it reply taken answer all (settled before (it.number ∷ rest) settles are all
+        (subst (Permᴰ (checker watch.is_checking ++ clients before)) (append_assoc numbers [ it.number ] rest) same))

@@ -1,0 +1,303 @@
+-- What holds for every run of the server, whatever happens to it: the seven points of `docs/THEOREM.md`. A run is a
+-- series of events, and all of this holds after each of them. So each reply comes after its question, for example.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.cache.specs.Cache use Refused
+from Rattle.cache.specs.Store use Memory
+from Rattle.config.types use network-Network as Network
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.specs.Queries use IsLog, IsQuery, Sent, special
+from Rattle.lookup.specs.Questions use checks_left
+from Rattle.lookup.specs.Tables use AllStrange
+from Rattle.lookup.types use query-Origin as Origin, query-Query as Query, question-Moment as Moment
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.resolve.specs.Addresses use may_ask as may_be_asked
+from Rattle.resolve.types use address-Reach as Reach
+from Rattle.serve.specs.Desks use IsFound, way
+from Rattle.serve.specs.Frames use framed
+from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.Replies use IsPacket, limit, refusing
+from Rattle.serve.specs.Runs use
+    Entry, Happening, History, IsWithin, arrived, broke, came, checked, connected, quiet, read, rested, took, woke,
+    wrote
+from Rattle.serve.specs.Servers use IsSilent, may_ask
+from Rattle.serve.specs.States use State
+from Rattle.serve.specs.Watching use AreRight, IsTrue
+from Rattle.serve.types use
+    Ask, Datagram, Refuse, Silence, Stream as OverStream, desk-Place as Place, question-Verdict as Verdict,
+    server-Actions as Actions, server-Datagram
+from Rattle.std.specs.System.NetRanges use ip_of
+from Rattle.trust.types use path-Found as Found
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, Permᴰ, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub All : {A : Type 0} → (A → Type 0) → List A → Type 0
+All P list = (at : ℕ) (it : _) → HasAt list at it → P it
+
+-- No two are equal.
+unfoldable pub Distinct : List ℕ → Type 0
+Distinct [] = Unit
+Distinct (first ∷ others) = All (λ it. it ≢ first) others × Distinct others
+
+-- ---- 1. Who gets a reply
+
+-- A packet with a question, where it came from, and when. Over TCP, that is when its connection had its turn.
+pub record Asking : Type 0 where
+  pub place : Place
+  pub packet : List ℕ
+  pub since : ℕ
+
+pub record Answered : Type 0 where
+  pub question : Asking
+  pub packet : List ℕ
+
+-- All packets get a reply, except those that are too short or marked as a reply themselves.
+abbrev pub wants : Verdict → Bool
+wants Silence = false
+wants _ = true
+
+-- Over UDP, only if the sender may ask. For a connection, that was decided when it was opened.
+unfoldable pub asked_by : (allow : List Network) → Happening → List Asking
+asked_by allow (came moment from packet) =
+    if may_ask allow (ip_of from) && wants (verdict packet)
+    then [ record { place = Datagram from; packet = packet; since = moment.now } ] else []
+asked_by _ (took moment number packet) =
+    if wants (verdict packet) then [ record { place = OverStream number; packet = packet; since = moment.now } ] else []
+asked_by _ _ = []
+
+unfoldable pub asked : (allow : List Network) → History → List Asking
+asked _ [] = []
+asked allow (last ∷ before) = asked_by allow last.what ++ asked allow before
+
+-- What went out over UDP, the oldest first.
+unfoldable pub datagrams : History → List server-Datagram
+datagrams [] = []
+datagrams (last ∷ before) = datagrams before ++ last.actions.datagrams
+
+-- What this event brought from a connection, sent to it, or took from what it said.
+abbrev pub read_by : (number : ℕ) → Happening → List ℕ
+read_by number (read this bytes) = if this == number then bytes else []
+read_by _ _ = []
+
+abbrev pub written_by : (number : ℕ) → Happening → List ℕ
+written_by number (wrote _ this bytes) = if this == number then bytes else []
+written_by _ _ = []
+
+abbrev pub taken_by : (number : ℕ) → Happening → List ℕ
+taken_by number (took _ this packet) = if this == number then framed packet else []
+taken_by _ _ = []
+
+abbrev pub opens : (number : ℕ) → Happening → Bool
+opens number (connected _ this _) = this == number
+opens _ _ = false
+
+-- What came in over this connection since it was opened, what went out, and which messages were taken from it.
+unfoldable pub bytes_read : (number : ℕ) → History → List ℕ
+bytes_read _ [] = []
+bytes_read number (last ∷ before) =
+    if opens number last.what then [] else bytes_read number before ++ read_by number last.what
+
+unfoldable pub bytes_written : (number : ℕ) → History → List ℕ
+bytes_written _ [] = []
+bytes_written number (last ∷ before) = bytes_written number before ++ written_by number last.what
+
+unfoldable pub messages : (number : ℕ) → History → List ℕ
+messages _ [] = []
+messages number (last ∷ before) = messages number before ++ taken_by number last.what
+
+abbrev pub opened_by : Happening → List ℕ
+opened_by (connected _ number _) = [ number ]
+opened_by _ = []
+
+-- The numbers of all connections there ever were.
+unfoldable pub connections : History → List ℕ
+connections [] = []
+connections (last ∷ before) = opened_by last.what ++ connections before
+
+-- The replies that go out over UDP, and those over this connection with their lengths in front.
+unfoldable pub over_udp : List Answered → List server-Datagram
+over_udp [] = []
+over_udp (first ∷ others) = elim first.question.place [
+    | Datagram to ↦ [ record { to = to; packet = first.packet; } ]
+    | OverStream _ ↦ []
+  ] ++ over_udp others
+
+unfoldable pub over_stream : (number : ℕ) → List Answered → List ℕ
+over_stream _ [] = []
+over_stream number (first ∷ others) = elim first.question.place [
+    | Datagram _ ↦ []
+    | OverStream this ↦ if this == number then framed first.packet else []
+  ] ++ over_stream number others
+
+abbrev pub Begins : (part whole : List ℕ) → Type 0
+Begins part whole = (rest : List ℕ) × (whole ≡ part ++ rest)
+
+-- Somebody who may ask opened this connection.
+abbrev pub IsKnown : (allow : List Network) → History → (number : ℕ) → Type 0
+IsKnown allow history number =
+    (at : ℕ) × (entry : Entry) × HasAt history at entry × (now : ℕ) × (from : ℕ ⊎ ℕ)
+    × (entry.what ≡ connected now number from) × (may_ask allow from ≡ true)
+
+-- ---- 4. When
+
+abbrev pub time_of : Happening → Option ℕ
+time_of (came moment _ _) = some moment.now
+time_of (connected now _ _) = some now
+time_of (wrote now _ _) = some now
+time_of (took moment _ _) = some moment.now
+time_of (checked moment) = some moment.now
+time_of (woke moment) = some moment.now
+time_of (arrived moment _ _) = some moment.now
+time_of (broke moment _) = some moment.now
+time_of (rested now) = some now
+time_of _ = none
+
+-- The monotonic clock never went back, and now it shows at least the last of these times.
+unfoldable pub InOrder : History → (now : ℕ) → Type 0
+InOrder [] _ = Unit
+InOrder (last ∷ before) now = elim (time_of last.what) [
+  | none ↦ InOrder before now
+  | some time ↦ (time ≤ now) × InOrder before time
+]
+
+-- ---- 5. Queries
+
+abbrev pub moment_of : Happening → Option Moment
+moment_of (came moment _ _) = some moment
+moment_of (took moment _ _) = some moment
+moment_of (checked moment) = some moment
+moment_of (woke moment) = some moment
+moment_of (arrived moment _ _) = some moment
+moment_of (broke moment _) = some moment
+moment_of _ = none
+
+-- A query with what it asks for, and the event that sent it.
+pub record Sending : Type 0 where
+  pub what : Happening
+  pub query : Query
+
+unfoldable pub sendings : History → List Sending
+sendings [] = []
+sendings (last ∷ before) =
+    map (λ query. record { what = last.what; query = query }) last.actions.queries ++ sendings before
+
+-- It goes to an address that may be asked, is about no special name, and its ID comes from the random number of its
+-- event. `asks` is what it says.
+pub record IsFine (reach : Reach) (it : Sending) (asks : Sent) : Type 0 where
+  pub address : it.query.address ≡ asks.address
+  pub tcp : it.query.tcp ≡ asks.tcp
+  pub may_ask : may_be_asked reach asks.address ≡ true
+  pub ordinary : special asks.name ≡ none
+  pub moment : Moment
+  pub event : moment_of it.what ≡ some moment
+  pub packet : IsQuery (moment.random % 2 ^ 16) asks.name asks.kind it.query.packet
+
+-- All queries for one question. `IsLog` has the limits: 150 in all, and 3 times the same one.
+pub record Group (reach : Reach) : Type 0 where
+  pub all : List Sending
+  pub asks : List Sent
+  pub fine : (at : ℕ) (it : Sending) (what : Sent) → HasAt all at it → HasAt asks at what → IsFine reach it what
+  pub same : length all ≡ length asks
+  pub few : IsLog asks
+
+unfoldable pub all_of : {reach : Reach} → List (Group reach) → List Sending
+all_of [] = []
+all_of (first ∷ others) = first.all ++ all_of others
+
+-- How often the daily check began.
+unfoldable pub checks : History → ℕ
+checks [] = 0
+checks (last ∷ before) = elim last.what [ checked _ ↦ suc (checks before) | _ ↦ checks before ]
+
+-- ---- 7. Reports
+
+-- The calendar's time of the last report, if no check began since.
+unfoldable pub last_report : History → Option ℕ
+last_report [] = none
+last_report (last ∷ before) = elim last.actions.reports [
+  | _ ∷ _ ↦ elim (moment_of last.what) [ none ↦ none | some moment ↦ some moment.calendar ]
+  | [] ↦ elim last.what [ checked _ ↦ none | _ ↦ last_report before ]
+]
+
+-- At least a day later, or the calendar went back by more than a day.
+abbrev pub IsDayApart : (first second : ℕ) → Type 0
+IsDayApart first second = (first + 86400 ≤ second) ⊎ (second + 86400 < first)
+
+-- The first check after a report begins a day later.
+unfoldable pub AreDaily : History → Type 0
+AreDaily [] = Unit
+AreDaily (last ∷ before) = AreDaily before × elim last.what [
+  | checked moment ↦ elim (last_report before) [ none ↦ Unit | some time ↦ IsDayApart time moment.calendar ]
+  | _ ↦ Unit
+]
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
+  -- 5 again: a packet over UDP that fits no open query changes nothing, and nothing goes out.
+  abbrev pub LeavesAlone : (before after : State W) → Moment → Origin → (packet : List ℕ) → Actions → Type 0
+  LeavesAlone before after moment origin packet actions =
+      AllStrange before.office.questions origin packet → IsSilent W before after actions
+
+  -- 2 and 3. An error at once, or what was found for this question. `IsFound` says what its label means, for signatures
+  -- that were checked at a moment that `Happens`.
+  abbrev pub IsRight : Answered → Type 0
+  IsRight it = elim (verdict it.question.packet) [
+    | Silence ↦ ⊥
+    | Refuse error ↦ IsPacket (refusing error) (limit error.head (way it.question.place)) it.packet
+    | Ask asked ↦ IsFound W settings Happens asked (way it.question.place) it.packet
+  ]
+
+  -- What was found when the reports were made. `memory` is the cache, and `refused` the root's keys that it holds as
+  -- failed.
+  abbrev pub AreFounded : Entry → Type 0
+  AreFounded entry =
+      (entry.actions.reports ≡ [])
+      ⊎ ((moment : Moment) × (moment_of entry.what ≡ some moment) × (found : Found W) × IsTrue settings Happens found
+        × (memory : Memory) × (refused : List Record) × Refused memory moment.calendar 48 [ 0 ] refused
+        × AreRight settings found refused entry.actions.reports)
+
+  pub record Promise (allow : List Network) (reach : Reach) (size : ℕ) (history : History)
+      (now : State W) : Type 0 where
+    -- 1. Each question has one reply or waits for it, and there are no other replies.
+    pub done : List Answered
+    pub waiting : List Asking
+    pub replies : Permᴰ (asked allow history) (map (λ it. it.question) done ++ waiting)
+    pub udp : datagrams history ≡ over_udp done
+    -- What a connection got are its replies in this order, and what it doesn't have yet waits for it, until it closes.
+    pub tcp : (number : ℕ) → Begins (bytes_written number history) (over_stream number done)
+    pub tcp_waits : All (λ it. over_stream it.number done ≡ bytes_written it.number history ++ it.waiting) now.streams
+    -- The questions of a connection are what came in over it, and what is left of that waits for its turn.
+    pub heard : (number : ℕ) → Begins (messages number history) (bytes_read number history)
+    pub to_hear : All (λ it. bytes_read it.number history ≡ messages it.number history ++ it.heard) now.streams
+    pub known : All (λ it. (moment : Moment) (number : ℕ) (packet : List ℕ) → it.what ≡ took moment number packet
+      → IsKnown allow history number) history
+    pub connections : Distinct (connections history)
+
+    -- 2 and 3.
+    pub right : All IsRight done
+
+    -- 4. When nothing is left to do, whoever still waits asked less than 13 seconds ago.
+    pub in_time : (time : ℕ) (before : History) → history ≡ quiet (rested time) ∷ before
+      → InOrder history time → All (λ it. time < it.since + 13000) waiting
+
+    -- 5. The queries for one question together are within the limits. Several clients may ask the same question, so
+    -- there are at most as many groups as questions, together with those of the daily check.
+    pub groups : List (Group reach)
+    pub queries : Permᴰ (sendings history) (all_of groups)
+    pub no_more : length groups ≤ length (asked allow history) + checks history
+    pub tokens : Distinct (map (λ it. it.query.token) (sendings history))
+
+    -- 6. No question has more than 60 signature checks left. `Checker` spends one for each, and `Moves` in
+    -- `lookup/specs/Tables.antt` says that they never get more.
+    pub within : IsWithin size now
+    pub few_wait : length waiting ≤ 4000
+    pub budget : All (λ it. checks_left it ≤ 60) now.office.questions
+
+    -- 7.
+    pub reports : All AreFounded history
+    pub daily : AreDaily history

@@ -1,0 +1,129 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Stepping {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.serve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.lookup.types use question-Moment as Moment
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.serve.specs.Runs use
+    AreFirst, Entry, WakesUp, arrived, broke, came, checked, connected, other, quiet, read, rested, took, woke, wrote
+from Rattle.serve.specs.Servers use GoesOn, Takes
+from Rattle.serve.specs.States use State, office, state
+from Rattle.serve.specs.Streams use Stream, TakesQuestion, has_question
+from Rattle.serve.types use More, TooLong, Whole, desk-Desk, server-Actions as Actions
+from native.List use take
+from std.Bool use true
+from std.List use List, []
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, ◌≡◌
+
+-- A connection that is ready doesn't need more bytes.
+never_more : (before after : Stream) → has_question before ≡ true → ¬ (TakesQuestion before after More)
+never_more before after ready (inl (paused, _, _)) = absurd (grind_qf)
+never_more before after ready (inr (paused, _, (_, short))) = absurd (grind_qf)
+
+-- The bytes that left are the first of those that waited.
+first_bytes : (now count number : ℕ) (before after : List Stream) → Takes now count number before after
+    → (bytes : List ℕ) × AreFirst count number before bytes
+first_bytes _ _ _ _ _ (inl (nobody, _)) = ([], inl (nobody, refl))
+first_bytes _ count _ _ _ (inr (at, it, has, is, _)) = (take count it.waiting, inr (at, it, has, is, refl))
+
+wakes_up : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {moment : Moment} (before after : State W)
+    (actions : Actions) → GoesOn W settings Happens moment before after (some actions)
+    → (entry : Entry) × WakesUp W settings Happens moment before after actions entry
+wakes_up {moment} _ _ actions (inl (allow, next, work, inl (due, number, asks), queries, reports, out)) =
+    (record { what = checked moment; actions = actions }, inl (refl, due,
+      (allow, next, work, (number, asks), queries, reports, out)))
+wakes_up {moment} _ _ actions (inl (allow, next, work, inr goes, queries, reports, out)) =
+    (record { what = woke moment; actions = actions },
+        inr (inl (refl, (allow, next, work, goes, queries, reports, out))))
+wakes_up {moment} _ _ actions (inr (it, Whole packet, turns)) =
+    (record { what = took moment it.number packet; actions = actions }, inr (inr (inl (it, packet, refl, turns))))
+wakes_up _ _ _ (inr (it, TooLong, turns)) = (quiet other, inr (inr (inr (it, refl, turns))))
+wakes_up _ _ _ (inr (it, More, (_, rest, _, ready, takes, _))) = absurd (never_more it rest ready takes)
+
+desk : {W : Type 0} {one other : desk-Desk W} → one ≡ other → office W one ≡ office W other
+desk {W} = ap (office W)
+
+mod _
+    ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ where
+  pub server-impl-Server-W-step-returns-clause-step : needs.server-impl-Server-W-step-returns-clause-step-goal
+  server-impl-Server-W-step-returns-clause-step W known =
+      let old = known.args.self.old in
+      elim known.match-event.branch [
+        | inl way ↦
+            let moment = way.in-Packet.field-0 in
+            let from = way.in-Packet.field-1 in
+            let packet = way.in-Packet.field-2 in
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Packet.is)
+              (record { what = came moment from packet.now; actions = way.packet.result },
+                  (refl, way.packet.ensures.packets))
+        | inr (inl way) ↦ elim way.match-connected.branch [
+            | inl one ↦
+                let now = way.in-Connected.field-0 in
+                let from = way.in-Connected.field-1 in
+                let (may, number, small, next, opens) = rw one.in-Some.is at way.connected.ensures.opens in
+                rw (known.end-self, way.self-is, way.outcome-is, one.outcome-is, way.in-Connected.is)
+                  (quiet (connected now one.in-Some.field-0 from), (refl, way.connected.ensures.same.0,
+                    desk way.connected.ensures.same.1, may, number, small, next, opens))
+            | inr one ↦
+                rw (known.end-self, way.self-is, way.outcome-is, one.outcome-is, way.in-Connected.is)
+                  (quiet other, (refl, ap (state W.W.Value) (rw one.in-None.is at way.connected.ensures.opens)))
+          ]
+        | inr (inr (inl way)) ↦
+            let (allow, same) = way.heard.ensures.same in
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Heard.is)
+              (quiet (read way.in-Heard.field-0 way.in-Heard.field-1.now),
+                  (refl, (allow, desk same, way.heard.ensures.number),
+                way.heard.ensures.touches))
+        | inr (inr (inr (inl way))) ↦
+            let (allow, same) = way.ended.ensures.same in
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Ended.is)
+              (quiet other, (refl, (allow, desk same, way.ended.ensures.number), way.ended.ensures.touches))
+        | inr (inr (inr (inr (inl way)))) ↦
+            let (allow, same) = way.disconnected.ensures.same in
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Disconnected.is)
+              (quiet other, (refl, (allow, desk same, way.disconnected.ensures.number),
+                  way.disconnected.ensures.touches))
+        | inr (inr (inr (inr (inr (inl way))))) ↦
+            let now = way.in-Took.field-0 in
+            let number = way.in-Took.field-1 in
+            let count = way.in-Took.field-2 in
+            let (allow, same) = way.took.ensures.same in
+            let (bytes, first) =
+              first_bytes now count number old.streams way.borrow-took.new.streams way.took.ensures.touches in
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Took.is)
+              (quiet (wrote now number bytes), (bytes, refl, first, (allow, desk same, way.took.ensures.number),
+                way.took.ensures.touches))
+        | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+            let moment = way.in-Arrived.field-0 in
+            let origin = way.in-Arrived.field-1 in
+            let packet = way.in-Arrived.field-2 in
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Arrived.is)
+              (record { what = arrived moment origin packet.now; actions = way.arrived.result },
+                  (refl, way.arrived.ensures.works,
+                way.arrived.ensures.strange))
+        | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Broken.is)
+              (record { what = broke way.in-Broken.field-0 way.in-Broken.field-1; actions = way.broken.result }, (refl,
+                way.broken.ensures.works))
+        | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ elim way.match-next.branch [
+            | inl one ↦
+                rw (known.end-self, way.self-is, way.outcome-is, one.outcome-is, way.in-Next.is)
+                  (wakes_up (state W.W.Value old) (state W.W.Value way.borrow-next.new) one.in-Some-next.field-0
+                    (rw one.in-Some-next.is at way.next.ensures.goes_on))
+            | inr one ↦
+                let (same, none_due, none_ready) = rw one.in-None-next.is at way.next.ensures.goes_on in
+                rw (known.end-self, way.self-is, way.outcome-is, one.outcome-is, way.in-Next.is)
+                  (quiet (rested way.in-Next.field-0.now), (refl, same, none_due, none_ready))
+          ]
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦
+            let (allow, same) = way.sweep.ensures.same in
+            rw (known.end-self, way.self-is, way.outcome-is, way.in-Sweep.is)
+              (quiet other, (refl, (allow, desk same, way.sweep.ensures.number), way.sweep.ensures.sweeps))
+      ]
