@@ -173,11 +173,7 @@ impl Cache {
 
     /// The records of an answer that failed validation, and that `answer` hides.
     pub fn refused(&self, now: u64, kind: u16, name: &Name) -> Vec<Record>
-        ensures {
-            (result ≡ []) ⊎ ((it : specs.Item)
-              × specs.Finds self.now now (specs.entry_key types.Bogus types.Records kind name.now) it
-              × (it.label ≡ types.Bogus) × (result ≡ it.answers))
-        }
+        ensures { specs.Refused self.now now kind name.now result }
     {
         let Some(item) = self.look(now, &entry_key(Label::Bogus, Nature::Records, kind, name.bytes())) else {
             return Vec::new();

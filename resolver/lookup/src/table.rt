@@ -61,7 +61,9 @@ impl<W: World> Table<W> {
     }
 
     /// The keys of the root that failed validation in the last minutes. Anyone may have made them.
-    pub fn refused_root_keys(&self, calendar: u64) -> Vec<Record> {
+    pub fn refused_root_keys(&self, calendar: u64) -> Vec<Record>
+        ensures { specs.Refused self.now.memory.vault.cache calendar 48 [ 0 ] result }
+    {
         self.memory.vault.refused(calendar, DNSKEY, &Name::root())
     }
 

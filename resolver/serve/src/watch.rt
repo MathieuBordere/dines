@@ -10,6 +10,7 @@ use trust::{End, Found, World};
 const DAY: u64 = 86_400;
 const HOUR: u64 = 3_600;
 const DNSKEY: u16 = 48;
+const IN: u16 = 1;
 const ROOT: [u8; 1] = [0];
 
 /// What the log has to say.
@@ -122,14 +123,22 @@ fn signs_keys(key: &Record) -> bool
     }
 }
 
-/// Whether there are keys, and no trust anchor fits any of them.
+/// Whether this is a key of the root, whatever its algorithm and flags.
+fn is_root_key(key: &Record) -> bool
+    ensures { result ≡ specs.is_root_key key.now }
+{
+    key.kind == DNSKEY && key.class == IN && is_same(key.owner.bytes(), &ROOT) && key.rdata.len() < 65_536
+}
+
+/// Whether there are keys, and no trust anchor fits any of them. A root that only has keys of algorithms that we don't
+/// know is such a case.
 fn has_strangers_only(settings: &Settings, keys: &[Record]) -> bool
     ensures right { result ≡ true → specs.AreStrangers settings.now keys.now }
     ensures complete { result ≡ false → ¬ (specs.AreStrangers settings.now keys.now) }
 {
     let mut out = false;
     for i in 0..keys.len() {
-        if may_sign(settings, &ROOT, &keys[i]) {
+        if is_root_key(&keys[i]) {
             if is_covered::<Standard>(settings, &ROOT, &keys[i]) {
                 return false;
             }

@@ -144,6 +144,19 @@ mod _
               (ends false checking way.new-in-None.ensures.value)
       ]
 
+  pub desk-impl-Desk-W-checked-returns-clause-exact : needs.desk-impl-Desk-W-checked-returns-clause-exact-goal
+  desk-impl-Desk-W-checked-returns-clause-exact W known = λ _.
+      let found = known.args.found.now in
+      let refused = known.refused_root_keys-refused.result in
+      let judged : IsResult W.W-World.settings found refused known.reports-all.result =
+        subst (λ s. IsResult s found refused known.reports-all.result) known.settings.ensures.value
+          (subst (λ l. IsResult known.settings.result.now found l known.reports-all.result) known.deref.ensures.value
+            known.reports-all.ensures.value) in
+      (refused, known.refused_root_keys-refused.ensures.value, elim known.match-all.branch [
+        | inl way ↦ inl (rw way.value-is (rw way.in-Some.is at judged))
+        | inr way ↦ inr (rw way.in-None.is at judged, way.value-is ∙ way.new-in-None.ensures.value)
+      ])
+
   pub desk-impl-Desk-W-wake-returns-then-is_due : needs.desk-impl-Desk-W-wake-returns-then-is_due-goal
   desk-impl-Desk-W-wake-returns-then-is_due W known =
       let due = sym known.is_due.ensures.value ∙ known.if-is_due.is in

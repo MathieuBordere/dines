@@ -113,4 +113,5 @@ mod _ {W : Type 0} where
       let most = limit asked.head tcp in
       ((is_for asked found ≡ true) × (code found.end ≢ 2) × IsPacket (whole asked found (code found.end)) most packet)
       ⊎ (((is_for asked found ≡ false) ⊎ (code found.end ≡ 2) ⊎ (tcp ≡ true)) × IsPacket (empty asked 2 0) most packet)
-      ⊎ ((tcp ≡ false) × IsPacket (empty asked (code found.end) 0x200) most packet)
+      ⊎ ((is_for asked found ≡ true) × (code found.end ≢ 2) × (tcp ≡ false)
+        × IsPacket (empty asked (code found.end) 0x200) most packet)

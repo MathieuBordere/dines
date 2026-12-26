@@ -2,14 +2,14 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.cache.specs.Items use Item, Label, Nature, holding, is_valid, item, rank
-from Rattle.cache.specs.Keys use plain
+from Rattle.cache.specs.Keys use entry_key, plain
 from Rattle.cache.specs.Life use briefly, lifetime
 from Rattle.cache.specs.Store use Adds, HasAt, IsLastBefore, IsNewest, IsTooLarge, Memory, entries
-from Rattle.cache.types use Bogus, Failure, Insecure, Secure, Unchecked
+from Rattle.cache.types use Bogus, Failure, Insecure, Records, Secure, Unchecked
 from Rattle.packet.specs.Messages use Record, writable
 from std.Bool use Bool, false, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌⊎◌, ◌≢◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -23,6 +23,14 @@ Finds memory now key it = Holds memory key it × (is_valid now it ≡ true)
 
 abbrev pub FindsNone : Memory → (now : ℕ) → (key : List ℕ) → Type 0
 FindsNone memory now key = (it : Item) → Holds memory key it → is_valid now it ≡ false
+
+-- These are the records of an answer that failed validation, or none if there is no such answer.
+abbrev pub Refused : Memory → (now kind : ℕ) → (name : List ℕ) → List Record → Type 0
+Refused memory now kind name records =
+    let key = entry_key Bogus Records kind name in
+    ((records ≡ []) × FindsNone memory now key)
+    ⊎ ((it : Item) × Finds memory now key it
+      × (((it.label ≡ Bogus) × (records ≡ it.answers)) ⊎ ((it.label ≢ Bogus) × (records ≡ []))))
 
 -- What the first of these keys with valid data has.
 abbrev pub FindsFirst : Memory → (now : ℕ) → (keys : List (List ℕ)) → (n : ℕ) → Item → Type 0

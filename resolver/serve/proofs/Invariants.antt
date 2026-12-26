@@ -9,7 +9,6 @@ from Rattle.serve.crate.given use
     watch-has_strangers_only-given, watch-unknown_keys-given
 from Rattle.cache.contracts use cache-Cache-read-Hidden
 from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.dnssec.specs.Signatures use may_sign
 from Rattle.lookup.contracts use log-Log-read-Hidden
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Messages use Record
@@ -19,7 +18,7 @@ from Rattle.serve.specs.Replies use shown
 from Rattle.serve.specs.Servers use
     Delivers, GoToAllowed, IsReady, NoneHas, NoneRests, RepliesAllowed, RestsLongest, may_ask
 from Rattle.serve.specs.Streams use Stream, has_question, is_over
-from Rattle.serve.specs.Watching use AreStrangersUntil, AreUnknownUntil, Checks
+from Rattle.serve.specs.Watching use AreStrangersUntil, AreUnknownUntil, Checks, is_root_key
 from Rattle.serve.types use desk-Reply as Reply
 from native.List use length
 from std.Bool use false, true
@@ -50,7 +49,7 @@ watch-has_strangers_only = record {
   loop-i = λ now.
       AreStrangersUntil now.i now.args.settings.now now.args.keys.now now.out
       × (now.out ≡ false → (at : ℕ) (key : Record) → at < now.i → HasAt now.args.keys.now at key
-        → ¬ (may_sign now.args.settings.now [ 0 ] key ≡ true));
+        → ¬ (is_root_key key ≡ true));
 }
 
 abbrev pub desk-impl-Desk-W-pass_on {𝓁} :

@@ -1,6 +1,8 @@
 -- The daily check of the root keys: O2 and O3.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.cache.specs.Cache use Refused
+from Rattle.cache.specs.Store use Memory
 from Rattle.cache.types use Secure
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.crypto.specs.Checks use standard
@@ -53,11 +55,15 @@ AreUnknownUntil count settings records reports =
 abbrev pub AreUnknown : Settings → List Record → List Report → Type 0
 AreUnknown settings records = AreUnknownUntil (length records) settings records
 
--- Among the first keys, there is one that may sign, if `any`. No trust anchor covers any of them.
+-- A key of the root, whatever its algorithm and flags.
+abbrev pub is_root_key : Record → Bool
+is_root_key key = key.kind == 48 && key.class == 1 && is_same key.owner [ 0 ] && length key.rdata <? 65536
+
+-- Among the first keys, there is one of the root, if `any`. No trust anchor covers any of them.
 abbrev pub AreStrangersUntil : (count : ℕ) → Settings → List Record → (any : Bool) → Type 0
 AreStrangersUntil count settings keys any =
-    (any ≡ true → (at : ℕ) × (key : Record) × HasAt keys at key × (may_sign settings [ 0 ] key ≡ true))
-    × ((at : ℕ) (key : Record) → at < count → HasAt keys at key → may_sign settings [ 0 ] key ≡ true
+    (any ≡ true → (at : ℕ) × (key : Record) × HasAt keys at key × (is_root_key key ≡ true))
+    × ((at : ℕ) (key : Record) → at < count → HasAt keys at key → is_root_key key ≡ true
       → ¬ (IsCovered standard settings [ 0 ] key))
 
 abbrev pub AreStrangers : Settings → List Record → Type 0
@@ -80,6 +86,13 @@ mod _ {W : Type 0} where
   IsResult settings found refused none =
       is_root_keys found ≡ true
       → ¬ ((found.end ≡ Records) × (found.label ≡ Secure)) × ¬ ((found.end ≡ Failure) × AreStrangers settings refused)
+
+  -- A check that found this reports exactly this, by the keys of the root that the cache holds as failed.
+  abbrev pub IsChecked : Memory → Settings → (now : ℕ) → Found W → List Report → Type 0
+  IsChecked memory settings now found reports =
+      (refused : List Record) × Refused memory now 48 [ 0 ] refused
+      × (IsResult settings found refused (some reports)
+        ⊎ (IsResult settings found refused none × (reports ≡ [])))
 
 -- What one event may do to the check, and what is reported with it. Only the end of a check reports something, and a
 -- check only begins when it is due.

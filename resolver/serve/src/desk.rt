@@ -193,6 +193,10 @@ impl<W: World> Desk<W> {
     fn checked(&mut self, calendar: u64, found: &Found<W>) -> Vec<Report>
         ensures same { self.new.waiting ≡ self.old.waiting }
         ensures checks { specs.Checks W W-World.settings calendar self.old.watch self.new.watch result }
+        ensures exact {
+            self.old.watch.is_checking ≡ true
+            → specs.IsChecked self.old.table.memory.vault.cache W-World.settings calendar found.now result
+        }
     {
         if !self.watch.is_checking() {
             return Vec::new();

@@ -3,6 +3,7 @@ pub mod Steps
 pub mod Queries
 pub mod Questions
 pub mod Tables
+pub from Rattle.cache.specs.Cache use Refused
 pub from Steps use *
 pub from Queries use *
 pub from Questions use *

@@ -4,6 +4,7 @@ pub mod Right
 pub mod Paths
 pub mod Entries
 pub from Rattle.core.specs.Sequences.Slice use HasAt
+pub from Rattle.cache.specs.Cache use Refused
 pub from Rattle.cache.types use item-Nature as Nature
 pub from Rattle.dnssec.types use settings-Settings as Settings
 pub from Rattle.dnssec.specs.Chain use AreMade, MayServe
