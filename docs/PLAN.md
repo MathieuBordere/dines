@@ -1,6 +1,6 @@
 # Plan
 
-Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: the drafts of the [trial](../trial/README.md) (step 1) and of the [rules](RULES.md) (step 2) are written, and all proofs of the trial are done. On 25 December 2026 the owner decided to continue with Rattle, with the [estimate](#effort) below. The [resolver](../resolver/README.md) has begun with packets.
+Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: the drafts of the [trial](../trial/README.md) (step 1) and of the [rules](RULES.md) (step 2) are written, and all proofs of the trial are done. On 25 December 2026 the owner decided to continue with Rattle, with the [estimate](#effort) below. Step 3 is nearly done: the [resolver](../resolver/README.md) runs and passes 303 of the 304 frozen tests.
 
 ## Design
 - **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) is one function: a state and an event go in, a new state and a list of actions come out. Time, random numbers and packets, with their sender, are part of the event. That makes it provable without a model of the network. The access list, the root key warning and reading the configuration are in the core too.
@@ -95,6 +95,7 @@ About **26 hours** of Claude's working time, and between 12 and 46. That include
 - **The rules for DNSSEC, measured:** 53 minutes with two reviews, for 1,792 lines of code and 2,174 of specifications and proofs. Fetching keys and DS records comes on top.
 - **Validation in the lookup, measured:** 1 hour and 35 minutes with three reviews, for about 2,100 lines of code and 2,700 of specifications and proofs. That the right things are asked is only tested.
 - **Crypto, measured:** about 65 minutes with two reviews, for 1,851 lines of code and 5,349 of specifications and proofs. That includes most of step 4: a signature is accepted exactly when the standards' formulas accept it. That those formulas add points is taken from the literature.
+- **Network and operation, measured:** about 80 minutes with four reviews, for about 3,400 lines of code and 2,800 of specifications and proofs. That includes passing the frozen tests, of which only two failed at first. The loop around the sockets is only tested.
 - **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
 ## Limits and risks
