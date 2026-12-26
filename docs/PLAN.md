@@ -91,6 +91,7 @@ About **26 hours** of Claude's working time, and between 12 and 46. That include
 - **Checkpoint:** packets come first. If they take over 5 hours, or over 10 lines of proof for each line of code, the owner decides again.
 - **Packets, measured:** 53 minutes with three reviews, for 851 lines of code and 4,032 of specifications and proofs. The other parts may be harder, so their estimates stay.
 - **Cache, measured:** 75 minutes with four reviews, for 1,070 lines of code and 4,172 of specifications and proofs.
+- **Resolving, measured:** 2 hours and 20 minutes with four reviews, for about 2,700 lines of code and 3,700 of specifications and proofs. That an answer has the right records is only tested.
 - **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
 ## Limits and risks
