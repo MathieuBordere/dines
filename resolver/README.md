@@ -122,7 +122,7 @@ All of it ends without a panic, and the proofs have no axioms.
 - **R1:** a packet only counts as a reply if it came from port 53 of the address that was asked, over the same protocol, to the socket of that query, and if its content matches as above. A packet that doesn't fit an open UDP query changes no question, sends nothing, and leaves the cache as it was.
 - **R6, R10:** every query goes to an address that `may_ask` allows, and none asks for a special name.
 - **R7:** `next_exchange` decides what servers see. For the first 4 steps of a descent, that is one label more than lies in their zone.
-- **R8:** in any run of events, each client that asked either still waits or got exactly one answer. A question ends when its 13 seconds are over and `wake` is called. `next_timer` is never later than that, and calling `wake` until it gives `None` ends.
+- **R8:** in any run of events, each client that asked either still waits or got exactly one answer. A question ends when its 13 seconds are over and `wake` is called. `next_timer` gives the first time at which a question has to go on, and calling `wake` until it gives `None` ends.
 - **R9:** a question never sends more than 150 queries, nor the same one to an address more than 3 times over UDP and 3 times over TCP.
 - **N4:** at most 500 questions are open, with 4,000 clients and 4 queries each. Only the oldest question gives way, and only if it is over 2 seconds old.
 

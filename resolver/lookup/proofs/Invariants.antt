@@ -3,10 +3,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌
 from Rattle.lookup.crate.given use log-times-given, question-impl-Question-work-given, servers-choose-given, table-due-given, table-has_place-given, table-hurry-given,
-    table-impl-Table-next_timer-given, table-oldest-given
+    table-oldest-given, table-soonest-given
 from Rattle.lookup.specs.Queries use HasAt, Sent, times
 from Rattle.lookup.specs.Questions use Same
-from Rattle.lookup.specs.Tables use IsNext, IsOldest, NoneDue, overdue, people, views
+from Rattle.lookup.specs.Tables use IsOldest, IsSoonest, NoneDue, overdue, people, views
 from Rattle.lookup.types use servers-Server as Server
 from native.List use length
 from std.Option use none, some
@@ -38,9 +38,9 @@ servers-choose = record {
       ];
 }
 
-abbrev pub table-impl-Table-next_timer {𝓁} : table-impl-Table-next_timer-given {𝓁, _}
-table-impl-Table-next_timer = record {
-  loop-i = λ now. IsNext now.self.now.questions now.i now.next;
+abbrev pub table-soonest {𝓁} : table-soonest-given {𝓁, _}
+table-soonest = record {
+  loop-i = λ now. elim now.best [ none ↦ now.i ≡ 0 | some at ↦ IsSoonest now.questions.now at now.i ];
 }
 
 abbrev pub table-hurry {𝓁} : table-hurry-given {𝓁, _}

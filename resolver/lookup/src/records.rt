@@ -64,6 +64,15 @@ pub fn names_outside(records: &[Record], zone: &Name) -> bool {
     false
 }
 
+pub fn has_dname(records: &[Record]) -> bool {
+    for record in records {
+        if record.kind == DNAME {
+            return true;
+        }
+    }
+    false
+}
+
 /// Where an alias in the cache leads: with a CNAME record of the name, or a DNAME record above it.
 pub fn leads_to(name: &Name, records: &[Record]) -> Option<Name> {
     for record in records {

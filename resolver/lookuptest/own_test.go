@@ -399,6 +399,263 @@ func TestSharedStep(t *testing.T) {
 	})
 }
 
+// names gives what a server was asked.
+func (l *lab) names(server string) (out []string) {
+	for _, q := range l.queries() {
+		if q.server == server {
+			out = append(out, q.name)
+		}
+	}
+	return out
+}
+
+// The zone below told that sub.test. exists. That doesn't tell the servers of
+// test. more, so they get no longer name (R7).
+func TestCacheDoesNotShowMore(t *testing.T) {
+	top := after(quick, refers([]string{"test. 3600 NS ns.test."}, "ns.test. 3600 A 192.0.2.1"))
+	middle := after(quick, refers([]string{"sub.test. 60 NS ns.sub.test."}, "ns.sub.test. 60 A 192.0.2.2"))
+	for _, records := range [][]string{{"sub.test. 3600 A 192.0.2.9"}, nil} {
+		below := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+			if q.Question[0].Name.String() != "sub.test." {
+				return answers("secret.sub.test. 60 A 192.0.2.7")(q)
+			}
+			m := answers(records...)(q)
+			if records == nil {
+				m.Authority = append(m.Authority, dnstest.MustRR("sub.test. 3600 SOA . . 1 2 3 4 3600"))
+			}
+			return m
+		})
+		inLab(t, dnstest.ScenarioConfig{}, map[string]server{root: top, "192.0.2.1": middle, "192.0.2.2": below}, func(l *lab) {
+			l.ask("sub.test.", dnstest.TypeA)
+			time.Sleep(65 * time.Second)
+			if m, _ := l.ask("secret.sub.test.", dnstest.TypeA); len(m.Answer) != 1 {
+				l.Errorf("%v", m)
+			}
+			for _, name := range l.names("192.0.2.1") {
+				if name != "sub.test." {
+					l.Errorf("test. was asked for %s", name)
+				}
+			}
+		})
+	}
+}
+
+// Long names grow by several labels at a time, so the servers of test. can miss
+// the start of a zone. What that zone noted about a longer name isn't for them.
+func TestNoteOfAnotherZone(t *testing.T) {
+	const below = "z6.l5.l4.l3.l2.test."
+	middle := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		if name := q.Question[0].Name.String(); !strings.HasSuffix(name, below) {
+			return answers(name + " 60 A 192.0.2.8")(q)
+		}
+		return refers([]string{below + " 3500 NS ns." + below}, "ns."+below+" 3500 A 192.0.2.2")(q)
+	})
+	top := after(quick, refers([]string{"test. 86400 NS ns.test."}, "ns.test. 86400 A 192.0.2.1"))
+	zone := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		return answers(q.Question[0].Name.String() + " 60 A 192.0.2.7")(q)
+	})
+	inLab(t, dnstest.ScenarioConfig{}, map[string]server{root: top, "192.0.2.1": middle, "192.0.2.2": zone}, func(l *lab) {
+		// The notes of test. are over at the third question, but not the one that z6 made at the second.
+		for i, name := range []string{"n12.n11.n10.n9.n8.k7.", "n12.n11.n10.n9.n8.m7.", "n12.n11.n10.n9.x8.m7."} {
+			time.Sleep([]time.Duration{0, 3400, 300}[i] * time.Second)
+			if m, _ := l.ask(name+below, dnstest.TypeA); len(m.Answer) != 1 {
+				l.Errorf("%v", m)
+			}
+		}
+		names := l.names("192.0.2.1")
+		if !slices.Contains(names, "m7."+below) {
+			l.Errorf("the case didn't occur: %v", names)
+		}
+		for _, name := range names {
+			if strings.Count(name, ".") > 7 {
+				l.Errorf("test. was asked for %s", name)
+			}
+		}
+	})
+}
+
+// Servers that answered for a name in between aren't asked for it again.
+func TestCacheSavesSteps(t *testing.T) {
+	zone := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		if name := q.Question[0].Name.String(); name != "test." {
+			return answers(name + " 60 A 192.0.2.7")(q)
+		}
+		return answers("test. 60 A 192.0.2.8")(q)
+	})
+	inLab(t, dnstest.ScenarioConfig{}, map[string]server{root: zone}, func(l *lab) {
+		l.ask("a.test.", dnstest.TypeA)
+		l.ask("b.test.", dnstest.TypeA)
+		if got, want := l.names(root), []string{"test.", "a.test.", "b.test."}; !slices.Equal(got, want) {
+			l.Errorf("asked for %v, not %v", got, want)
+		}
+	})
+}
+
+// The CNAME record that comes from a DNAME record is an answer itself (RFC 6672, section 3.1).
+func TestQuestionForMadeAlias(t *testing.T) {
+	zone := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		if q.Question[0].Name.String() == "a.old." {
+			return answers("old. 60 DNAME new.")(q)
+		}
+		return rcode(dnstest.RcodeNXDomain)(q)
+	})
+	for _, first := range []uint16{dnstest.TypeCNAME, dnstest.TypeA} {
+		inLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, map[string]server{root: zone}, func(l *lab) {
+			l.ask("a.old.", first)
+			before := len(l.queries())
+			m, _ := l.ask("a.old.", dnstest.TypeCNAME)
+			if m.Rcode != 0 || len(m.Answer) != 2 || m.Answer[0].Type != dnstest.TypeDNAME || m.Answer[1].Type != dnstest.TypeCNAME {
+				l.Errorf("after type %d: %v", first, m)
+			}
+			if first == dnstest.TypeCNAME && before != 1 || len(l.queries()) != before {
+				l.Errorf("after type %d: %v", first, l.queries())
+			}
+		})
+	}
+}
+
+// A server that answered isn't waited for, also if it may not be asked again.
+func TestAnsweredSocketCloses(t *testing.T) {
+	roots := []netip.Addr{netip.MustParseAddr(root), netip.MustParseAddr("198.41.0.5")}
+	// Both don't give an answer, and use up what may be asked over UDP or TCP.
+	noEDNS := func(count int, network string, q *dnstest.Msg) (time.Duration, []byte) {
+		if count < 3 {
+			return -1, nil
+		}
+		return quick, rcode(1)(q).Pack()
+	}
+	truncates := func(count int, network string, q *dnstest.Msg) (time.Duration, []byte) {
+		m := dnstest.Reply(q)
+		switch {
+		case network == "udp":
+			m.Flags |= dnstest.FlagTC
+		case q.EDNS != nil:
+			m.Rcode = 1
+		default:
+			return quick, nil
+		}
+		return quick, m.Pack()
+	}
+	for name, reply := range map[string]func(int, string, *dnstest.Msg) (time.Duration, []byte){"no EDNS": noEDNS, "truncates": truncates} {
+		t.Run(name, func(t *testing.T) { answeredSocketCloses(t, roots, reply) })
+	}
+}
+
+func answeredSocketCloses(t *testing.T, roots []netip.Addr, reply func(count int, network string, q *dnstest.Msg) (time.Duration, []byte)) {
+	seen := 0
+	for range 12 { // The order of the servers is random.
+		servers := map[string]server{}
+		inLab(t, dnstest.ScenarioConfig{NoMinimisation: true, RootServers: roots}, servers, func(l *lab) {
+			count := 0
+			servers[root] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
+				if network == "udp" {
+					count++
+				}
+				return reply(count, network, q)
+			}
+			servers[roots[1].String()] = func(string, *dnstest.Msg) (time.Duration, []byte) {
+				l.shell.mu.Lock()
+				defer l.shell.mu.Unlock()
+				if count == 3 {
+					seen++
+					if n := len(l.sockets); n != 1 {
+						l.Errorf("%d sockets are open", n)
+					}
+				}
+				return -1, nil
+			}
+			l.ask("a.test.", dnstest.TypeA)
+		})
+	}
+	if seen == 0 {
+		t.Error("the case didn't occur")
+	}
+}
+
+// The IPv4 address of the server is useless, but it has an IPv6 address.
+func TestServerWithForbiddenAddress(t *testing.T) {
+	zone := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		switch {
+		case q.Question[0].Name.String() != "ns.other.":
+			return refers([]string{"test. 60 NS ns.other."})(q)
+		case q.Question[0].Type == dnstest.TypeA:
+			return answers("ns.other. 60 A 127.0.0.1")(q)
+		}
+		return answers("ns.other. 60 AAAA 2001:500::1")(q)
+	})
+	works := after(quick, answers("a.test. 60 A 192.0.2.7"))
+	inLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, map[string]server{root: zone, "2001:500::1": works}, func(l *lab) {
+		if m, _ := l.ask("a.test.", dnstest.TypeA); len(m.Answer) != 1 {
+			l.Errorf("%v after %v", m, l.queries())
+		}
+	})
+}
+
+// A server that didn't respond goes last for a minute, however often others fail.
+func TestSilentServerGoesLast(t *testing.T) {
+	other := "198.41.0.5"
+	roots := []netip.Addr{netip.MustParseAddr(root), netip.MustParseAddr(other)}
+	works := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		if name := q.Question[0].Name.String(); !strings.HasSuffix(name, "bad.") {
+			return answers(name + " 60 A 192.0.2.7")(q)
+		}
+		return refers([]string{"bad. 3600 NS ns.bad."}, "ns.bad. 3600 A 192.0.2.1")(q)
+	})
+	servers := map[string]server{root: silent, other: works, "192.0.2.1": silent}
+	inLab(t, dnstest.ScenarioConfig{NoMinimisation: true, RootServers: roots}, servers, func(l *lab) {
+		for i := 0; len(l.names(root)) == 0; i++ {
+			l.ask(fmt.Sprintf("a%d.", i), dnstest.TypeA)
+		}
+		began := time.Now()
+		for i := range 20 {
+			l.ask(fmt.Sprintf("b%d.", i), dnstest.TypeA)
+		}
+		if n := len(l.names(root)); n != 1 {
+			l.Errorf("asked the silent server %d times", n)
+		}
+		l.ask("x.bad.", dnstest.TypeA)
+		var wg sync.WaitGroup
+		for i := range 200 {
+			wg.Go(func() { l.ask(fmt.Sprintf("y%d.bad.", i), dnstest.TypeA) })
+		}
+		wg.Wait()
+		if n := len(l.names("192.0.2.1")); n < 300 || time.Since(began) > 50*time.Second {
+			l.Errorf("%d failures in %v", n, time.Since(began))
+		}
+		for i := range 20 {
+			l.ask(fmt.Sprintf("c%d.", i), dnstest.TypeA)
+		}
+		if n := len(l.names(root)); n != 1 {
+			l.Errorf("asked the silent server %d times after many failures", n)
+		}
+		time.Sleep(time.Minute)
+		for i := range 20 {
+			l.ask(fmt.Sprintf("d%d.", i), dnstest.TypeA)
+		}
+		if n := len(l.names(root)); n != 2 {
+			l.Errorf("asked the silent server %d times instead of once more after a minute", n)
+		}
+	})
+}
+
+// The cache keeps notes of its own under two reserved types, which clients can't see.
+func TestReservedTypes(t *testing.T) {
+	works := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		return answers(q.Question[0].Name.String() + " 60 A 192.0.2.7")(q)
+	})
+	inLab(t, dnstest.ScenarioConfig{}, map[string]server{root: works}, func(l *lab) {
+		l.ask("a.test.", dnstest.TypeA)
+		for _, kind := range []uint16{0, 65535} {
+			if m, _ := l.ask("test.", kind); m.Rcode != dnstest.RcodeServFail || len(m.Answer) != 0 {
+				l.Errorf("type %d: %v", kind, m)
+			}
+		}
+		if n := len(l.queries()); n != 2 {
+			l.Errorf("%d queries instead of 2", n)
+		}
+	})
+}
+
 func TestTableIsBounded(t *testing.T) {
 	inLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, map[string]server{root: silent}, func(l *lab) {
 		var wg sync.WaitGroup

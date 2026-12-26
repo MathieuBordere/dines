@@ -41,20 +41,32 @@ impl Bad {
         Bad { seen: Vec::new() }
     }
 
+    /// Each address is there once, and the one that failed longest ago makes place.
     pub fn note(&mut self, address: Address, now: u64) {
-        if self.seen.len() >= MOST_BAD {
+        if let Some(at) = self.find(address) {
+            self.seen.remove(at);
+        } else if self.seen.len() >= MOST_BAD {
             self.seen.remove(0);
         }
         self.seen.push((address, now));
     }
 
     pub fn has(&self, address: Address, now: u64) -> bool {
-        for &(one, since) in &self.seen {
-            if one.number == address.number && now < since.saturating_add(PENALTY) {
-                return true;
+        match self.find(address) {
+            Some(at) => now < self.seen[at].1.saturating_add(PENALTY),
+            None => false,
+        }
+    }
+
+    fn find(&self, address: Address) -> Option<usize>
+        ensures { elim result [ None ↦ ⊤ | Some at ↦ at < length self.now.seen ] }
+    {
+        for at in 0..self.seen.len() {
+            if self.seen[at].0.number == address.number {
+                return Some(at);
             }
         }
-        false
+        None
     }
 }
 

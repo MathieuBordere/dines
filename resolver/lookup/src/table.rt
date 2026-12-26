@@ -52,17 +52,10 @@ impl Table {
 
     /// When to call `wake`, on the monotonic clock. `None` means that nothing is open.
     pub fn next_timer(&self) -> Option<u64>
-        ensures { specs.IsNext self.now.questions (length self.now.questions) result }
+        ensures { specs.IsNext self.now.questions result }
     {
-        let mut next: Option<u64> = None;
-        for i in 0..self.questions.len() {
-            let timer = self.questions[i].timer;
-            next = Some(match next {
-                Some(time) => time.min(timer),
-                None => timer,
-            });
-        }
-        next
+        let at = soonest(&self.questions)?;
+        Some(self.questions[at].timer)
     }
 
     /// A client asks something. Whoever calls this makes sure that the number of the client is new.
@@ -362,6 +355,28 @@ fn due(questions: &[Question], now: u64) -> Option<usize>
         }
     }
     None
+}
+
+/// The question that has to go on first.
+fn soonest(questions: &[Question]) -> Option<usize>
+    ensures {
+        elim result [
+          | None ↦ length questions.now ≡ 0
+          | Some at ↦ specs.IsSoonest questions.now at (length questions.now)
+        ]
+    }
+{
+    let mut best: Option<usize> = None;
+    for i in 0..questions.len() {
+        let is_sooner = match best {
+            Some(other) => questions[i].timer < questions[other].timer,
+            None => true,
+        };
+        if is_sooner {
+            best = Some(i);
+        }
+    }
+    best
 }
 
 fn oldest(questions: &[Question]) -> Option<usize>

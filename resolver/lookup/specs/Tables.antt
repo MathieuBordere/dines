@@ -54,10 +54,18 @@ abbrev pub IsFor : Asked → (name : List ℕ) (kind : ℕ) (checking_disabled :
 IsFor asked name kind checking_disabled =
     (asked.kind ≡ kind) × (asked.checking_disabled ≡ checking_disabled) × (is_same asked.name name ≡ true)
 
--- When the first of the first `count` questions has to go on.
-abbrev pub IsNext : List Question → (count : ℕ) → Option ℕ → Type 0
-IsNext _ count none = count ≡ 0
-IsNext questions count (some time) = (i : ℕ) (one : Question) → i < count → HasAt questions i one → time ≤ one.timer
+-- Of the first `count` questions, none has to go on before the one at `at`.
+abbrev pub IsSoonest : List Question → (at count : ℕ) → Type 0
+IsSoonest questions at count =
+    (it : Question) × HasAt questions at it
+    × ((i : ℕ) (one : Question) → i < count → HasAt questions i one → it.timer ≤ one.timer)
+
+-- When the first question has to go on. It is the timer of one of them, not just any earlier time.
+abbrev pub IsNext : List Question → Option ℕ → Type 0
+IsNext questions none = length questions ≡ 0
+IsNext questions (some time) =
+    (at : ℕ) × (it : Question) × HasAt questions at it × (it.timer ≡ time)
+    × ((i : ℕ) (one : Question) → i < length questions → HasAt questions i one → time ≤ one.timer)
 
 abbrev pub NoneDue : (now : ℕ) → List Question → (count : ℕ) → Type 0
 NoneDue now questions count = (i : ℕ) (one : Question) → i < count → HasAt questions i one → now < one.timer

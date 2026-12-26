@@ -3,19 +3,24 @@
 use crate::descent::Descent;
 use crate::log::Log;
 use crate::query::{query_packet, reply_to, Open, Origin, Query};
-use crate::records::{add_new, copies, leads_to, loopback, made_alias, names_outside, size};
+use crate::records::{add_new, copies, has_dname, leads_to, loopback, made_alias, names_outside, size};
 use crate::servers::{add_addresses, choose, renew, Bad, MOST_LOOKUPS};
 use crate::steps::next_exchange;
 use cache::{fresh, Cache, Item, Label, Nature};
-use packet::{ending, is_same, labels, Message, Name, Record};
+use packet::{ending, is_same, labels, new_record, Message, Name, Record};
 use resolve::{code, said, special, Address, Reach, Said, Special};
 
 const A: u16 = 1;
 const CNAME: u16 = 5;
 const AAAA: u16 = 28;
 const DS: u16 = 43;
-/// Type 0 can't be asked (RFC 6895, section 3.1). Under it, the cache keeps that all servers of a zone failed.
+/// Types 0 and 65535 are reserved (RFC 6895, section 3.1), so the cache keeps notes under them. The first one tells that
+/// all servers of a zone failed.
 const ALL_SERVERS: u16 = 0;
+/// The servers of a zone answered for this name, so no other zone starts there.
+const SAME_ZONE: u16 = 65_535;
+/// How long to believe that, in seconds. If it changes, the servers just see one label more.
+const SAME_ZONE_LIFE: u32 = 3_600;
 
 const FORMAT_ERROR: u32 = 1;
 
@@ -317,9 +322,7 @@ impl Question {
             Some(last) => last.token == token,
             None => true,
         };
-        if let Some(at) = self.open_at(token) {
-            self.close(at);
-        }
+        self.close_token(token);
         if is_last {
             return self.work(settings, turn, memory);
         }
@@ -362,12 +365,14 @@ impl Question {
         if reply.flags / 512 % 2 == 1 {
             // Truncated.
             if !open.tcp {
+                self.close_token(open.token);
                 return self.or_work(top, server, true, settings, turn, memory);
             }
             return self.useless(top, server, open.token, settings, turn, memory);
         }
         if code(&reply) == FORMAT_ERROR && !top.servers[server].plain {
             top.servers[server].plain = true;
+            self.close_token(open.token);
             return self.or_work(top, server, open.tcp, settings, turn, memory);
         }
         let Some(exchange) = top.exchange.take() else {
@@ -414,6 +419,7 @@ impl Question {
                 // Then nothing exists below it either (RFC 8020).
                 return self.finish_or_work(top, Outcome::MissingName { proofs }, settings, turn, memory);
             }
+            note_zone(&exchange.name, &top.zone, turn.moment.calendar, &mut memory.cache);
             top.known = exchange.labels;
             top.steps = top.steps.saturating_add(1);
             self.stack.push(top);
@@ -478,6 +484,9 @@ impl Question {
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
         let mut top = top;
+        if top.kind == ALL_SERVERS || top.kind == SAME_ZONE {
+            return self.finish(top, Outcome::Failure, settings, turn, memory);
+        }
         match special(top.name.bytes()) {
             Some(Special::Loopback) => return self.finish(top, Outcome::Loopback, settings, turn, memory),
             Some(Special::Missing) => {
@@ -490,6 +499,13 @@ impl Question {
             find_glue(&mut top, self.asked.arrived, settings, turn, memory);
         }
         if let Some(item) = memory.cache.answer(self.asked.arrived, top.kind, &top.name, self.asked.checking_disabled) {
+            if top.kind == CNAME && has_dname(&item.answers) {
+                // The CNAME record still has to be made.
+                if let Some(target) = leads_to(&top.name, &item.answers) {
+                    let found = Outcome::Alias { target, records: item.answers, proofs: item.authority };
+                    return self.finish(top, found, settings, turn, memory);
+                }
+            }
             return self.finish_with(top, item, settings, turn, memory);
         }
         if top.kind != CNAME {
@@ -533,17 +549,15 @@ impl Question {
             return Step::Again;
         }
         if let Some(item) = memory.cache.answer(self.asked.arrived, A, &exchange.name, self.asked.checking_disabled) {
-            match item.nature {
-                Nature::MissingName => {
-                    return self.finish(top, Outcome::MissingName { proofs: item.authority }, settings, turn, memory);
-                }
-                Nature::Records | Nature::MissingType => {
-                    top.known = exchange.labels;
-                    self.stack.push(top);
-                    return Step::Again;
-                }
-                Nature::Failure => {}
+            if let Nature::MissingName = item.nature {
+                return self.finish(top, Outcome::MissingName { proofs: item.authority }, settings, turn, memory);
             }
+        }
+        // Other data of the name may come from a zone that starts there. Then these servers don't get to see more.
+        if is_in_zone(&exchange.name, &top.zone, turn.moment.calendar, &memory.cache) {
+            top.known = exchange.labels;
+            self.stack.push(top);
+            return Step::Again;
         }
         top.exchange = Some(exchange);
         self.stack.push(top);
@@ -696,6 +710,14 @@ impl Question {
         }
     }
 
+    fn close_token(&mut self, token: u64)
+        ensures same { specs.Same self.old self.new }
+    {
+        if let Some(at) = self.open_at(token) {
+            self.close(at);
+        }
+    }
+
     pub fn close_all(&mut self)
         ensures same { specs.Same self.old self.new }
     {
@@ -713,24 +735,20 @@ impl Question {
         let Some(mut lower) = self.stack.pop() else {
             return self.conclude(top, found);
         };
-        // It was for the address of a server.
-        match found {
+        // It was for the address of a server. That isn't an alias (RFC 2181, section 10.3), so none is followed.
+        let lacks_address = match found {
             Outcome::Records { records, proofs: _ } => {
+                let before = lower.servers.len();
                 add_addresses(&records, &settings.reach, false, &mut lower.servers);
-                add_addresses(&top.glue, &settings.reach, true, &mut lower.servers);
-                self.stack.push(lower);
+                lower.servers.len() == before
             }
-            Outcome::MissingType { proofs: _ } => {
-                add_addresses(&top.glue, &settings.reach, true, &mut lower.servers);
-                self.stack.push(lower);
-                if top.kind == A && settings.reach.six {
-                    self.stack.push(Descent::new(top.name, AAAA));
-                }
-            }
-            _ => {
-                add_addresses(&top.glue, &settings.reach, true, &mut lower.servers);
-                self.stack.push(lower);
-            }
+            Outcome::MissingType { proofs: _ } => true,
+            _ => false,
+        };
+        add_addresses(&top.glue, &settings.reach, true, &mut lower.servers);
+        self.stack.push(lower);
+        if lacks_address && top.kind == A && settings.reach.six {
+            self.stack.push(Descent::new(top.name, AAAA));
         }
         Step::Again
     }
@@ -759,6 +777,10 @@ impl Question {
                 // Nobody could get this answer. Without a limit, long chains would fill the memory.
                 if size(&self.answers).saturating_add(size(&self.authority)) > MOST_BYTES {
                     return self.fail();
+                }
+                if self.asked.kind == CNAME {
+                    // The record that was made is the answer (RFC 6672, section 3.1).
+                    return self.end(End::Records);
                 }
                 self.stack.push(Descent::new(target, self.asked.kind));
                 Step::Again
@@ -878,6 +900,25 @@ impl Question {
         if is_ready || self.timer <= now {
             self.hurry(now);
         }
+    }
+}
+
+fn note_zone(name: &Name, zone: &Name, calendar: u64, cache: &mut Cache) {
+    if let Some(record) = new_record(zone.copy(), SAME_ZONE, SAME_ZONE_LIFE, &[]) {
+        let mut records = Vec::new();
+        records.push(record);
+        cache.add(calendar, Label::Insecure, Nature::Records, SAME_ZONE, name, records, Vec::new());
+    }
+}
+
+/// Whether the servers of this zone, and not of one above or below it, answered for the name.
+fn is_in_zone(name: &Name, zone: &Name, calendar: u64, cache: &Cache) -> bool {
+    let Some(item) = cache.answer(calendar, SAME_ZONE, name, true) else {
+        return false;
+    };
+    match item.answers.first() {
+        Some(record) => is_same(record.owner.bytes(), zone.bytes()),
+        None => false,
     }
 }
 
