@@ -1,6 +1,7 @@
 package lookuptest
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -341,6 +342,33 @@ func TestDNAMEComesWithAlias(t *testing.T) {
 			if want := []string{"old. 39", "a.old. 5", "a.new. 1"}; !slices.Equal(got, want) {
 				l.Errorf("from %s: %v, not %v", from, got, want)
 			}
+		}
+	})
+}
+
+// Each alias comes with signatures of 30 KB. Three of them don't fit in one message.
+func TestAliasesWithMuchData(t *testing.T) {
+	zone := after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+		name := q.Question[0].Name.String()
+		m := answers(name + " 60 CNAME a" + name)(q)
+		if name == "aaaaa.test." {
+			return answers(name + " 60 A 192.0.2.7")(q)
+		}
+		for i := range 30 {
+			signature := bytes.Repeat([]byte{byte(i)}, 1000)
+			data := append([]byte{0, 5, 13, 2, 0, 0, 0, 60, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, signature...)
+			m.Answer = append(m.Answer, dnstest.RR{Name: q.Question[0].Name, Type: dnstest.TypeRRSIG, Class: dnstest.ClassIN, TTL: 60, Data: data})
+		}
+		return m
+	})
+	inLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, map[string]server{root: zone}, func(l *lab) {
+		if m, _ := l.ask("aaa.test.", dnstest.TypeA); len(m.Answer) != 3 {
+			l.Errorf("two aliases: %d records with code %d", len(m.Answer), m.Rcode)
+		}
+	})
+	inLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, map[string]server{root: zone}, func(l *lab) {
+		if m, _ := l.ask("aa.test.", dnstest.TypeA); m.Rcode != dnstest.RcodeServFail || len(l.queries()) != 3 {
+			l.Errorf("three aliases: %d records with code %d after %d queries", len(m.Answer), m.Rcode, len(l.queries()))
 		}
 	})
 }

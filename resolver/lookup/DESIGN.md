@@ -32,6 +32,7 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 - An empty reply with AA that names servers of a zone outside the current one rules the server out. It doesn't know the name.
 - If a server's own zone gives other addresses for it than the zone above did, those from above go one round later.
 - Records that differ only in their TTL are given once (RFC 2181, section 5). Each is compared with the first 256, which bounds the work.
+- A question fails if what its aliases brought no longer fits in one message of 64 KB. Without this, a long chain with many signatures would fill the memory.
 - A question that has more to do goes on 1 ms later, not in the same moment. So calling `wake` until it gives `None` always ends.
 
 Until validation exists, everything counts as insecure, as in a resolver without trust anchors.

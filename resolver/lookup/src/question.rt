@@ -3,7 +3,7 @@
 use crate::descent::Descent;
 use crate::log::Log;
 use crate::query::{query_packet, reply_to, Open, Origin, Query};
-use crate::records::{add_new, copies, leads_to, loopback, made_alias, names_outside};
+use crate::records::{add_new, copies, leads_to, loopback, made_alias, names_outside, size};
 use crate::servers::{add_addresses, choose, renew, Bad, MOST_LOOKUPS};
 use crate::steps::next_exchange;
 use cache::{fresh, Cache, Item, Label, Nature};
@@ -31,6 +31,8 @@ const FAILURE_LIFE: u32 = 10;
 const MOST_ALIASES: u8 = 16;
 const MOST_REFERRALS: u8 = 20;
 const MOST_DEPTH: usize = 4;
+/// The size of a message over TCP.
+const MOST_BYTES: usize = 65_535;
 /// Queries of one question that may be open at once.
 const MOST_OPEN: usize = 4;
 /// Ends the work on one event in any case.
@@ -754,6 +756,10 @@ impl Question {
                     self.answers.push(record);
                 }
                 add_new(proofs, &mut self.authority);
+                // Nobody could get this answer. Without a limit, long chains would fill the memory.
+                if size(&self.answers).saturating_add(size(&self.authority)) > MOST_BYTES {
+                    return self.fail();
+                }
                 self.stack.push(Descent::new(target, self.asked.kind));
                 Step::Again
             }
