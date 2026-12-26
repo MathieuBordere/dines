@@ -14,6 +14,7 @@ from Rattle.packet.specs.Messages use Record
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
 from Rattle.packet.specs.Tree use is_same
 from Rattle.serve.types use InvalidKeys, UnknownKey, watch-Report as Report, watch-Watch as Watch
+from Rattle.trust.specs.Paths use IsEnd
 from Rattle.trust.types use Failure, Records, path-Found as Found
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -30,6 +31,10 @@ is_due it now = it.is_on && not it.is_checking && (it.ended + it.pause ≤? now 
 abbrev pub ended : Watch → (now : ℕ) (has_result : Bool) → Watch
 ended it now has_result =
     record it { ended = now; pause = if has_result then 86400 else 3600; is_checking = false; }
+
+-- The first check is due at once.
+abbrev pub new_watch : (is_on : Bool) → Watch
+new_watch is_on = record { ended = 0; pause = 0; is_on = is_on; is_checking = false }
 
 abbrev pub begun : Watch → Watch
 begun it = record it { is_checking = true; }
@@ -70,6 +75,12 @@ abbrev pub AreStrangers : Settings → List Record → Type 0
 AreStrangers settings keys = AreStrangersUntil (length keys) settings keys true
 
 mod _ {W : Type 0} where
+  -- What the label of an answer promises to a client that didn't set the CD flag.
+  abbrev pub IsTrue : Settings → (Happens : ℕ → Type 0) → Found W → Type 0
+  IsTrue settings Happens found =
+      found.checking_disabled ≡ false
+      → IsEnd settings Happens found.end found.label found.kind found.name found.answers found.authority
+
   abbrev pub is_root_keys : Found W → Bool
   is_root_keys found = found.kind == 48 && not found.checking_disabled && is_same found.name [ 0 ]
 
@@ -87,22 +98,18 @@ mod _ {W : Type 0} where
       is_root_keys found ≡ true
       → ¬ ((found.end ≡ Records) × (found.label ≡ Secure)) × ¬ ((found.end ≡ Failure) × AreStrangers settings refused)
 
-  -- A check that found this reports exactly this, by the keys of the root that the cache holds as failed.
-  abbrev pub IsChecked : Memory → Settings → (now : ℕ) → Found W → List Report → Type 0
-  IsChecked memory settings now found reports =
-      (refused : List Record) × Refused memory now 48 [ 0 ] refused
-      × (IsResult settings found refused (some reports)
-        ⊎ (IsResult settings found refused none × (reports ≡ [])))
-
--- What one event may do to the check, and what is reported with it. Only the end of a check reports something, and a
--- check only begins when it is due.
-mod _ (W : Type 0) (settings : Settings) (now : ℕ) where
+-- What the end of a check does and reports. `memory` is the cache at that moment.
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (now : ℕ) (memory : Memory) where
   abbrev pub Ending : (has_result : Bool) → List Report → Type 0
-  Ending true reports = (found : Found W) × (refused : List Record) × AreRight settings found refused reports
-  Ending false reports = reports ≡ []
+  Ending has_result reports =
+      (found : Found W) × IsTrue settings Happens found
+      × (refused : List Record) × Refused memory now 48 [ 0 ] refused
+      × elim has_result [
+        | true ↦ AreRight settings found refused reports
+        | false ↦ IsResult settings found refused none × (reports ≡ [])
+      ]
 
   pub data Checks : (before after : Watch) → List Report → Type 0 where
-    rests : {it : Watch} → Checks it it []
-    begins : {it : Watch} → is_due it now ≡ true → Checks it (begun it) []
-    ends : {it : Watch} {reports : List Report} (has_result : Bool) → (it.is_checking ≡ true) ⊎ (is_due it now ≡ true)
+    idle : {it : Watch} → it.is_checking ≡ false → Checks it it []
+    ends : {it : Watch} {reports : List Report} (has_result : Bool) → it.is_checking ≡ true
         → Ending has_result reports → Checks it (ended it now has_result) reports

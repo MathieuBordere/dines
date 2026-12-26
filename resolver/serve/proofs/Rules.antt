@@ -1,19 +1,14 @@
 -- The rules N2, O2, O3, D13 and D17, and A2 to A5, from what the contracts say. Nothing here mentions the program.
-
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.cache.types use Bogus, Insecure, Secure, Unchecked, item-Label as Label
 from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.packet.specs.Messages use Message, Question, Record, contents, message
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
 from Rattle.serve.specs.Questions use
     checking_disabled, has, of_message, only, question_code, refused, two, verdict, wants_label, with_proofs
 from Rattle.serve.specs.Replies use
     IsReply, code, empty, flags, is_for, is_proof, is_shown_secure, limit, questions, repeated, reply, shown, whole
-from Rattle.serve.specs.Watching use Checks, begins, ended, ends, is_due, rests
-from Rattle.serve.types use
-    Ask, Refuse, Silence, question-Asked as Asked, question-Head as Head, reply-Way as Way,
-    watch-Report as Report, watch-Watch as Watch
+from Rattle.serve.types use Ask, Refuse, Silence, question-Asked as Asked, question-Head as Head, reply-Way as Way
 from Rattle.trust.types use path-Found as Found
 from native.List use length
 from std.Bool use Bool, false, not, true, ◌||◌
@@ -142,57 +137,3 @@ no_proofs kind (first ∷ others) n it at = go (first.kind == kind || not (is_pr
     go true is _ zero at =
         let same : first ≡ it = cc only at in
         subst (λ r. (r.kind ≡ kind) ⊎ (is_proof r.kind ≡ false)) same grind_qf
-
--- ---- O2 and O3
-
--- Any events that report nothing.
-pub data Quiet (W : Type 0) (settings : Settings) : (before after : Watch) → Type 0 where
-  nothing : {it : Watch} → Quiet W settings it it
-  more : {one two three : Watch} (now : ℕ) → Quiet W settings one two → Checks W settings now two three []
-      → Quiet W settings one three
-
--- Between two reports a check began, at least 24 hours after the first one, or after the calendar went back by more
--- than a day.
-abbrev pub IsLater : (first start : ℕ) → Type 0
-IsLater first start = (first + 86400 ≤ start) ⊎ (start + 86400 < first)
-
--- The first report was the last thing that happened, or a check began in time.
-abbrev Since : (first : ℕ) → Watch → Type 0
-Since first it =
-    ((it.ended ≡ first) × (it.pause ≡ 86400) × (it.is_checking ≡ false)) ⊎ ((start : ℕ) × IsLater first start)
-
-due_means : (first now : ℕ) (it : Watch) → it.ended ≡ first → it.pause ≡ 86400 → is_due it now ≡ true
-    → IsLater first now
-unfolding if◌then◌else◌
-due_means first now it ended pause is = grind_qf
-
-just_ended : {W : Type 0} {settings : Settings} (first : ℕ) {one two : Watch} {reports : List Report}
-    → Checks W settings first one two reports → reports ≢ [] → Since first two
-unfolding if◌then◌else◌
-just_ended first rests some_report = absurd (some_report refl)
-just_ended first (begins _) some_report = absurd (some_report refl)
-just_ended first (ends true _ _) _ = inl (refl, refl, refl)
-just_ended first (ends false _ nothing_new) some_report = absurd (some_report nothing_new)
-
-moved : {W : Type 0} {settings : Settings} {first : ℕ} (now : ℕ) {one two : Watch} {reports : List Report}
-    → Checks W settings now one two reports → Since first one
-    → (reports ≢ [] → (start : ℕ) × IsLater first start) × Since first two
-moved _ _ (inr later) = (λ _. later, inr later)
-moved _ rests since = (λ some_report. absurd (some_report refl), since)
-moved {first} now {one} (begins due) (inl (ended, pause, _)) =
-    (λ some_report. absurd (some_report refl), inr (now, due_means first now one ended pause due))
-moved _ (ends _ (inl never) _) (inl (_, _, idle)) = absurd (cc only (never, idle))
-moved {first} now {one} (ends _ (inr due) _) (inl (ended, pause, _)) =
-    let later : (start : ℕ) × IsLater first start = (now, due_means first now one ended pause due) in
-    (λ _. later, inr later)
-
-quiet_moves : {W : Type 0} {settings : Settings} {first : ℕ} {one two : Watch} → Quiet W settings one two
-    → Since first one → Since first two
-quiet_moves nothing since = since
-quiet_moves (more now before last) since = (moved now last (quiet_moves before since)).1
-
-pub once_a_day : {W : Type 0} {settings : Settings} {one two three four : Watch} (first second : ℕ)
-    {reports others : List Report} → Checks W settings first one two reports → reports ≢ [] → Quiet W settings two three
-    → Checks W settings second three four others → others ≢ [] → (start : ℕ) × IsLater first start
-once_a_day first second before reported quiet after reported_more =
-    (moved second after (quiet_moves quiet (just_ended first before reported))).0 reported_more

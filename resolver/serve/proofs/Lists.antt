@@ -1,17 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Lists ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌≤◌
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.packet.specs.Messages use Record
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
 from Rattle.serve.specs.Questions use edns, version
 from Rattle.serve.specs.Replies use is_proof, shown
+from native.List use length, take
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use some
-from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {first : Record} {others all : List Record} (is : all ≡ first ∷ others) where
   pub edns_here : first.kind ≡ 41 → edns all
@@ -42,6 +43,24 @@ pub shown_later : (all : Bool) (kind : ℕ) (first : Record) (others : List Reco
     → shown all kind (first ∷ others) ≡ shown all kind others
 unfolding shown if◌then◌else◌
 shown_later all kind first others none other proof = grind_qf
+
+mod _ {A : Type 0} where
+  -- What a loop that goes by numbers has seen.
+  pub take_next : (list : List A) (i : ℕ) {x : A} → HasAt list i x → take (i + 1) list ≡ take i list ++ [ x ]
+  take_next list i has =
+      let one : i + 1 ≡ suc i = omega in
+      ap (λ n. take n list) one ∙ next list i has
+    where
+      next : (list : List A) (i : ℕ) {x : A} → HasAt list i x → take (suc i) list ≡ take i list ++ [ x ]
+      next [] _ never = absurd (cc only never)
+      next (first ∷ _) zero is = ap (λ x. [ x ]) (cc only is)
+      next (first ∷ others) (suc i) has = ap (λ l. first ∷ l) (next others i has)
+
+  pub take_all : (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+  take_all [] zero _ = refl
+  take_all [] (suc _) _ = refl
+  take_all (_ ∷ _) zero never = absurd (omega only never)
+  take_all (first ∷ others) (suc i) all = ap (λ l. first ∷ l) (take_all others i (omega only all))
 
 mod _ {A : Type 0} where
   abbrev pub Each : (P : A → Type 0) → List A → Type 0

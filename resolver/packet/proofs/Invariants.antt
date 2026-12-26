@@ -16,7 +16,8 @@ from Rattle.packet.crate.proofs.Ordered use Kept
 from Rattle.packet.crate.proofs.Reading use joined
 from Rattle.packet.crate.proofs.Writing use Wrote
 from Rattle.packet.specs.Canonical use all_data, label_count, lowered, signed_records, without_labels
-from Rattle.packet.specs.Messages use Question, Record, are_small, one_options, question, resource, without_options
+from Rattle.packet.specs.Messages use
+    Question, Record, are_small, most_for_questions, most_for_records, one_options, question, resource, without_options
 from Rattle.packet.specs.Names use most_steps, name
 from Rattle.packet.specs.Rdata use are_options, fields, is_bitmap, layout_in
 from Rattle.packet.specs.Reader use times
@@ -86,14 +87,18 @@ writer-are_small = record {
 abbrev pub writer-write_questions {𝓁} : writer-write_questions-given {𝓁, _}
 writer-write_questions = record {
   loop-question = λ now.
-      (done : List Question) × (now.questions.now ≡ done ++ now.question-iterator)
+      (length now.out.old + most_for_questions now.question-iterator
+        ≤ length now.out-initial.old + most_for_questions now.questions.now)
+      × (done : List Question) × (now.questions.now ≡ done ++ now.question-iterator)
       × Wrote question now.out-initial.old now.out.old done;
 }
 
 abbrev pub writer-write_records {𝓁} : writer-write_records-given {𝓁, _}
 writer-write_records = record {
   loop-record = λ now.
-      (done : List Record) × (now.records.now ≡ done ++ now.record-iterator)
+      (length now.out.old + most_for_records now.record-iterator
+        ≤ length now.out-initial.old + most_for_records now.records.now)
+      × (done : List Record) × (now.records.now ≡ done ++ now.record-iterator)
       × (are_small now.record-iterator ≡ true)
       × Wrote resource now.out-initial.old now.out.old done;
 }

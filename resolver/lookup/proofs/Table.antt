@@ -9,11 +9,11 @@ from Rattle.lookup.crate.proofs.Lists use
     fits, is_due, length_views, put_back, put_back_early, room, same_overdue, same_view, set_overdue, set_views,
     still_fits, view_at
 from Rattle.lookup.specs.Queries use HasAt, Sent
-from Rattle.lookup.specs.Questions use Answers, Goes, HasEnded, IsOf, Logged, Question
+from Rattle.lookup.specs.Questions use Answers, Goes, HasEnded, IsOf, Logged, Question, checks_left
 from Rattle.lookup.specs.Tables use
     Adds, Evicts, GoesOn, IsFor, IsOldest, Settles, View, overdue, people, served, view, views
 from Rattle.lookup.types use
-    Again, Ask, Begin, End, Wait, query-Query as Query, question-Finished as Finished,
+    Again, Ask, Begin, End, Wait, question-Asked as Asked, query-Query as Query, question-Finished as Finished,
     question-Step as Step, question-Turn as Turn, table-Actions as Actions
 from Rattle.packet.specs.Lemmas.Taken use changed, inside, same_some, taken
 from Rattle.trust.types use path-Found as Found
@@ -210,63 +210,83 @@ table-impl-Table-W-make_room-in_bounds-value W known =
     subst (λ l. known.in-Some.field-0 < length l) (known.deref.ensures.value ∙ sym known.deref-2.ensures.value)
       (inside known.deref.result.now has)
 
-pub table-impl-Table-W-make_room-take_out-question-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-make_room-take_out-question-requires-goal
-table-impl-Table-W-make_room-take_out-question-requires W known =
+pub table-impl-Table-W-make_room-give_up-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-make_room-give_up-requires-goal
+table-impl-Table-W-make_room-give_up-requires W known =
     let (_, has, _) = rw known.in-Some.is at known.oldest-at.ensures.value in
     subst (λ l. known.in-Some.field-0 < length l) known.deref.ensures.value (inside known.deref.result.now has)
 
-pub table-impl-Table-W-make_room-invariant_of-self : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-make_room-invariant_of-self-goal
-table-impl-Table-W-make_room-invariant_of-self W known =
+pub table-impl-Table-W-give_up-invariant_of-self : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-give_up-invariant_of-self-goal
+table-impl-Table-W-give_up-invariant_of-self W known =
     let old = known.ranges.self-invariant in
     let (few, few_clients) = roomy {next = known.take_out-question.result} refl (old.few, old.few_clients)
       known.take_out-question.ensures.perm refl in
     record { few = omega few; few_clients = omega few_clients }
 
-pub table-impl-Table-W-make_room-settle-requires-clause-few : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-make_room-settle-requires-clause-few-goal
-table-impl-Table-W-make_room-settle-requires-clause-few W known =
+pub table-impl-Table-W-give_up-settle-requires-clause-few : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-give_up-settle-requires-clause-few-goal
+table-impl-Table-W-give_up-settle-requires-clause-few W known =
     let old = known.ranges.self-invariant in
     (roomy {next = known.borrow-fail.new} refl (old.few, old.few_clients) known.take_out-question.ensures.perm
       known.fail-step.ensures.quiet.0.0).0
 
-pub table-impl-Table-W-make_room-settle-requires-clause-few_clients : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-make_room-settle-requires-clause-few_clients-goal
-table-impl-Table-W-make_room-settle-requires-clause-few_clients W known =
+pub table-impl-Table-W-give_up-settle-requires-clause-few_clients : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-give_up-settle-requires-clause-few_clients-goal
+table-impl-Table-W-give_up-settle-requires-clause-few_clients W known =
     let old = known.ranges.self-invariant in
     (roomy {next = known.borrow-fail.new} refl (old.few, old.few_clients) known.take_out-question.ensures.perm
       known.fail-step.ensures.quiet.0.0).1
 
+pub table-impl-Table-W-give_up-returns-clause-ends : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-give_up-returns-clause-ends-goal
+table-impl-Table-W-give_up-returns-clause-ends W known =
+    let one = known.take_out-question.result in
+    let now = known.args.now in
+    let before = known.args.self.old.questions in
+    let others = known.borrow-take_out.new in
+    let (_, finished, (queries, adds), settled) = known.settle.ensures.settles in
+    let (found, own, same, quiet, only) = ended _ known.fail-step.result _ _ known.fail-step.ensures.ends settled in
+    let asked = known.fail-step.ensures.quiet.0.0 in
+    let after : views known.args.self.new.questions ≡ views others = ap (λ t. views t.questions) known.end-self ∙ same in
+    (one, found, known.take_out-question.ensures.at, subst (λ a. IsOf a found) asked own,
+      subst (λ l. Permᴰ (views before) (view one ∷ l)) (sym after) (Permᴰ.map view known.take_out-question.ensures.perm),
+      (λ due. omega (known.settle.ensures.prompt (inr known.fail-step.ensures.ends),
+        ap (λ t. overdue now t.questions) known.end-self,
+        same_overdue now known.take_out-question.ensures.perm, is_due now one others due)),
+      (queries ∙ ap (λ l. known.args.out.old.queries ++ l) quiet,
+        adds ∙ ap (λ l. known.args.out.old.finished ++ l) (only ∙ λ i. [ record { clients = (asked i).clients; found = found; } ])))
+
 pub table-impl-Table-W-make_room-returns-clause-evicts : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-make_room-returns-clause-evicts-goal
 table-impl-Table-W-make_room-returns-clause-evicts W known =
-    let one = known.take_out-question.result in
     let before = known.args.self.old.questions in
     let at = known.in-Some.field-0 in
-    let (_, finished, (_, adds), settled) = known.settle.ensures.settles in
-    let (found, own, same, _, only) = ended _ known.fail-step.result _ _ known.fail-step.ensures.ends settled in
+    let (one, found, there, own, moves, _, (_, adds)) = known.give_up.ensures.ends in
     let (it, has, older) = rw known.in-Some.is at known.oldest-at.ensures.value in
-    let is_it : it ≡ one =
-      same_some (sym (subst (λ l. HasAt l at it) known.deref.ensures.value has) ∙ known.take_out-question.ensures.at) in
+    let is_it : it ≡ one = same_some (sym (subst (λ l. HasAt l at it) known.deref.ensures.value has) ∙ there) in
     let is_value : known.element-value.value ≡ one =
       same_some (sym (subst (λ l. HasAt l at known.element-value.value) known.deref-2.ensures.value known.element-value.is)
-        ∙ known.take_out-question.ensures.at) in
-    let after : views known.args.self.new.questions ≡ views known.borrow-take_out.new =
-      ap (λ t. views t.questions) known.end-self ∙ same in
-    (finished, adds, inr (view one, found, subst (λ a. IsOf a found) known.fail-step.ensures.quiet.0.0 own,
-      subst (λ l. Permᴰ (views before) (view one ∷ l)) (sym after) (Permᴰ.map view known.take_out-question.ensures.perm),
-      known.requires,
+        ∙ there) in
+    ([ record { clients = one.asked.clients; found = found; } ], adds, inr (view one, found, own,
+      moves, known.requires,
       omega (known.if-saturating_sub-lt2000.is, known.saturating_sub.ensures.value, ap (λ q. q.asked.started) is_value),
       λ i other has.
         let (question, there, is) = view_at before i other has in
         let there = subst (λ l. HasAt l i question) (sym known.deref.ensures.value) there in
         omega (older i question (inside known.deref.result.now there) there, ap (λ q. q.asked.started) is_it,
           ap (λ v. v.asked.started) is),
-      only ∙ λ i. [ record { clients = (known.fail-step.ensures.quiet.0.0 i).clients; found = found; } ]))
+      refl))
 
 pub table-impl-Table-W-make_room-returns-clause-quiet : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-make_room-returns-clause-quiet-goal
 table-impl-Table-W-make_room-returns-clause-quiet W known =
-    let (_, _, (queries, _), settled) = known.settle.ensures.settles in
-    let (_, _, _, quiet, _) = ended _ known.fail-step.result _ _ known.fail-step.ensures.ends settled in
-    queries ∙ ap (λ l. known.args.out.old.queries ++ l) quiet ∙ append-nil _
+    let (_, _, _, _, _, _, (quiet, _)) = known.give_up.ensures.ends in
+    quiet ∙ append-nil _
 
 -- ---- One question goes on
+
+-- Who had fewer checks left also had no more than this.
+fewer : {W : Type 0} {asked : Asked} {sent : List Sent} {less more : ℕ} {others after : List View} {reach : Reach} {turn : Turn}
+    {queries : List Query} {finished : List (Finished W)} → less ≤ more
+    → GoesOn (record { asked = asked; sent = sent; checks = less }) others after reach turn queries finished
+    → GoesOn (record { asked = asked; sent = sent; checks = more }) others after reach turn queries finished
+fewer below (inl (sent, checks, back, none_finished, spent, sends)) =
+    inl (sent, checks, back, none_finished, omega (below, spent), sends)
+fewer _ (inr ends) = inr ends
 
 -- What a question did and what `go_on` did with it, seen from outside.
 resumed : {W : Type 0} {old turned others after : List (Question W)} {final : List View} {one next : Question W} {reach reach' : Reach}
@@ -275,15 +295,17 @@ resumed : {W : Type 0} {old turned others after : List (Question W)} {final : Li
     → Permᴰ turned (one ∷ others) → Goes one next reach turn step
     → ((before : List Sent) → Logged before next.log reach turn step
       → (queries : List Query) × (finished : List (Finished W)) × Adds out new queries finished
-        × GoesOn (record { asked = next.asked; sent = before }) (views others) (views after) reach turn queries finished)
+        × GoesOn (record { asked = next.asked; sent = before; checks = checks_left next }) (views others) (views after) reach turn queries finished)
     → Permᴰ (views old) (view one ∷ views others)
       × GoesOn (view one) (views others) final reach' turn' new.queries new.finished
-resumed {others = others} {one = one} same reach turn final (no_queries, none_finished) moves (asked, logged, _) go =
+resumed {others = others} {one = one} {next = next} same reach turn final (no_queries, none_finished) moves (asked, logged, _, spent) go =
     let (queries, finished, (more, ends), goes) = go one.log logged in
     (Permᴰ.map view (subst (λ l. Permᴰ l (one ∷ others)) same moves),
-      coe 0 1 (i. GoesOn (record { asked = asked i; sent = one.log }) (views others) (sym final i) (reach i) (turn i)
-          (sym (more ∙ ap (λ l. l ++ queries) no_queries) i) (sym (ends ∙ ap (λ l. l ++ finished) none_finished) i))
-        goes)
+      fewer {turn = turn 1} spent
+        (coe 0 1 (i. GoesOn (record { asked = asked i; sent = one.log; checks = checks_left next }) (views others) (sym final i)
+            (reach i) (turn i) (sym (more ∙ ap (λ l. l ++ queries) no_queries) i)
+            (sym (ends ∙ ap (λ l. l ++ finished) none_finished) i))
+          goes))
 
 -- `find_place` may have changed nothing.
 pub table-impl-Table-W-find_place-returns-in_default-clause-evicts : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-find_place-returns-in_default-clause-evicts-goal
@@ -343,7 +365,7 @@ table-impl-Table-W-arrived-returns-clause-moves W known = elim known.after-match
   | inl way ↦
       let (moves, goes) = resumed {one = way.take_out-question.result} {next = way.borrow-hear-in-Some.new}
         {out = known.none-out.result} {new = way.borrow-go_on.new} (ap (λ t. t.questions) way.turn-turn.ensures.same)
-        (ap (λ t. t.settings.reach) way.turn-turn.ensures.same) way.turn-turn.ensures.turn way.release.ensures.views
+        (ap (λ t. t.settings.reach) way.turn-turn.ensures.same) (way.turn-turn.ensures.turn _ way.in-Some-turn.is) way.release.ensures.views
         (known.none-out.ensures.value.1, known.none-out.ensures.value.2) way.take_out-question.ensures.perm way.hear-step.ensures.goes way.go_on.ensures.moves in
       inr (view way.take_out-question.result, views way.borrow-take_out.new, moves,
         coe 0 1 (i. GoesOn (view way.take_out-question.result) (views way.borrow-take_out.new)
@@ -379,7 +401,7 @@ table-impl-Table-W-broken-returns-clause-moves W known = elim known.after-match-
   | inl way ↦
       let (moves, goes) = resumed {one = way.take_out-question.result} {next = way.borrow-broken-in-Some.new}
         {out = known.none-out.result} {new = way.borrow-go_on.new} (ap (λ t. t.questions) way.turn-turn.ensures.same)
-        (ap (λ t. t.settings.reach) way.turn-turn.ensures.same) way.turn-turn.ensures.turn way.release.ensures.views
+        (ap (λ t. t.settings.reach) way.turn-turn.ensures.same) (way.turn-turn.ensures.turn _ way.in-Some-turn.is) way.release.ensures.views
         (known.none-out.ensures.value.1, known.none-out.ensures.value.2) way.take_out-question.ensures.perm way.broken-step.ensures.goes way.go_on.ensures.moves in
       inr (view way.take_out-question.result, views way.borrow-take_out.new, moves,
         coe 0 1 (i. GoesOn (view way.take_out-question.result) (views way.borrow-take_out.new)
@@ -402,10 +424,10 @@ table-impl-Table-W-wake-returns-clause-moves W known =
     let one = known.take_out-question.result in
     let others = known.borrow-take_out.new in
     let turned = ap (λ t. t.questions) known.turn-turn.ensures.same in
-    let turn = ap (λ t. t.moment.now) known.turn-turn.ensures.turn in
+    let turn = ap (λ t. t.moment.now) (known.turn-turn.ensures.turn _ known.in-Some.is) in
     let (moves, goes) = resumed {one = one} {next = known.borrow-wake-2.new} {out = known.none-out.result}
       {new = known.borrow-go_on.new} turned (ap (λ t. t.settings.reach) known.turn-turn.ensures.same)
-      known.turn-turn.ensures.turn known.release.ensures.views (known.none-out.ensures.value.1, known.none-out.ensures.value.2)
+      (known.turn-turn.ensures.turn _ known.in-Some.is) known.release.ensures.views (known.none-out.ensures.value.1, known.none-out.ensures.value.2)
       known.take_out-question.ensures.perm known.wake-step.ensures.goes known.go_on.ensures.moves in
     let (it, has, due) = rw known.in_ok-at.is at known.due-at.ensures.value in
     let is_it : it ≡ one = same_some
@@ -426,7 +448,30 @@ table-impl-Table-W-wake-returns-clause-moves W known =
             ap length known.none-out.ensures.value.2))
       ]))
 
+-- Without a token there is no query.
+pub table-impl-Table-W-arrived-returns-else-turn-clause-strange : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-arrived-returns-else-turn-clause-strange-goal
+table-impl-Table-W-arrived-returns-else-turn-clause-strange W known _ =
+    let same = known.end-self ∙ known.turn-turn.ensures.same in
+    (subst (λ l. Permᴰ (views l) (views known.args.self.old.questions)) (sym (ap (λ t. t.questions) same)) (Permᴰ.refl _),
+      ap (λ t. t.memory) same, known.none-out.ensures.value.1, known.none-out.ensures.value.2)
+
+pub table-impl-Table-W-wake-give_up-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-wake-give_up-requires-goal
+table-impl-Table-W-wake-give_up-requires W known =
+    let (_, has, _) = rw known.in_ok-at.is at known.due-at.ensures.value in
+    subst (λ l. known.in_ok-at.field-0 < length l)
+      (known.deref.ensures.value ∙ sym (ap (λ t. t.questions) known.turn-turn.ensures.same)) (inside known.deref.result.now has)
+
 -- ---- A client asks
+
+pub table-impl-Table-W-ask-returns-else-turn-clause-asks : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-ask-returns-else-turn-clause-asks-goal
+table-impl-Table-W-ask-returns-else-turn-clause-asks W known =
+    let refused = known.refused.ensures.found in
+    (views known.args.self.old.questions, [], [ known.refused.result ], inl (refl, refl),
+      known.push.ensures.value ∙ ap (λ l. l ++ [ known.refused.result ]) known.none-out.ensures.value.2,
+      inl (ap (λ t. views t.questions) (known.end-self ∙ known.turn-turn.ensures.same), known.none-out.ensures.value.1,
+        known.refused.result.found, ap (λ c. [ record { clients = c; found = known.refused.result.found; } ])
+          known.refused.ensures.clients,
+        refused.0, refused.1, refused.2))
 
 -- An answer that needs no server changes nothing for the others.
 pub table-impl-Table-W-ask-returns-in-Some-clause-asks : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-ask-returns-in-Some-clause-asks-goal
@@ -434,14 +479,14 @@ unfolding served
 table-impl-Table-W-ask-returns-in-Some-clause-asks W known =
     let new = known.new-question in
     let same = known.find_known.ensures.question.0 in
-    let (name, kind, checking) = known.find_known.ensures.found known.in-Some.field-0 known.in-Some.is in
-    let rest : List (Finished W.W.Value) = [ record { clients = known.borrow-find_known.new.asked.clients; found = known.in-Some.field-0; } ] in
+    let (name, kind, checking) = known.find_known.ensures.found known.in-Some-find_known.field-0 known.in-Some-find_known.is in
+    let rest : List (Finished W.W.Value) = [ record { clients = known.borrow-find_known.new.asked.clients; found = known.in-Some-find_known.field-0; } ] in
     (views known.args.self.old.questions, [], rest, inl (refl, refl),
-      known.push.ensures.value ∙ ap (λ l. l ++ rest) known.none-out.ensures.value.2,
+      known.push-in-Some.ensures.value ∙ ap (λ l. l ++ rest) known.none-out.ensures.value.2,
       inl (ap (λ t. views t.questions) known.end-self
           ∙ ap views (known.find_known.ensures.same.2 ∙ ap (λ t. t.questions) known.turn-turn.ensures.same),
         known.none-out.ensures.value.1,
-        known.in-Some.field-0, ap (λ c. [ record { clients = c; found = known.in-Some.field-0; } ])
+        known.in-Some-find_known.field-0, ap (λ c. [ record { clients = c; found = known.in-Some-find_known.field-0; } ])
           (ap (λ a. a.clients) same ∙ known.new-question.ensures.client),
         name ∙ new.ensures.about.0 ∙ known.copy.ensures.value,
         kind ∙ new.ensures.about.1, checking ∙ new.ensures.about.2))
@@ -449,16 +494,16 @@ table-impl-Table-W-ask-returns-in-Some-clause-asks W known =
 pub table-impl-Table-W-ask-returns-in-Full-clause-asks : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.table-impl-Table-W-ask-returns-in-Full-clause-asks-goal
 unfolding served
 table-impl-Table-W-ask-returns-in-Full-clause-asks W known =
-    let refused = known.refused.ensures.found in
+    let refused = known.refused-in-Full.ensures.found in
     let (gone, adds, evicted) = known.find_place.ensures.evicts in
     let evicts = subst (λ l. Evicts known.args.moment.now (views l) (views known.borrow-find_place-2.new.questions) gone)
       (known.find_known.ensures.same.2 ∙ ap (λ t. t.questions) known.turn-turn.ensures.same) evicted in
     let is_gone = adds ∙ ap (λ l. l ++ gone) known.none-out.ensures.value.2 in
-    (views known.borrow-find_place-2.new.questions, gone, [ known.refused.result ], evicts,
-      known.push-in-Full.ensures.value ∙ ap (λ l. l ++ [ known.refused.result ]) is_gone,
+    (views known.borrow-find_place-2.new.questions, gone, [ known.refused-in-Full.result ], evicts,
+      known.push-in-Full.ensures.value ∙ ap (λ l. l ++ [ known.refused-in-Full.result ]) is_gone,
       inl (ap (λ t. views t.questions) known.end-self, known.find_place.ensures.quiet ∙ known.none-out.ensures.value.1,
-        known.refused.result.found, ap (λ c. [ record { clients = c; found = known.refused.result.found; } ])
-          known.refused.ensures.clients,
+        known.refused-in-Full.result.found, ap (λ c. [ record { clients = c; found = known.refused-in-Full.result.found; } ])
+          known.refused-in-Full.ensures.clients,
         refused.0, refused.1, refused.2))
 
 -- One question has one more client.
@@ -502,7 +547,7 @@ table-impl-Table-W-ask-returns-in-At-clause-asks W known =
       inr (inl ((view one, views others, before,
           subst (λ q. IsFor q.asked known.args.name known.args.kind known.args.checking_disabled) (same_some (sym there ∙ has)) is_for,
           subst (λ clients. Permᴰ (views known.args.self.new.questions)
-              (record { asked = record one.asked { clients = clients }; sent = one.log } ∷ views others))
+              (record (view one) { asked = record one.asked { clients = clients } } ∷ views others))
             known.push-in-At.ensures.value after),
         known.find_place.ensures.quiet ∙ known.none-out.ensures.value.1, refl)))
 
@@ -519,10 +564,11 @@ table-impl-Table-W-ask-returns-clause-asks W known =
     let same = known.find_place.ensures.same in
     let is_queries = more ∙ ap (λ l. l ++ queries) (known.find_place.ensures.quiet ∙ known.none-out.ensures.value.1) in
     let is_reach = ap (λ s. s.reach) (same.0 ∙ known.find_known.ensures.same.0) ∙ ap (λ t. t.settings.reach) turned in
-    let is_turn = known.turn-turn.ensures.turn in
+    let is_turn = known.turn-turn.ensures.turn _ known.in-Some.is in
     (views known.borrow-find_place-2.new.questions, gone, finished, evicts, ends ∙ ap (λ l. l ++ finished) is_gone,
       inr (inr (new.result.asked, new.ensures.client, new.ensures.about.0 ∙ known.copy.ensures.value, new.ensures.about.1, new.ensures.about.2,
         new.ensures.time.0,
-        coe 0 1 (i. GoesOn (record { asked = known.find_known.ensures.question.0 i; sent = [] }) (views known.borrow-find_place-2.new.questions)
+        fewer {turn = is_turn 1} (omega (known.find_known.ensures.question.2, new.ensures.checks))
+          (coe 0 1 (i. GoesOn (record { asked = known.find_known.ensures.question.0 i; sent = []; checks = checks_left known.borrow-find_known.new }) (views known.borrow-find_place-2.new.questions)
           (views known.args.self.new.questions)
-          (is_reach i) (is_turn i) (sym is_queries i) finished) goes)))
+          (is_reach i) (is_turn i) (sym is_queries i) finished) goes))))

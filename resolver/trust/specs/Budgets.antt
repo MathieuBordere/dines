@@ -1,0 +1,7 @@
+-- D16: how many checks of signatures and digests a question has left.
+
+from Prim.Native.Nat use ◌≤◌
+from Rattle.trust.types use judge-Budget as Budget
+
+abbrev pub Spends : (before after : Budget) → Type 0
+Spends before after = after.checker.checks ≤ before.checker.checks

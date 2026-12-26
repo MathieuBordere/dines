@@ -22,12 +22,15 @@ pub struct Vault<W: World> {
     cache: Cache,
     world: PhantomData<W>,
     ghost right: { specs.AreEntriesRight W-World.settings W-World.happens cache },
+    ghost small: { specs.Fits W-World.cache_size cache },
 }
 
 // `now` is always the moment at which the question arrived.
 impl<W: World> Vault<W> {
     /// Uses `size` bytes, but at most 4 GB.
-    pub fn new(size: usize) -> Vault<W> {
+    pub fn new(size: usize) -> Vault<W>
+        requires { size ≡ W-World.cache_size }
+    {
         Vault { cache: Cache::new(size), world: PhantomData }
     }
 

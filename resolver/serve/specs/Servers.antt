@@ -4,13 +4,17 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.config.specs.Networks use address_of, holds
 from Rattle.config.types use network-Network as Network
 from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.serve.specs.Desks use Hears, Settles
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.specs.Tables use NoneDue, SameViews, views
+from Rattle.lookup.types use question-Moment as Moment
+from Rattle.serve.specs.Desks use Hears, Wakes
 from Rattle.serve.specs.Questions use verdict
+from Rattle.serve.specs.States use Office, State
 from Rattle.serve.specs.Streams use
     Stream, TakesQuestion, answered, has_question, is_over, new_stream, rests_since
 from Rattle.serve.types use
     Datagram, Silence, Stream as OverStream, Whole, desk-Place as Place, desk-Reply as Reply, desk-Waiting as Waiting,
-    frames-Next as Next, question-Verdict as Verdict, server-Actions as Actions, server-Datagram
+    desk-Work as Work,     frames-Next as Next, question-Verdict as Verdict, server-Actions as Actions, server-Datagram
 from Rattle.std.specs.System.Net use SocketV4, SocketV6
 from Rattle.std.specs.System.NetRanges use ip_of
 from native.List use drop, length, set
@@ -83,7 +87,7 @@ abbrev pub Takes : (now count number : ℕ) (before after : List Stream) → Typ
 Takes now count = Touches (λ it next. next ≡ record it { waiting = drop count it.waiting; taken = now; }) (λ _. ⊥)
 
 -- Over 256 KB that wait are too much.
-abbrev pub Answers : (now : ℕ) (packet : Option (List ℕ)) (number : ℕ) (before after : List Stream) → Type 0
+abbrev pub Answers : (now : ℕ) (packet : List ℕ) (number : ℕ) (before after : List Stream) → Type 0
 Answers now packet =
     Touches (λ it next. next ≡ answered it now packet) (λ it. 262144 < length (answered it now packet).waiting)
 
@@ -118,43 +122,62 @@ Sweeps now before after =
 pub data Delivers (now : ℕ) : List Reply → (before after : List Stream) → List server-Datagram → Type 0 where
   nothing : {streams : List Stream} → Delivers now [] streams streams []
   datagram : {replies : List Reply} {before after : List Stream} {sent : List server-Datagram} (reply : Reply)
-      (to : SocketV4 ⊎ SocketV6) (packet : List ℕ) → Delivers now replies before after sent
-      → reply.to ≡ Datagram to → reply.packet ≡ some packet
-      → Delivers now (replies ++ [ reply ]) before after (sent ++ [ record { to = to; packet = packet; } ])
-  too_long : {replies : List Reply} {before after : List Stream} {sent : List server-Datagram} (reply : Reply)
       (to : SocketV4 ⊎ SocketV6) → Delivers now replies before after sent → reply.to ≡ Datagram to
-      → reply.packet ≡ none → Delivers now (replies ++ [ reply ]) before after sent
+      → Delivers now (replies ++ [ reply ]) before after (sent ++ [ record { to = to; packet = reply.packet; } ])
   stream : {replies : List Reply} {before middle after : List Stream} {sent : List server-Datagram} (reply : Reply)
       (number : ℕ) → Delivers now replies before middle sent → reply.to ≡ OverStream number
       → Answers now reply.packet number middle after → Delivers now (replies ++ [ reply ]) before after sent
 
-mod _ (W : Type 0) (now : ℕ) where
-  -- Clients who wait get their answers.
-  abbrev pub Serves : (waiting left : List Waiting) (before after : List Stream) → List server-Datagram → Type 0
-  Serves waiting left before after sent =
-      (replies : List Reply) × Settles W waiting left replies × Delivers now replies before after sent
+-- ---- Events
 
-  -- A packet from this place gets what it asks for.
-  abbrev pub ServesPacket :
-      Place → (packet : List ℕ) (waiting left : List Waiting) (before after : List Stream) → List server-Datagram
-      → Type 0
-  ServesPacket from packet waiting left before after sent =
-      (replies : List Reply) × Hears W from (verdict packet) waiting left replies
-      × Delivers now replies before after sent
+-- A question that gets a reply is open until then.
+abbrev pub opened : (now : ℕ) → Verdict → Stream → Stream
+opened _ Silence it = it
+opened now _ it = record it { unanswered = it.unanswered + 1; asked = now; }
 
-  -- A question that gets a reply is open until then.
-  abbrev pub opened : Verdict → Stream → Stream
-  opened Silence it = it
-  opened _ it = record it { unanswered = it.unanswered + 1; asked = now; }
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (moment : Moment) where
+  -- The desk does this, and all replies go where they belong. `streams` are the connections before that.
+  abbrev pub Works :
+      (Does : (before after : Office W) → Work → Type 0) (streams : List Stream) (before after : State W) → Actions → Type 0
+  Works Does streams before after actions =
+      (after.allow ≡ before.allow) × (after.next ≡ before.next)
+      × (work : Work) × Does before.office after.office work × (actions.queries ≡ work.queries)
+      × (actions.reports ≡ work.reports) × Delivers moment.now work.replies streams after.streams actions.datagrams
+
+  -- A packet came in over UDP. Strangers get nothing at all.
+  abbrev pub Packets : SocketV4 ⊎ SocketV6 → (packet : List ℕ) (before after : State W) → Actions → Type 0
+  Packets from packet before after actions =
+      (((may_ask before.allow (ip_of from) ≡ false) ⊎ (verdict packet ≡ Silence)) × (after ≡ before) × (actions ≡ no_actions))
+      ⊎ ((may_ask before.allow (ip_of from) ≡ true)
+        × Works (Hears W settings Happens moment (Datagram from) (verdict packet)) before.streams before after actions)
 
   -- One connection has its turn. It gets closed if its question is too long.
-  abbrev pub HasTurn : (waiting left : List Waiting) (before after : List Stream) → List server-Datagram → Type 0
-  HasTurn waiting left before after sent =
-      (at : ℕ) × (it : Stream) × (rest : Stream) × (next : Next) × HasAt before at it × (has_question it ≡ true)
-      × TakesQuestion it rest next
+  abbrev pub Turns : (before after : State W) → Actions → (it : Stream) → Next → Type 0
+  Turns before after actions it next =
+      (at : ℕ) × (rest : Stream) × HasAt before.streams at it × (has_question it ≡ true) × TakesQuestion it rest next
       × elim next [
         | Whole packet ↦
-            ServesPacket (OverStream it.number) packet waiting left
-              (set before at (opened (verdict packet) rest)) after sent
-        | _ ↦ Permᴰ before (it ∷ after) × (left ≡ waiting) × (sent ≡ [])
+            Works (Hears W settings Happens moment (OverStream it.number) (verdict packet))
+              (set before.streams at (opened moment.now (verdict packet) rest)) before after actions
+        | _ ↦
+            (after ≡ record before { streams = after.streams }) × Permᴰ before.streams (it ∷ after.streams)
+            × (actions ≡ no_actions)
       ]
+
+  -- One thing that was ready was done, or nothing is.
+  abbrev pub GoesOn : (before after : State W) → Option Actions → Type 0
+  GoesOn before after none =
+      (after ≡ before) × NoneDue moment.now before.office.questions (length before.office.questions)
+      × NoneReady before.streams
+  GoesOn before after (some actions) =
+      Works (λ one other work. Wakes W settings Happens moment one other (some work)) before.streams before after actions
+      ⊎ ((it : Stream) × (next : Next) × Turns before after actions it next)
+
+mod _ (W : Type 0) where
+  -- Nothing changed for anyone, nothing is known that wasn't, and nothing goes out.
+  abbrev pub IsSilent : (before after : State W) → Actions → Type 0
+  IsSilent before after actions =
+      SameViews (views after.office.questions) (views before.office.questions)
+      × (after.office.memory ≡ before.office.memory) × (after.office.waiting ≡ before.office.waiting)
+      × (after.office.watch ≡ before.office.watch) × (after.streams ≡ before.streams)
+      × (actions.queries ≡ []) × (actions.datagrams ≡ []) × (actions.reports ≡ [])

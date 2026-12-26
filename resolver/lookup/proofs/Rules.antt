@@ -1,12 +1,12 @@
 -- The rules R1 and R6 to R10, from what the contracts say. Nothing here mentions the program.
 from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
-from Rattle.lookup.crate.proofs.Lists use same_people
 from Rattle.lookup.crate.proofs.Logs use flags_agree
 from Rattle.lookup.crate.proofs.Shown use some_shown
+from Rattle.lookup.specs.Lemmas.People use asks_people, goes_along, moves_people
 from Rattle.lookup.specs.Queries use HasAt, IsLog, IsQuery, Sent, comes_from, reply_to, same_flag
 from Rattle.lookup.specs.Questions use IsInTime, Question, Sends
 from Rattle.lookup.specs.Steps use next_exchange, next_labels, shown
-from Rattle.lookup.specs.Tables use Asks, Evicts, GoesOn, Joins, Moves, NoneDue, Starts, View, Wakes, people, served
+from Rattle.lookup.specs.Tables use Asks, Moves, NoneDue, View, Wakes, people, served
 from Rattle.lookup.types use
     query-Open as Open, query-Origin as Origin, query-Query as Query, question-Finished as Finished,
     question-Moment as Moment, question-Turn as Turn
@@ -17,11 +17,10 @@ from Rattle.resolve.specs.Addresses use may_ask
 from Rattle.resolve.specs.Replies use is_reply
 from Rattle.resolve.specs.Special use special
 from Rattle.resolve.types use address-Reach as Reach
-from Rattle.trust.types use path-Found as Found
 from native.List use length
 from native.Nat use div-le_self
 from std.Bool use Bool, false, true
-from std.List use List, Permᴰ, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
 use std.List.Permᴰ
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -80,10 +79,10 @@ pub queries_allowed : {W : Type 0} {before after : List View} {reach : Reach} {t
 queries_allowed (inl (_, quiet, _)) = inl quiet
 queries_allowed (inr (_, _, _, inr (_, _, _, quiet, _))) = inl quiet
 queries_allowed {queries = []} (inr (_, _, _, inl _)) = inl refl
-queries_allowed {queries = query ∷ []} (inr (one, others, _, inl (sent, after, _, sends))) =
+queries_allowed {queries = query ∷ []} (inr (one, others, _, inl (sent, checks, after, _, _, sends))) =
     let (is_allowed, log) = allowed sends in
-    inr (query, record { asked = one.asked; sent = sent }, others, refl, is_allowed, after, log)
-queries_allowed {queries = _ ∷ _ ∷ _} (inr (_, _, _, inl (_, _, _, never))) = absurd never
+    inr (query, record { asked = one.asked; sent = sent; checks = checks }, others, refl, is_allowed, after, log)
+queries_allowed {queries = _ ∷ _ ∷ _} (inr (_, _, _, inl (_, _, _, _, _, never))) = absurd never
 
 -- ---- R7
 
@@ -119,91 +118,6 @@ pub data Run {W : Type 0} : (asked done : List ℕ) (open_ : List View) → Type
   moves : {asked done : List ℕ} {before after : List View} {reach : Reach} {turn : Turn} {queries : List Query}
       {finished : List (Finished W)}
       → Run asked done before → Moves before after reach turn queries finished → Run asked (done ++ served finished) after
-
-goes_along : {before after more : List ℕ} (done : List ℕ) → Permᴰ before (after ++ more)
-    → Permᴰ (before ++ done) (after ++ (done ++ more))
-goes_along {after = after} {more = more} done same =
-    Permᴰ.trans (Permᴰ.append_right done same)
-      (subst (λ l. Permᴰ l (after ++ (done ++ more))) (sym (append_assoc after more done))
-        (Permᴰ.append_left after (Permᴰ.append_comm more done)))
-
-only_one : {W : Type 0} (one : Finished W) → served [ one ] ≡ one.clients
-unfolding served
-only_one one = append-nil one.clients
-
-goes_people : {W : Type 0} {one : View} {others after : List View} {reach : Reach} {turn : Turn} {queries : List Query}
-    {finished : List (Finished W)} → GoesOn one others after reach turn queries finished
-    → Permᴰ (one.asked.clients ++ people others) (people after ++ served finished)
-unfolding people served
-goes_people {after = after} (inl (_, back, none_finished, _)) =
-    subst (λ l. Permᴰ _ (people after ++ served l)) (sym none_finished)
-      (subst (Permᴰ _) (sym (append-nil (people after))) (Permᴰ.symm (same_people back)))
-goes_people {one} {others} (inr (_, _, same, _, finished)) =
-    subst (λ l. Permᴰ (one.asked.clients ++ people others) (people l ++ _)) (sym same)
-      (subst (λ l. Permᴰ (one.asked.clients ++ people others) (people others ++ served l)) (sym finished)
-        (subst (λ l. Permᴰ (one.asked.clients ++ people others) (people others ++ l)) (sym (append-nil one.asked.clients))
-          (Permᴰ.append_comm one.asked.clients (people others))))
-
-moves_people : {W : Type 0} {before after : List View} {reach : Reach} {turn : Turn} {queries : List Query} {finished : List (Finished W)}
-    → Moves before after reach turn queries finished → Permᴰ (people before) (people after ++ served finished)
-unfolding people served
-moves_people {before} {after} (inl (same, _, none_finished)) =
-    subst (λ l. Permᴰ (people before) (people after ++ served l)) (sym none_finished)
-      (subst (Permᴰ (people before)) (sym (append-nil (people after)) )
-        (subst (λ l. Permᴰ (people before) (people l)) (sym same) (Permᴰ.refl (people before))))
-moves_people {turn = turn} (inr (_, _, taken, goes)) = Permᴰ.trans (same_people taken) (goes_people {turn = turn} goes)
-
-evicts_people : {W : Type 0} {now : ℕ} {before after : List View} {gone : List (Finished W)} → Evicts now before after gone
-    → Permᴰ (people before) (people after ++ served gone)
-unfolding people served
-evicts_people {before} {after} (inl (same, none_gone)) =
-    subst (λ l. Permᴰ (people before) (people after ++ served l)) (sym none_gone)
-      (subst (Permᴰ (people before)) (sym (append-nil (people after)))
-        (subst (λ l. Permᴰ (people before) (people l)) (sym same) (Permᴰ.refl (people before))))
-evicts_people {before} {after} (inr (one, _, _, taken, _, _, _, gone)) =
-    subst (λ l. Permᴰ (people before) (people after ++ served l)) (sym gone)
-      (subst (λ l. Permᴰ (people before) (people after ++ l)) (sym (append-nil one.asked.clients))
-        (Permᴰ.trans (same_people taken) (Permᴰ.append_comm one.asked.clients (people after))))
-
-served_append : {W : Type 0} (some_ others : List (Finished W)) → served (some_ ++ others) ≡ served some_ ++ served others
-unfolding served
-served_append [] _ = refl
-served_append (one ∷ more) others =
-    ap (λ l. one.clients ++ l) (served_append more others) ∙ sym (append_assoc one.clients (served more) (served others))
-
-joins_people : {client : ℕ} {name : List ℕ} {kind : ℕ} {checking_disabled : Bool} {before after : List View}
-    → Joins client name kind checking_disabled before after → Permᴰ (client ∷ people before) (people after)
-unfolding people
-joins_people {client} {after = after} (one, others, taken, _, back) =
-    let clients = one.asked.clients in
-    Permᴰ.trans (Permᴰ.cons refl (same_people taken))
-      (Permᴰ.trans (Permᴰ.symm (Permᴰ.middle client clients (people others)))
-        (subst (λ l. Permᴰ l (people after)) (append_assoc clients [ client ] (people others)) (Permᴰ.symm (same_people back))))
-
-asks_people : {W : Type 0} {moment : Moment} {client : ℕ} {name : List ℕ} {kind : ℕ} {checking_disabled : Bool} {reach : Reach} {token : ℕ}
-    {before after : List View} {queries : List Query} {finished : List (Finished W)}
-    → Asks moment client name kind checking_disabled reach token before after queries finished
-    → Permᴰ (client ∷ people before) (people after ++ served finished)
-unfolding served
-asks_people {W = W} {moment} {client} {name} {kind} {checking_disabled} {reach} {token} {before} {after} {queries} (middle, gone, rest, evicts, finished, place) =
-    subst (λ l. Permᴰ (client ∷ people before) (people after ++ l)) (sym (ap served finished ∙ served_append gone rest))
-      (Permᴰ.trans (Permᴰ.cons refl (evicts_people evicts)) (goes_along (served gone) (arrives place)))
-  where
-    arrives : ((after ≡ middle) × (queries ≡ []) × (found : Found W) × (rest ≡ [ record { clients = [ client ]; found = found; } ])
-          × (found.name ≡ name) × (found.kind ≡ kind) × (found.checking_disabled ≡ checking_disabled))
-        ⊎ (Joins client name kind checking_disabled middle after × (queries ≡ []) × (rest ≡ []))
-        ⊎ Starts client name kind checking_disabled middle after reach (record { moment = moment; token = token }) queries rest
-        → Permᴰ (client ∷ people middle) (people after ++ served rest)
-    arrives (inl (same, _, _, only, _, _, _)) =
-        subst (λ l. Permᴰ (client ∷ people middle) (people after ++ served l)) (sym only)
-          (subst (λ l. Permᴰ (client ∷ people middle) (people l ++ [ client ])) (sym same)
-            (Permᴰ.append_comm [ client ] (people middle)))
-    arrives (inr (inl (joins, _, nobody))) =
-        subst (λ l. Permᴰ (client ∷ people middle) (people after ++ served l)) (sym nobody)
-          (subst (Permᴰ (client ∷ people middle)) (sym (append-nil (people after))) (joins_people joins))
-    arrives (inr (inr (_, clients, _, _, _, _, goes))) =
-        subst (λ l. Permᴰ (l ++ people middle) (people after ++ served rest)) clients
-          (goes_people {turn = record { moment = moment; token = token }} goes)
 
 -- Whoever asked either waits or got an answer, and never both or twice.
 pub one_result : {W : Type 0} {asked done : List ℕ} {open_ : List View} → Run {W = W} asked done open_ → Permᴰ asked (people open_ ++ done)

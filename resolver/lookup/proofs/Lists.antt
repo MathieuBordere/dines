@@ -1,10 +1,11 @@
 -- What questions that leave a list or come back change.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.lookup.specs.Lemmas.People use same_people
 from Rattle.lookup.specs.Queries use HasAt
 from Rattle.lookup.specs.Questions use Question, Same
 from Rattle.lookup.specs.Tables use View, overdue, people, view, views
-from Rattle.packet.specs.Lemmas.Taken use parts_swap, same_length, same_some
+from Rattle.packet.specs.Lemmas.Taken use same_length, same_some
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌≤?◌
 from native.List use length, length-append, set
 from std.Bool use Bool, false, true
@@ -13,18 +14,6 @@ use std.List.Permᴰ
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Clients
-
-pub same_people : {one other : List View} → Permᴰ one other → Permᴰ (people one) (people other)
-unfolding people
-same_people Permᴰ.nil = Permᴰ.nil
-same_people (Permᴰ.cons {a} {l₁} {l₂} is moves) =
-    subst (λ x. Permᴰ (a.asked.clients ++ people l₁) (x.asked.clients ++ people l₂)) is
-      (Permᴰ.append_left a.asked.clients (same_people moves))
-same_people (Permᴰ.swap {a} {b} {l} first second) =
-    subst (λ x. Permᴰ (a.asked.clients ++ (b.asked.clients ++ people l)) (x.asked.clients ++ (_ ++ people l))) second
-      (subst (λ x. Permᴰ (a.asked.clients ++ (b.asked.clients ++ people l)) (b.asked.clients ++ (x.asked.clients ++ people l)))
-        first (parts_swap a.asked.clients b.asked.clients (people l)))
-same_people (Permᴰ.trans first second) = Permᴰ.trans (same_people first) (same_people second)
 
 -- ---- Timers
 
@@ -82,7 +71,7 @@ set_overdue now (first ∷ others) (suc i) x y has early =
 -- ---- Questions go in and out
 
 pub same_view : {W : Type 0} (before after : Question W) → Same before after → view after ≡ view before
-same_view _ _ (asked, log) = λ i. record { asked = asked i; sent = log i }
+same_view _ _ (asked, log, checks) = λ i. record { asked = asked i; sent = log i; checks = checks i }
 
 pub put_back : {W : Type 0} (others new : List (Question W)) (one : Question W) {it : View} → new ≡ others ++ [ one ] → view one ≡ it
     → Permᴰ (views new) (it ∷ views others)

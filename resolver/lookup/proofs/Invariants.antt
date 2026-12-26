@@ -7,7 +7,7 @@ from Rattle.lookup.crate.given use log-times-given, question-impl-Question-W-loo
 from Rattle.cache.contracts use cache-Cache-read-Hidden
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.lookup.specs.Queries use HasAt, Sent, times
-from Rattle.lookup.specs.Questions use Same
+from Rattle.lookup.specs.Questions use Checks
 from Rattle.lookup.specs.Tables use IsOldest, IsSoonest, NoneDue, overdue, people, views
 from Rattle.lookup.types use servers-Server as Server
 from native.List use length
@@ -26,12 +26,12 @@ log-times = record {
 
 abbrev pub question-impl-Question-W-work {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → (generics : _) → question-impl-Question-W-work-given {𝓁, _} generics
 question-impl-Question-W-work generics = record {
-  steps = λ now. Same now.args.self.old now.self.old;
+  steps = λ now. Checks now.args.self.old now.self.old;
 }
 
 abbrev pub question-impl-Question-W-look {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → (generics : _) → question-impl-Question-W-look-given {𝓁, _} generics
 question-impl-Question-W-look generics = record {
-  steps = λ now. Same now.args.self.old now.self.old;
+  steps = λ now. Checks now.args.self.old now.self.old;
 }
 
 -- The best so far is a server that has a turn left.

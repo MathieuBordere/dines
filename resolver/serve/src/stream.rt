@@ -124,8 +124,8 @@ impl Stream {
     }
 
     /// One question less is open. `false` if too much waits, and the connection has to be closed.
-    pub fn answer(&mut self, now: u64, packet: Option<Vec<u8>>) -> bool
-        requires { (it : List ℕ) → packet ≡ Some it → length it < 65536 }
+    pub fn answer(&mut self, now: u64, packet: Vec<u8>) -> bool
+        requires { length packet < 65536 }
         ensures {
             elim result [
               | true ↦ self.new ≡ specs.answered self.old now packet
@@ -134,9 +134,6 @@ impl Stream {
         }
     {
         self.unanswered = self.unanswered.saturating_sub(1);
-        let Some(packet) = packet else {
-            return true;
-        };
         let more = framed(&packet);
         if more.len() > MOST_WAITING - self.waiting.len() {
             return false;

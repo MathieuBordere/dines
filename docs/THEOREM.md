@@ -1,6 +1,6 @@
 # Design: the theorem about the whole program
 
-Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. This is a draft. The owner decides on the choices T1 to T7 below.
+Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below.
 
 Each part is proven, but nothing says yet that the parts fit together. For example, `serve` proves that a reply is what `lookup` found, and `lookup` that each question ends in time. That each *client* gets a reply in time follows from neither alone.
 
@@ -79,6 +79,7 @@ So a second theorem could be about `main` itself: *after every system call of th
 - **T5.** D16's single budget is part of the theorem.
 - **T6.** The second theorem, about `main`, comes after the first, and in two stages. First: no panics, all of UDP, and no connection to a server that may not be asked. Then the owner decides about what goes over TCP connections, which is much harder. I recommend the first stage, because the loop is the largest part of our own code that is only tested, and a mistake there breaks points 1 to 5.
 - **T7.** If a point turns out to be false or unprovable, work on it stops and the owner decides. It isn't weakened quietly.
+- **T8.** Afterwards, one list in the main README says all that isn't proven, for the whole program: each item with why, and whether a test covers it. The lists of the parts agree with it.
 
 ## Effort
 

@@ -1,6 +1,6 @@
 -- P1 and P5: whole messages (RFC 1035, section 4.1).
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.packet.specs.Names use name
 from Rattle.packet.specs.Rdata use rdata
@@ -100,3 +100,19 @@ header it =
     two_bytes it.id ++ two_bytes it.flags
     ++ two_bytes (length it.questions) ++ two_bytes (length it.answers)
     ++ two_bytes (length it.authority) ++ two_bytes (length it.additional)
+
+-- ---- Sizes
+
+-- What `write` needs at most. No name has more than 255 bytes, and a pointer that replaces nothing adds 2.
+unfoldable pub most_for_questions : List Question → ℕ
+most_for_questions [] = 0
+most_for_questions (_ ∷ others) = 255 + 6 + most_for_questions others
+
+unfoldable pub most_for_records : List Record → ℕ
+most_for_records [] = 0
+most_for_records (first ∷ others) = length first.owner + 12 + length first.rdata + most_for_records others
+
+abbrev pub most_bytes : Message → ℕ
+most_bytes it =
+    12 + most_for_questions it.questions + most_for_records it.answers + most_for_records it.authority
+    + most_for_records it.additional

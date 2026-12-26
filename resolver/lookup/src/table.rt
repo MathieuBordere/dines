@@ -12,6 +12,8 @@ const MOST_QUESTIONS: usize = 500;
 const MOST_CLIENTS: usize = 4000;
 /// A question that is this old, in milliseconds, gives way to a new one when the table is full.
 const OLD: u64 = 2_000;
+/// No query gets a token from here on, so that no two are ever equal. That takes longer than anyone waits.
+const MOST_TOKENS: u64 = 1 << 62;
 
 /// What has to happen outside, in this order.
 #[derive(Drop)]
@@ -39,7 +41,7 @@ pub struct Table<W: World> {
     settings: Settings<W>,
     memory: Memory<W>,
     questions: Vec<Question<W>>,
-    /// Of the next query. No two are equal within centuries.
+    /// Of the next query. No two are equal.
     token: u64,
     ghost few: { length questions ≤ 500 },
     ghost few_clients: { length (specs.people (specs.views questions)) ≤ 4000 },
@@ -48,6 +50,7 @@ pub struct Table<W: World> {
 impl<W: World> Table<W> {
     /// `cache_size` is in bytes.
     pub fn new(settings: Settings<W>, cache_size: usize) -> Table<W>
+        requires { cache_size ≡ W-World.cache_size }
         ensures { (result.settings ≡ settings) × (result.questions ≡ []) }
     {
         let memory = Memory { vault: Vault::new(cache_size), bad: Bad::new() };
@@ -83,9 +86,13 @@ impl<W: World> Table<W> {
             specs.Asks moment client name kind checking_disabled self.old.settings.reach self.old.token
               (specs.views self.old.questions) (specs.views self.new.questions) result.queries result.finished
         }
+        ensures tokens { specs.Counts self.old.token self.new.token result.queries }
     {
         let mut out = none();
-        let turn = self.turn(moment);
+        let Some(turn) = self.turn(moment) else {
+            out.finished.push(refused(client, name, kind, checking_disabled));
+            return out;
+        };
         let mut question = Question::new(name.copy(), kind, checking_disabled, client, moment);
         if let Some(found) = self.find_known(&mut question, turn) {
             out.finished.push(Finished { clients: question.asked.clients, found });
@@ -113,6 +120,7 @@ impl<W: World> Table<W> {
             specs.Moves (specs.views self.old.questions) (specs.views self.new.questions) self.old.settings.reach
               (record { moment = moment; token = self.old.token; }) result.queries result.finished
         }
+        ensures tokens { specs.Counts self.old.token self.new.token result.queries }
         ensures strange {
             specs.AllStrange self.old.questions origin packet.now
             → specs.SameViews (specs.views self.new.questions) (specs.views self.old.questions) × (self.new.memory ≡ self.old.memory)
@@ -121,7 +129,9 @@ impl<W: World> Table<W> {
     {
         let mut out = none();
         if let Some(at) = asking(&self.questions, origin.token) {
-            let turn = self.turn(moment);
+            let Some(turn) = self.turn(moment) else {
+                return out;
+            };
             let mut question = take_out(&mut self.questions, at);
             let before = question.asks();
             let step = question.hear(&origin, packet, &self.settings, turn, &mut self.memory);
@@ -138,10 +148,13 @@ impl<W: World> Table<W> {
             specs.Moves (specs.views self.old.questions) (specs.views self.new.questions) self.old.settings.reach
               (record { moment = moment; token = self.old.token; }) result.queries result.finished
         }
+        ensures tokens { specs.Counts self.old.token self.new.token result.queries }
     {
         let mut out = none();
         if let Some(at) = asking(&self.questions, token) {
-            let turn = self.turn(moment);
+            let Some(turn) = self.turn(moment) else {
+                return out;
+            };
             let mut question = take_out(&mut self.questions, at);
             let before = question.asks();
             let step = question.broken(token, &self.settings, turn, &mut self.memory);
@@ -163,10 +176,19 @@ impl<W: World> Table<W> {
                       (record { moment = moment; token = self.old.token; }) actions.queries actions.finished
             ]
         }
+        ensures tokens {
+            elim result [
+              | None ↦ ⊤
+              | Some actions ↦ specs.Counts self.old.token self.new.token actions.queries
+            ]
+        }
     {
         let at = due(&self.questions, moment.now)?;
         let mut out = none();
-        let turn = self.turn(moment);
+        let Some(turn) = self.turn(moment) else {
+            self.give_up(at, moment.now, &mut out);
+            return Some(out);
+        };
         let mut question = take_out(&mut self.questions, at);
         let before = question.asks();
         let step = question.wake(&self.settings, turn, &mut self.memory);
@@ -175,18 +197,28 @@ impl<W: World> Table<W> {
         Some(out)
     }
 
-    fn turn(&mut self, moment: Moment) -> Turn
-        ensures turn { result ≡ record { moment = moment; token = self.old.token; } }
+    /// `None` if there are no tokens left.
+    fn turn(&mut self, moment: Moment) -> Option<Turn>
+        ensures turn { (it : types.question-Turn) → result ≡ Some it → it ≡ record { moment = moment; token = self.old.token; } }
         ensures same { self.new ≡ record self.old { token = self.new.token } }
+        ensures token {
+            elim result [
+              | None ↦ self.new.token ≡ self.old.token
+              | Some _ ↦ (self.old.token < 2 ^ 62) × (self.new.token ≡ self.old.token + 1)
+            ]
+        }
     {
         let token = self.token;
-        self.token = token.wrapping_add(1);
-        Turn { moment, token }
+        if token >= MOST_TOKENS {
+            return None;
+        }
+        self.token = token + 1;
+        Some(Turn { moment, token })
     }
 
     /// The answer, if no server is needed for it. This takes no place, so a flood of slow questions doesn't stop it.
     fn find_known(&mut self, question: &mut Question<W>, turn: Turn) -> Option<Found<W>>
-        ensures question { specs.Same question.old question.new }
+        ensures question { specs.Checks question.old question.new }
         ensures found { (it : _) → result ≡ Some it → specs.IsOf question.old.asked it }
         ensures same {
             (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) × (self.new.questions ≡ self.old.questions)
@@ -236,9 +268,18 @@ impl<W: World> Table<W> {
         if moment.now.saturating_sub(self.questions[at].asked.started) < OLD {
             return;
         }
+        self.give_up(at, moment.now, out);
+    }
+
+    /// Ends this question without an answer.
+    fn give_up(&mut self, at: usize, now: u64, out: &mut Actions<W>)
+        requires { at < length self.old.questions }
+        ensures same { (self.new.settings ≡ self.old.settings) × (self.new.token ≡ self.old.token) }
+        ensures ends { specs.GivesUp now at self.old.questions self.new.questions out.old out.new }
+    {
         let mut question = take_out(&mut self.questions, at);
         let step = question.fail();
-        self.settle(question, step, moment.now, out);
+        self.settle(question, step, now, out);
     }
 
     /// Lets the question ask something new, unless another one is asking that already.
@@ -251,7 +292,7 @@ impl<W: World> Table<W> {
             (before : List specs.Sent) → specs.Logged before question.log self.old.settings.reach turn step
             → (queries : List types.query-Query) × (finished : List (types.question-Finished W))
               × specs.Adds out.old out.new queries finished
-              × specs.GoesOn (record { asked = question.asked; sent = before; }) (specs.views self.old.questions)
+              × specs.GoesOn (record { asked = question.asked; sent = before; checks = specs.checks_left question; }) (specs.views self.old.questions)
                   (specs.views self.new.questions) self.old.settings.reach turn queries finished
         }
         ensures quiet {

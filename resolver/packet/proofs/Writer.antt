@@ -1,20 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Writer {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.packet.crate.needs {𝓁} as needs
-from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use ◌+◌
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
-from Rattle.packet.crate.proofs.Edns use misplaced, well_placed
 from Rattle.packet.crate.proofs.Reading use gave
 from Rattle.packet.crate.proofs.Stable use stable_question, stable_resource
 from Rattle.packet.crate.proofs.Writing use
     cut_back, few_and_small, first_large, small_first, still_small, what_fits, wrote_in_full, wrote_message, wrote_nothing,
     wrote_one_more, wrote_question, wrote_record
 from Rattle.packet.specs.Messages use
-    are_small, can_write, four_bytes, header, one_options, two_bytes, without_options, writable
+    are_small, can_write, four_bytes, header, most_for_questions, most_for_records, two_bytes, writable
 from Rattle.packet.specs.Reader use ◌<?◌
-from native.List use length, take, take_left
-from std.Bool use false, true, ◌&&◌
+from native.List use length, length-append
+from std.Bool use false, true
 from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
@@ -148,17 +147,20 @@ writer-reads_as-returns known said =
 
 pub writer-write_questions-loop-question-init : needs.writer-write_questions-loop-question-init-goal
 writer-write_questions-loop-question-init known =
-    ([], sym known.into_iter.ensures.value, wrote_nothing)
+    (omega (ap most_for_questions known.into_iter.ensures.value), [], sym known.into_iter.ensures.value, wrote_nothing)
 
 pub writer-write_questions-loop-question-preserved : needs.writer-write_questions-loop-question-preserved-goal
+unfolding most_for_questions
 writer-write_questions-loop-question-preserved known =
-    let (done, all, wrote) = known.loop-question.invariant in
+    let (room, done, all, wrote) = known.loop-question.invariant in
     let item = known.in-Some.field-0.now in
     let next = rw known.in-Some.is at known.next.ensures.value.lower in
     let grown = known.put-2.ensures.value
       ∙ ap (λ l. l ++ two_bytes item.class) known.put.ensures.value
       ∙ append_assoc known.borrow-write_name-2.new (two_bytes item.kind) (two_bytes item.class) in
-    (done ++ [ item ],
+    (omega (room, ap most_for_questions next, known.write_name.ensures.small, known.write_name.ensures.short, ap length grown,
+        length-append known.borrow-write_name-2.new (two_bytes item.kind ++ two_bytes item.class)),
+      done ++ [ item ],
       all ∙ ap (λ l. done ++ l) next ∙ sym (append_assoc done [ item ] known.borrow-next.new),
       wrote_one_more stable_question wrote
         (wrote_question known.write_name.ensures.value known.ranges-question.question-kind
@@ -166,7 +168,7 @@ writer-write_questions-loop-question-preserved known =
 
 pub writer-write_questions-returns : needs.writer-write_questions-returns-goal
 writer-write_questions-returns known =
-    let (done, all, wrote) = known.loop-question.invariant in
+    let (_, done, all, wrote) = known.loop-question.invariant in
     let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
     let whole : done ≡ known.args.questions.now =
       sym (all ∙ ap (λ l. done ++ l) nothing ∙ append-nil done) in
@@ -176,17 +178,18 @@ writer-write_questions-returns known =
 
 pub writer-write_records-loop-record-init : needs.writer-write_records-loop-record-init-goal
 writer-write_records-loop-record-init known =
-    ([], sym known.into_iter.ensures.value, ap are_small known.into_iter.ensures.value ∙ known.requires, wrote_nothing)
+    (omega (ap most_for_records known.into_iter.ensures.value), [], sym known.into_iter.ensures.value, ap are_small known.into_iter.ensures.value ∙ known.requires, wrote_nothing)
 
 pub writer-write_records-cast-len : needs.writer-write_records-cast-len-goal
 writer-write_records-cast-len known =
-    let (_, _, small, _) = known.loop-record.invariant in
+    let (_, _, _, small, _) = known.loop-record.invariant in
     let next = rw known.in-Some.is at known.next.ensures.value.lower in
     rw known.len.ensures.value (small_first (rw next at small)).0
 
 pub writer-write_records-loop-record-preserved : needs.writer-write_records-loop-record-preserved-goal
+unfolding most_for_records
 writer-write_records-loop-record-preserved known =
-    let (done, all, small, wrote) = known.loop-record.invariant in
+    let (room, done, all, small, wrote) = known.loop-record.invariant in
     let item = known.in-Some.field-0.now in
     let next = rw known.in-Some.is at known.next.ensures.value.lower in
     let (size_small, others_small) = small_first (rw next at small) in
@@ -212,7 +215,9 @@ writer-write_records-loop-record-preserved known =
       ∙ append_assoc (named ++ k ++ c) t (s ++ item.rdata)
       ∙ append_assoc (named ++ k) c (t ++ (s ++ item.rdata))
       ∙ append_assoc named k (c ++ (t ++ (s ++ item.rdata))) in
-    (done ++ [ item ],
+    (omega (room, ap most_for_records next, known.write_name.ensures.small, ap length grown,
+        length-append named (k ++ (c ++ (t ++ (s ++ item.rdata))))),
+      done ++ [ item ],
       all ∙ ap (λ l. done ++ l) next ∙ sym (append_assoc done [ item ] known.borrow-next.new),
       others_small,
       wrote_one_more stable_resource wrote
@@ -221,7 +226,7 @@ writer-write_records-loop-record-preserved known =
 
 pub writer-write_records-returns : needs.writer-write_records-returns-goal
 writer-write_records-returns known =
-    let (done, all, _, wrote) = known.loop-record.invariant in
+    let (_, done, all, _, wrote) = known.loop-record.invariant in
     let nothing = (rw known.in-None.is at known.next.ensures.value.lower).0 in
     let whole : done ≡ known.args.records.now =
       sym (all ∙ ap (λ l. done ++ l) nothing ∙ append-nil done) in
@@ -253,6 +258,16 @@ writer-write-returns known =
       (rw known.deref-2.ensures.value at known.write_records.ensures.value)
       (rw known.deref-3.ensures.value at known.write_records-2.ensures.value)
       (rw known.deref-4.ensures.value at known.write_records-3.ensures.value)
+
+pub writer-write-returns-clause-small : needs.writer-write-returns-clause-small-goal
+unfolding header
+writer-write-returns-clause-small known packet is =
+    let same : packet ≡ known.borrow-write_records-5.new = cc only is in
+    omega (ap length same, ap length known.header-out.ensures.value,
+      rw known.deref.ensures.value at known.write_questions.ensures.small,
+      rw known.deref-2.ensures.value at known.write_records.ensures.small,
+      rw known.deref-3.ensures.value at known.write_records-2.ensures.small,
+      rw known.deref-4.ensures.value at known.write_records-3.ensures.small)
 
 pub writer-writable-returns : needs.writer-writable-returns-goal
 unfolding writable

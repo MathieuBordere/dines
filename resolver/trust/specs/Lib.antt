@@ -3,6 +3,7 @@ pub mod Records
 pub mod Right
 pub mod Paths
 pub mod Entries
+pub mod Budgets
 pub from Rattle.core.specs.Sequences.Slice use HasAt
 pub from Rattle.cache.specs.Cache use Refused
 pub from Rattle.cache.types use item-Nature as Nature
@@ -16,3 +17,4 @@ pub from Records use *
 pub from Right use *
 pub from Paths use *
 pub from Entries use *
+pub from Budgets use *

@@ -66,7 +66,7 @@ impl<W: World> Question<W> {
     }
 
     fn verdict(&mut self, top: &Descent, pending: &Pending, settings: &Settings<W>, vault: &mut Vault<W>) -> Verdict<W>
-        ensures same { specs.Same self.old self.new }
+        ensures checks { specs.Checks self.old self.new }
     {
         let rules = &settings.rules;
         if let Role::Server = top.role {

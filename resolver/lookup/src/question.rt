@@ -125,6 +125,7 @@ impl<W: World> Question<W> {
     pub fn new(name: Name, kind: u16, checking_disabled: bool, client: u64, moment: Moment) -> Question<W>
         requires { W-World.happens moment.calendar }
         ensures log { result.log ≡ [] }
+        ensures checks { specs.checks_left result ≡ 60 }
         ensures client { result.asked.clients ≡ [ client ] }
         ensures about { (result.asked.name ≡ name) × (result.asked.kind ≡ kind) × (result.asked.checking_disabled ≡ checking_disabled) }
         ensures time { (result.asked.started ≡ moment.now) × (result.asked.deadline ≤ moment.now + 13000) }

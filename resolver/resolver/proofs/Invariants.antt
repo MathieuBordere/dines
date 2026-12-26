@@ -3,8 +3,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.resolver.crate.given use start-given
 
--- The settings of the run are those of the configuration. The calendar can show any moment.
+-- The settings of the run and the size of its cache are those of the configuration. The calendar can show any moment.
 abbrev pub start {𝓁} : start-given {𝓁}
 start = record {
-  Brand-World = λ args. record { settings = args.config.validation; happens = λ _. Unit; is-large = tt; };
+  Brand-World = λ args. record {
+      settings = args.config.validation; happens = λ _. Unit; cache_size = args.config.cache_bytes; is-large = tt;
+    };
 }

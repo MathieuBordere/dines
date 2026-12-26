@@ -238,16 +238,17 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 - **D13:** the AD flag is only set if the answer is secure, the client asked for it, and it didn't set the CD flag.
 - **D17 and A2:** `lookup` only gets questions with one name, class IN, the RD flag and a type that a record can have.
 - **A4, A5:** without the DO flag nobody gets signatures or proofs that they didn't ask for, and no reply is longer than the client accepts.
+- **Numbers never repeat:** no connection, client or query gets a number from 2^62 on, so none is ever used twice. A client gets SERVFAIL if they run out.
 - **N4:** there are at most 150 connections and 4,001 clients that wait. A connection has at most 64 open questions, 64 KB that nobody looked at yet, and 256 KB of replies that wait. If there is no place for a new connection, the one that has rested longest gives way. `sweep` closes exactly the connections whose time is over (A8).
-- **O2, O3:** a report is only about a key that O2 describes, or keys that O3 describes, and none is left out. Between two reports, a check began at least 24 hours after the first one, or after the calendar went back by more than a day.
+- **O2, O3:** a report is only about a key that O2 describes, or keys that O3 describes, and none is left out.
 
 **Not proven:**
 
 - That a question gets a reply at all: this depends on `lookup`, on servers, and on calls of `next`.
-- That numbers of connections and clients never repeat. They have 64 bits.
+- That two reports are a day apart. The contracts say when a check may begin, but no theorem follows them over several events yet.
 - That every connection gets its turn, and that the first check begins soon.
 - That a client gets the records whenever they fit. The contract also allows an empty reply with the TC flag, or SERVFAIL over TCP.
-- That the server's own contract covers all of O3. `Desk::checked` promises to report exactly what follows from the answer that it got and from the failed keys in the cache. The contracts of `Server` don't say which cache, nor that `lookup` really asked the root.
+- That the root itself sent the keys that a report about O3 is about. It is proven that the cache holds them as failed.
 
 **Tested:** only as part of the program, see below.
 

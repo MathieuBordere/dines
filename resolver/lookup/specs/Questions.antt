@@ -17,6 +17,10 @@ from std.Path use ◌≡◌
 abbrev pub Question : (W : Type 0) → Type 0
 Question W = question-Question W (List Sent)
 
+-- D16: the checks that this question has left.
+abbrev pub checks_left : {W : Type 0} → Question W → ℕ
+checks_left one = one.validation.budget.checker.checks
+
 -- The log has one query more, and exactly that one goes out. Its ID is random (N3).
 abbrev pub Sends : (before after : List Sent) → Reach → Turn → Query → Type 0
 Sends before after reach turn query =
@@ -37,7 +41,13 @@ mod _ {W : Type 0} where
   IsInTime one = (one.timer ≤ one.asked.deadline) × (one.asked.deadline ≤ one.asked.started + 13000)
 
   abbrev pub Same : (before after : Question W) → Type 0
-  Same before after = (after.asked ≡ before.asked) × (after.log ≡ before.log)
+  Same before after =
+      (after.asked ≡ before.asked) × (after.log ≡ before.log) × (checks_left after ≡ checks_left before)
+
+  -- The same, but it may have checked signatures.
+  abbrev pub Checks : (before after : Question W) → Type 0
+  Checks before after =
+      (after.asked ≡ before.asked) × (after.log ≡ before.log) × (checks_left after ≤ checks_left before)
 
   -- An answer is for the question that was asked, and for no other.
   abbrev pub IsOf : Asked → Found W → Type 0
@@ -56,13 +66,14 @@ mod _ {W : Type 0} where
   abbrev pub Goes : (before after : Question W) → Reach → Turn → Step W → Type 0
   Goes before after reach turn step =
       (after.asked ≡ before.asked) × Logged before.log after.log reach turn step × Answers before.asked step
+      × (checks_left after ≤ checks_left before)
 
   abbrev pub IsAsk : Step W → Type 0
   IsAsk (Ask _) = Unit
   IsAsk _ = ⊥
 
   abbrev pub GoesQuietly : (before after : Question W) → Step W → Type 0
-  GoesQuietly before after step = Same before after × ¬ IsAsk step × Answers before.asked step
+  GoesQuietly before after step = Checks before after × ¬ IsAsk step × Answers before.asked step
 
   abbrev pub HasEnded : Step W → Type 0
   HasEnded (End _) = Unit

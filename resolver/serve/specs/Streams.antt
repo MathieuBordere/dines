@@ -40,9 +40,8 @@ abbrev pub is_empty : List ℕ → Bool
 is_empty [] = true
 is_empty _ = false
 
-abbrev pub answered : Stream → (now : ℕ) (packet : Option (List ℕ)) → Stream
-answered before now none = record before { unanswered = before.unanswered - 1 }
-answered before now (some packet) = record before {
+abbrev pub answered : Stream → (now : ℕ) (packet : List ℕ) → Stream
+answered before now packet = record before {
     unanswered = before.unanswered - 1; waiting = before.waiting ++ framed packet;
     taken = if is_empty before.waiting then now else before.taken;
   }

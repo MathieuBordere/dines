@@ -1,14 +1,25 @@
 -- Who gets which answer. Each question gets one reply at most, and it is its own.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.cache.specs.Store use Memory
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.specs.Tables use Asks, Counts, Moves, NoneDue, SameViews, served, views
+from Rattle.lookup.types use question-Finished as Finished, question-Moment as Moment
+from Rattle.serve.specs.Questions use checking_disabled
 from Rattle.serve.specs.Replies use IsPacket, IsReply, limit, refusing
+from Rattle.serve.specs.States use Office
+from Rattle.serve.specs.Watching use Checks, IsTrue, begun, is_due
 from Rattle.serve.types use
     Ask, Datagram, Four, Refuse, Silence, Six, Stream, Tcp, desk-Place as Place, desk-Reply as Reply,
-    desk-Waiting as Waiting, question-Verdict as Verdict, reply-Way as Way
+    desk-Waiting as Waiting, desk-Work as Work, question-Asked as Asked, question-Verdict as Verdict, reply-Way as Way,
+    watch-Report as Report, watch-Watch as Watch
 from Rattle.trust.types use path-Found as Found
+from native.List use length
+from std.Bool use Bool, false, true
 from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr
-from std.Option use none, some
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 abbrev pub way : Place → Way
@@ -20,27 +31,97 @@ way (Stream _) = Tcp
 abbrev pub SameWaiting : (one other : List Waiting) → Type 0
 SameWaiting = Permᴰ
 
+-- Nobody waits with this number.
+abbrev pub NobodyIs : (number : ℕ) → List Waiting → Type 0
+NobodyIs number waiting = (n : ℕ) (it : Waiting) → HasAt waiting n it → it.number ≢ number
+
 mod _ (W : Type 0) where
-  -- The answer to this question goes to whoever asked it. `none` if no packet fits.
+  -- Nothing changed for anyone, and nothing is known that wasn't.
+  abbrev pub IsUntouched : (before after : Office W) → Work → Type 0
+  IsUntouched before after work =
+      SameViews (views after.questions) (views before.questions) × (after.memory ≡ before.memory)
+      × (after.waiting ≡ before.waiting) × (after.watch ≡ before.watch)
+      × (work.queries ≡ []) × (work.replies ≡ []) × (work.reports ≡ [])
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) where
+  -- This packet is what was found for this question.
+  abbrev pub IsFound : Asked → Way → (packet : List ℕ) → Type 0
+  IsFound asked way packet = (found : Found W) × IsTrue settings Happens found × IsReply asked found way packet
+
+  -- The answer to this question goes to whoever asked it.
   abbrev pub Ends : Waiting → Reply → Type 0
-  Ends it reply =
-      (reply.to ≡ it.to)
-      × ((packet : List ℕ) → reply.packet ≡ some packet
-        → (found : Found W) × IsReply it.asked found (way it.to) packet)
+  Ends it reply = (reply.to ≡ it.to) × IsFound it.asked (way it.to) reply.packet
 
-  -- Whoever gets a reply doesn't wait anymore.
-  pub data Settles : (before after : List Waiting) → List Reply → Type 0 where
-    settled : {before after : List Waiting} → Permᴰ before after → Settles before after []
-    ends : {before middle after : List Waiting} {replies : List Reply} (it : Waiting) (reply : Reply)
-        → Settles before middle replies → Permᴰ middle (it ∷ after) → Ends it reply
-        → Settles before after (replies ++ [ reply ])
+  -- `lookup` is done with these clients, one after the other, at this time of the calendar. Whoever gets a reply doesn't
+  -- wait anymore. The number 0 is the check of the root keys.
+  pub data Settles (now : ℕ) (memory : Memory) (waiting : List Waiting) (watch : Watch) :
+      (clients : List ℕ) → List Waiting → Watch → List Reply → List Report → Type 0 where
+    nothing : Settles now memory waiting watch [] waiting watch [] []
+    check : {clients : List ℕ} {left : List Waiting} {one two : Watch} {replies : List Reply} {reports more : List Report}
+        → Settles now memory waiting watch clients left one replies reports
+        → Checks W settings Happens now memory one two more
+        → Settles now memory waiting watch (clients ++ [ 0 ]) left two replies (reports ++ more)
+    nobody : {clients : List ℕ} {left : List Waiting} {one : Watch} {replies : List Reply} {reports : List Report}
+        (number : ℕ) → number ≢ 0 → Settles now memory waiting watch clients left one replies reports
+        → NobodyIs number left
+        → Settles now memory waiting watch (clients ++ [ number ]) left one replies reports
+    ends : {clients : List ℕ} {middle left : List Waiting} {one : Watch} {replies : List Reply} {reports : List Report}
+        (it : Waiting) (reply : Reply) → it.number ≢ 0
+        → Settles now memory waiting watch clients middle one replies reports
+        → SameWaiting middle (it ∷ left) → Ends it reply
+        → Settles now memory waiting watch (clients ++ [ it.number ]) left one (replies ++ [ reply ]) reports
 
-  -- What a packet from this place causes.
-  abbrev pub Hears : Place → Verdict → (before after : List Waiting) → List Reply → Type 0
-  Hears to Silence before after replies = (after ≡ before) × (replies ≡ [])
-  Hears to (Refuse it) before after replies =
-      (after ≡ before) × (reply : Reply) × (replies ≡ [ reply ]) × (reply.to ≡ to)
-      × ((packet : List ℕ) → reply.packet ≡ some packet
-        → IsPacket (refusing it) (limit it.head (way to)) packet)
-  Hears to (Ask asked) before after replies =
-      (it : Waiting) × (it.to ≡ to) × (it.asked ≡ asked) × Settles (it ∷ before) after replies
+  -- What follows from the answers of `lookup`.
+  abbrev pub Passes :
+      (now : ℕ) (waiting : List Waiting) (watch : Watch) (after : Office W) → List (Finished W) → Work → Type 0
+  Passes now waiting watch after finished work =
+      Settles now after.memory waiting watch (served finished) after.waiting after.watch work.replies work.reports
+
+  -- Something happened to one of the open questions, or to none.
+  abbrev pub Goes : Moment → (before after : Office W) → Work → Type 0
+  Goes moment before after work =
+      (after.reach ≡ before.reach) × (after.number ≡ before.number) × Counts before.token after.token work.queries
+      × (finished : List (Finished W))
+      × Moves (views before.questions) (views after.questions) before.reach
+          (record { moment = moment; token = before.token }) work.queries finished
+      × Passes moment.calendar before.waiting before.watch after finished work
+
+  -- A client, or the check of the root keys, asks `lookup`. `waiting` and `watch` know about it already.
+  abbrev pub AsksLookup :
+      Moment → (client : ℕ) (name : List ℕ) (kind : ℕ) (checking_disabled : Bool) (waiting : List Waiting) (watch : Watch)
+      (before after : Office W) → Work → Type 0
+  AsksLookup moment client name kind checking_disabled waiting watch before after work =
+      (after.reach ≡ before.reach) × Counts before.token after.token work.queries
+      × (finished : List (Finished W))
+      × Asks moment client name kind checking_disabled before.reach before.token (views before.questions)
+          (views after.questions) work.queries finished
+      × Passes moment.calendar waiting watch after finished work
+
+  -- Only one packet goes back, at once.
+  abbrev pub RepliesOnly : Place → (packet : List ℕ) → (before after : Office W) → Work → Type 0
+  RepliesOnly to packet before after work =
+      (after ≡ before) × (work.queries ≡ []) × (work.reports ≡ [])
+      × (reply : Reply) × (work.replies ≡ [ reply ]) × (reply.to ≡ to) × (reply.packet ≡ packet)
+
+  -- What a packet from this place causes. There are never two clients with the same number, so there is an error when
+  -- they run out.
+  abbrev pub Hears : Moment → Place → Verdict → (before after : Office W) → Work → Type 0
+  Hears moment to Silence before after work =
+      (after ≡ before) × (work.queries ≡ []) × (work.reports ≡ []) × (work.replies ≡ [])
+  Hears moment to (Refuse it) before after work =
+      (packet : List ℕ) × RepliesOnly to packet before after work
+      × IsPacket (refusing it) (limit it.head (way to)) packet
+  Hears moment to (Ask asked) before after work =
+      ((packet : List ℕ) × RepliesOnly to packet before after work × IsFound asked (way to) packet)
+      ⊎ ((before.number < 2 ^ 62) × (after.number ≡ before.number + 1)
+        × AsksLookup moment before.number asked.name asked.kind (checking_disabled asked.head)
+            (before.waiting ++ [ record { number = before.number; to = to; asked = asked } ]) before.watch before after work)
+
+  -- The time of something has come, and else nothing is late.
+  abbrev pub Wakes : Moment → (before after : Office W) → Option Work → Type 0
+  Wakes moment before after none =
+      (after ≡ before) × NoneDue moment.now before.questions (length before.questions)
+  Wakes moment before after (some work) =
+      ((is_due before.watch moment.calendar ≡ true) × (after.number ≡ before.number)
+        × AsksLookup moment 0 [ 0 ] 48 false before.waiting (begun before.watch) before after work)
+      ⊎ Goes moment before after work

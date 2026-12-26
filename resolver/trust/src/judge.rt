@@ -36,12 +36,16 @@ pub struct Budget {
 }
 
 impl Budget {
-    pub fn new() -> Budget {
+    pub fn new() -> Budget
+        ensures { result.checker.checks ≡ 60 }
+    {
         Budget { checker: Checker::new(), hashes: Hashes::new() }
     }
 
     /// Of the hashes that a question may use for NSEC3.
-    pub fn hashes(&mut self) -> &mut Hashes<Standard> {
+    pub fn hashes(&mut self) -> &mut Hashes<Standard>
+        ensures { (result.old ≡ self.old.hashes) × (self.new ≡ record self.old { hashes = result.new }) }
+    {
         &mut self.hashes
     }
 }
@@ -150,6 +154,7 @@ pub fn judge_by<W: World>(
     heard: &Heard,
 ) -> (Option<Judged<W>>, Option<Cut<W>>)
     ensures { (it : _) → result.0 ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     let settings = rules.settings();
     let records = bare(&heard.proofs);
@@ -172,6 +177,7 @@ fn unsigned<W: World>(
     name: &Name,
 ) -> Option<Cut<W>>
     requires { specs.Hold W-World.settings arrival.now.now zone.now.name zone.now.keys records.now proofs.now }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     if !rules.settings().may_speak(proofs.zone.bytes(), name.bytes(), DS) || !proofs.deny_keys(&mut budget.hashes, name) {
         return None;
@@ -196,6 +202,7 @@ fn judge_missing<W: World>(
     requires plain { specs.Plain W-World.settings arrival.now.now zone.now.name zone.now.keys records.now sources.now }
     requires made { specs.AreMade zone.now.name sources.now proofs.now }
     ensures { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     let settings = rules.settings();
     // A frozen scenario wants this (`val_bogus_nodata`): a record that should be signed and isn't makes the answer bogus.
@@ -236,6 +243,7 @@ fn judge_records<W: World>(
     requires plain { specs.Plain W-World.settings arrival.now.now zone.now.name zone.now.keys records.now sources.now }
     requires made { specs.AreMade zone.now.name sources.now proofs.now }
     ensures { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ kind) }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     // Keys need a voucher from above (D4), so `judge_keys` is for those. Nobody signs signatures.
     if kind == DNSKEY || kind == RRSIG {
@@ -381,6 +389,7 @@ fn judge_start<W: World>(
     requires bare { records.now ≡ specs.bare records.now }
     requires hold { specs.Hold W-World.settings arrival.now.now zone.now.name zone.now.keys records.now proofs.now }
     ensures { specs.AreSecured W-World.settings W-World.happens result }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     let set = only(SOA, records);
     match judge_set(&mut budget.checker, &mut budget.hashes, rules.settings(), arrival.now(), &zone.keys, proofs, &set, records) {
@@ -421,6 +430,7 @@ pub fn judge_keys<W: World>(
     heard: &Heard,
 ) -> Option<Judged<W>>
     ensures { (it : _) → result ≡ Some it → (it.name ≡ name.now) × (it.kind ≡ 48) }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     let Nature::Records = heard.nature else {
         return None;
@@ -455,6 +465,7 @@ fn anchored<W: World>(
         → (it.name ≡ zone) × (it.keys ≡ keys)
           × specs.SignThemselves W-World.settings arrival.now.now zone keys signatures.now
     }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     let settings = rules.settings();
     keys_hold::<Standard>(&mut budget.checker, settings, arrival.now(), zone.bytes(), &settings.anchors, &keys, signatures)?;
@@ -477,6 +488,7 @@ fn delegated<W: World>(
         → (it.name ≡ zone) × (it.keys ≡ keys)
           × specs.SignThemselves W-World.settings arrival.now.now zone keys signatures.now
     }
+    ensures costs { specs.Spends budget.old budget.new }
 {
     if delegation.kind != DS {
         return None;

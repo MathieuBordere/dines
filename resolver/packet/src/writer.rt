@@ -22,6 +22,7 @@ pub fn write(message: &Message) -> Option<Vec<u8>>
             | Some packet ↦ specs.contents packet 0 ≡ Some (message.now, length packet)
         ]
     }
+    ensures small { (packet : List ℕ) → result ≡ Some packet → length packet ≤ specs.most_bytes message.now }
 {
     if !writable(message) {
         return None;
@@ -90,6 +91,7 @@ fn write_questions<'a>(questions: &'a [Question], out: &mut Vec<u8>, seen: &mut 
         × (specs.times (length questions.now) specs.question out.new (length out.old)
             ≡ Some (questions.now, length out.new))
     }
+    ensures small { length out.new ≤ length out.old + specs.most_for_questions questions.now }
 {
     for question in questions {
         write_name(&question.owner, out, seen);
@@ -105,6 +107,7 @@ fn write_records<'a>(records: &'a [Record], out: &mut Vec<u8>, seen: &mut Vec<(u
         × (specs.times (length records.now) specs.resource out.new (length out.old)
             ≡ Some (records.now, length out.new))
     }
+    ensures small { length out.new ≤ length out.old + specs.most_for_records records.now }
 {
     for record in records {
         write_name(&record.owner, out, seen);
@@ -121,6 +124,8 @@ fn write_name<'a>(name: &'a Name, out: &mut Vec<u8>, seen: &mut Vec<(usize, &'a 
         (added : List ℕ) × (out.new ≡ out.old ++ added)
         × (specs.name out.new (length out.old) ≡ Some (name.now, length out.new))
     }
+    ensures small { length out.new ≤ length out.old + length name.now + 2 }
+    ensures short { length name.now ≤ 255 }
 {
     let wire = name.bytes();
     let start = out.len();

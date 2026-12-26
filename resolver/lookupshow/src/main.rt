@@ -34,25 +34,29 @@ fn main() {
     let Some(rules) = rules(&first) else {
         stop("damaged settings");
     };
-    start(input, &first, rules)
+    let Some((size, _)) = first.get(5..).and_then(number) else {
+        stop("no size of the cache");
+    };
+    start(input, &first, rules, size as usize)
 }
 
 /// The proofs choose the world here, from these settings.
 #[unconfined]
 #[partial]
-fn start(input: io::Stdin, first: &[u8], settings: dnssec::Settings) {
-    run::<Brand>(input, first, settings)
+fn start(input: io::Stdin, first: &[u8], settings: dnssec::Settings, size: usize) {
+    run::<Brand>(input, first, settings, size)
 }
 
-/// All labels refer to these settings.
+/// All labels refer to these settings, and the cache has this many bytes.
 #[unconfined]
 #[partial]
-fn run<W: World>(input: io::Stdin, first: &[u8], settings: dnssec::Settings)
+fn run<W: World>(input: io::Stdin, first: &[u8], settings: dnssec::Settings, size: usize)
     requires settings { settings ≡ W-World.settings }
+    requires size { size ≡ W-World.cache_size }
     requires moments { (now : ℕ) → W-World.happens now }
 {
     let mut input = input;
-    let Some(mut table) = open::<W>(first, Rules::new(settings)) else {
+    let Some(mut table) = open::<W>(first, Rules::new(settings), size) else {
         stop("damaged settings");
     };
     loop {
@@ -107,13 +111,15 @@ fn rules(input: &[u8]) -> Option<dnssec::Settings> {
     Some(dnssec::Settings { anchors: given.answers, insecure, sha1 })
 }
 
-fn open<W: World>(input: &[u8], rules: Rules<W>) -> Option<Table<W>> {
+fn open<W: World>(input: &[u8], rules: Rules<W>, size: usize) -> Option<Table<W>>
+    requires { size ≡ W-World.cache_size }
+{
     let private = *input.first()? != 0;
     let four = *input.get(1)? != 0;
     let six = *input.get(2)? != 0;
     let minimise = *input.get(3)? != 0;
-    let (size, rest) = number(input.get(5..)?)?;
-    let (_, rest) = take(rest)?;
+    // What `main` read goes before the roots.
+    let (_, rest) = take(input.get(13..)?)?;
     let mut rest = rest;
     let mut roots = Vec::new();
     while !rest.is_empty() {
@@ -121,7 +127,7 @@ fn open<W: World>(input: &[u8], rules: Rules<W>) -> Option<Table<W>> {
         roots.push(Address::new(address)?);
         rest = more;
     }
-    Some(Table::new(Settings { rules, reach: Reach { roots, private, four, six }, minimise }, size as usize))
+    Some(Table::new(Settings { rules, reach: Reach { roots, private, four, six }, minimise }, size))
 }
 
 fn handle<W: World>(table: &mut Table<W>, event: &[u8]) -> Option<Actions<W>>

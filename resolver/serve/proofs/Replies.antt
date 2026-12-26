@@ -2,21 +2,38 @@ from RattleGenerated.Prelude use ThisTarget
 mod Replies {𝓁} ⦃this_target : ThisTarget⦄ where
 
 use Rattle.serve.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.packet.contracts {𝓁} use name-Name-read-Hidden
+from Rattle.packet.specs.Messages use
+    Message, Question, are_small, can_write, most_for_questions, most_for_records, one_options, without_options, writable
 from Rattle.packet.specs.Rdata use Fits, field, fields, layout, layout_in, rdata
 use Rattle.packet.specs.Rdata as Rdata
 from Rattle.packet.specs.Reader use and_then, if◌then◌else◌
 from Rattle.serve.crate.proofs.Lists use finished, pushed, shown_here, shown_later, skipped
 from Rattle.serve.specs.Replies use
-    code, empty, is_for, is_proof, is_shown_secure, limit, options, questions, refusing, reply, shown, whole
+    IsPacket, IsShort, code, empty, is_for, is_proof, is_shown_secure, limit, options, questions, refusing, repeated, reply, shown, whole
+from Rattle.serve.types use question-Asked as Asked, question-Head as Head, reply-Way as Way
 from std.Bool use false, true
-from std.List use [], ◌++◌, ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub reply-refusal-returns-clause-packet : needs.reply-refusal-returns-clause-packet-goal
-unfolding refusing
-reply-refusal-returns-clause-packet known = grind_qf
+fits_more : {message : Message} {less more : ℕ} {packet : List ℕ} → less ≤ more → IsPacket message less packet
+    → IsPacket message more packet
+fits_more below (short, read) = (omega (short, below), read)
+
+enough : (head : Head) (way : Way) → 512 ≤ limit head way
+unfolding limit if◌then◌else◌
+enough head way = grind_qf
+
+short_reply : (head : Head) (code flag : ℕ) (question : Option Question) → IsShort (reply head code flag question [] [])
+unfolding reply questions options writable can_write are_small without_options one_options most_for_questions most_for_records
+    if◌then◌else◌
+short_reply (record { id = _; flags = _; edns = none }) code flag none = (refl, omega)
+short_reply (record { id = _; flags = _; edns = some _ }) code flag none = (refl, omega)
+short_reply (record { id = _; flags = _; edns = none }) code flag (some _) = (refl, omega)
+short_reply (record { id = _; flags = _; edns = some _ }) code flag (some _) = (refl, omega)
 
 pub reply-is_for-returns : ⦃the-name-Name-read : name-Name-read-Hidden⦄ → needs.reply-is_for-returns-goal
 unfolding is_for if◌then◌else◌
@@ -94,3 +111,33 @@ unfolding shown
 reply-shown-returns known =
     finished (shown known.args.all known.args.kind) known.loop-record.invariant
       (rw known.in-None.is at known.next.ensures.value.lower).0 refl
+
+pub reply-refusal-short-requires : needs.reply-refusal-short-requires-goal
+reply-refusal-short-requires known =
+    let it = known.args.it in
+    rw (known.reply.ensures.value, known.new.ensures.value, known.new-2.ensures.value)
+      (short_reply it.head it.code 0 it.question)
+
+pub reply-refusal-returns-clause-packet : needs.reply-refusal-returns-clause-packet-goal
+unfolding refusing
+reply-refusal-returns-clause-packet known =
+    fits_more (enough known.args.it.head known.args.way)
+      (rw (known.reply.ensures.value, known.new.ensures.value, known.new-2.ensures.value) at known.short.ensures.value)
+
+short_empty : (asked : Asked) (code flag : ℕ) → IsShort (empty asked code flag)
+unfolding empty
+short_empty asked code flag = short_reply asked.head code flag (some (repeated asked))
+
+pub reply-answer-short-requires : ⦃the-name-Name-read : name-Name-read-Hidden⦄
+    → needs.reply-answer-short-requires-goal
+reply-answer-short-requires W known = rw known.empty.ensures.value (short_empty known.args.asked.now 2 0)
+
+pub reply-answer-short-in-Tcp-requires : ⦃the-name-Name-read : name-Name-read-Hidden⦄
+    → needs.reply-answer-short-in-Tcp-requires-goal
+reply-answer-short-in-Tcp-requires W known = rw known.empty-in-Tcp.ensures.value (short_empty known.args.asked.now 2 0)
+
+pub reply-answer-short-2-requires : ⦃the-name-Name-read : name-Name-read-Hidden⦄
+    → needs.reply-answer-short-2-requires-goal
+reply-answer-short-2-requires W known =
+    rw known.empty-2.ensures.value (short_empty known.args.asked.now known.code-code.result 512)
+

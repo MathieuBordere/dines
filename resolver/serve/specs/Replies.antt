@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
 from Rattle.cache.types use Secure, item-Label as Label
-from Rattle.packet.specs.Messages use Message, Question, Record, contents
+from Rattle.packet.specs.Messages use Message, Question, Record, contents, most_bytes, writable
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
 from Rattle.packet.specs.Tree use is_same
 from Rattle.serve.specs.Questions use checking_disabled, has, wants_label, with_proofs
@@ -97,6 +97,10 @@ limit head Six = accepted head 1452
 -- The packet reads back as exactly this message, and is no longer than the limit.
 abbrev pub IsPacket : Message → (limit : ℕ) (packet : List ℕ) → Type 0
 IsPacket message limit packet = (length packet ≤ limit) × (contents packet 0 ≡ some (message, length packet))
+
+-- At most one question, and no record but the one of EDNS.
+abbrev pub IsShort : Message → Type 0
+IsShort message = (writable message ≡ true) × (most_bytes message ≤ 512)
 
 -- ---- Answers
 

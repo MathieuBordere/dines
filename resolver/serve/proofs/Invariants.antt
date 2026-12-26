@@ -3,13 +3,14 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.serve.crate.given use
-    desk-impl-Desk-W-pass_on-given, question-edns-given, question-version-given, reply-shown-given,
+    desk-impl-Desk-W-pass_on-given, desk-place-given, question-edns-given, question-version-given, reply-shown-given,
     server-impl-Server-W-may_ask-given, server-impl-Server-W-send-given, server-impl-Server-W-sweep-given,
     server-longest_resting-given, server-place-given, server-ready-given,
     watch-has_strangers_only-given, watch-unknown_keys-given
 from Rattle.cache.contracts use cache-Cache-read-Hidden
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.lookup.specs.Tables use served
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Messages use Record
 from Rattle.serve.specs.Desks use Settles
@@ -18,11 +19,12 @@ from Rattle.serve.specs.Replies use shown
 from Rattle.serve.specs.Servers use
     Delivers, GoToAllowed, IsReady, NoneHas, NoneRests, RepliesAllowed, RestsLongest, may_ask
 from Rattle.serve.specs.Streams use Stream, has_question, is_over
-from Rattle.serve.specs.Watching use AreStrangersUntil, AreUnknownUntil, Checks, is_root_key
-from Rattle.serve.types use desk-Reply as Reply
-from native.List use length
+from Rattle.serve.specs.Watching use AreStrangersUntil, AreUnknownUntil, is_root_key
+from Rattle.serve.types use desk-Reply as Reply, desk-Waiting as Waiting
+from native.List use length, take
 from std.Bool use false, true
-from std.List use List, Permᴰ, [], ◌++◌, ◌∷◌
+from std.List use List, Permᴰ, ◌++◌
+from std.Logic use ◌≢◌
 from std.Option use none, some
 from std.Path use ◌≡◌
 
@@ -57,13 +59,22 @@ abbrev pub desk-impl-Desk-W-pass_on {𝓁} :
     ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ → (generics : _) → desk-impl-Desk-W-pass_on-given {𝓁, _} generics
 desk-impl-Desk-W-pass_on generics = record {
   loop-i = λ now.
-      Settles generics.W.Value now.args.self.old.waiting now.self.old.waiting now.replies
-      × Checks generics.W.Value generics.W-World.settings now.args.moment.calendar now.args.self.old.watch
-          now.self.old.watch now.reports;
+      let old = now.args.self.old in
+      let settings = generics.W-World.settings in
+      let happens = generics.W-World.happens in
+      (now.self.old.table ≡ old.table) × (now.self.old.number ≡ old.number)
+      × Settles generics.W.Value settings happens now.args.moment.calendar old.table.memory.vault.cache old.waiting old.watch
+          (served (take now.i now.args.actions.finished))
+          now.self.old.waiting now.self.old.watch now.replies now.reports;
   loop-j = λ now.
-      Settles generics.W.Value now.args.self.old.waiting now.self.old.waiting now.replies
-      × Checks generics.W.Value generics.W-World.settings now.args.moment.calendar now.args.self.old.watch
-          now.self.old.watch now.reports;
+      let old = now.args.self.old in
+      let settings = generics.W-World.settings in
+      let happens = generics.W-World.happens in
+      (now.self.old.table ≡ old.table) × (now.self.old.number ≡ old.number)
+      × Settles generics.W.Value settings happens now.args.moment.calendar old.table.memory.vault.cache old.waiting old.watch
+         
+          (served (take now.i now.args.actions.finished) ++ take now.j now.finished.now.clients)
+          now.self.old.waiting now.self.old.watch now.replies now.reports;
 }
 
 abbrev pub server-impl-Server-W-may_ask {𝓁} :
@@ -78,7 +89,7 @@ abbrev pub server-impl-Server-W-send {𝓁} :
     ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ → (generics : _) → server-impl-Server-W-send-given {𝓁, _} generics
 server-impl-Server-W-send generics = record {
   loop-reply = λ now.
-      (now.self.old.allow ≡ now.args.self.old.allow) × (now.self.old.desk ≡ now.args.self.old.desk)
+      (now.self.old.allow ≡ now.args.self.old.allow) × (now.self.old.desk ≡ now.args.self.old.desk) × (now.self.old.number ≡ now.args.self.old.number)
       × GoToAllowed now.args.self.old.allow now.datagrams × RepliesAllowed now.args.self.old.allow now.reply-iterator
       × (done : List Reply) × (now.args.work.replies ≡ done ++ now.reply-iterator)
         × Delivers now.args.now done now.args.self.old.streams now.self.old.streams now.datagrams;
@@ -89,7 +100,7 @@ abbrev pub server-impl-Server-W-sweep {𝓁} :
     ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄ → (generics : _) → server-impl-Server-W-sweep-given {𝓁, _} generics
 server-impl-Server-W-sweep generics = record {
   loop-at = λ now.
-      (now.self.old.allow ≡ now.args.self.old.allow) × (now.self.old.desk ≡ now.args.self.old.desk)
+      (now.self.old.allow ≡ now.args.self.old.allow) × (now.self.old.desk ≡ now.args.self.old.desk) × (now.self.old.number ≡ now.args.self.old.number)
       × (length now.self.old.streams ≤ 150)
       × (gone : List Stream) × Permᴰ now.args.self.old.streams (gone ++ now.self.old.streams)
         × ((n : ℕ) (it : Stream) → HasAt gone n it → is_over it now.args.now ≡ true)
@@ -115,3 +126,9 @@ server-longest_resting = record {
 
 abbrev pub server-place {𝓁} : server-place-given {𝓁, _}
 server-place = record { loop-i = λ now. NoneHas now.i now.args.number now.args.streams.now; }
+
+abbrev pub desk-place {𝓁} : desk-place-given {𝓁, _}
+desk-place = record {
+  loop-i = λ now.
+      (n : ℕ) (it : Waiting) → n < now.i → HasAt now.args.waiting.now n it → it.number ≢ now.args.number;
+}

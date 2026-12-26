@@ -11,6 +11,8 @@ use std::net::{IpAddr, SocketAddr};
 use trust::World;
 
 const MOST_STREAMS: usize = 150;
+/// No connection gets a number from here on, so that no two are ever equal. That takes longer than anyone waits.
+const MOST_NUMBERS: u64 = 1 << 62;
 
 #[derive(Drop)]
 pub struct Datagram {
@@ -34,7 +36,7 @@ pub struct Server<W: World> {
     allow: Vec<Network>,
     desk: Desk<W>,
     streams: Vec<Stream>,
-    /// Of the next connection. No two are equal within centuries.
+    /// Of the next connection. No two are equal.
     number: u64,
     /// Where to look for the next question, so that every connection gets its turn.
     turn: usize,
@@ -61,17 +63,8 @@ impl<W: World> Server<W> {
         requires { W-World.happens moment.calendar }
         ensures same { self.new.allow ≡ self.old.allow }
         ensures allowed { specs.GoToAllowed self.old.allow result.datagrams }
-        ensures checks {
-            specs.Checks W W-World.settings moment.calendar self.old.desk.watch self.new.desk.watch result.reports
-        }
-        ensures silent {
-            (specs.may_ask self.old.allow (specs.ip_of from) ≡ false) ⊎ (specs.verdict packet.now ≡ types.Silence)
-            → (result ≡ specs.no_actions) × (self.new ≡ self.old)
-        }
-        ensures serves {
-            specs.may_ask self.old.allow (specs.ip_of from) ≡ true
-            → specs.ServesPacket W moment.now (types.Datagram from) packet.now
-                self.old.desk.waiting self.new.desk.waiting self.old.streams self.new.streams result.datagrams
+        ensures packets {
+            specs.Packets W W-World.settings W-World.happens moment from packet.now (specs.state W self.old) (specs.state W self.new) result
         }
     {
         if !self.may_ask(from.ip()) {
@@ -88,15 +81,16 @@ impl<W: World> Server<W> {
     /// Somebody opened a connection. Gives its number, or `None` if it has to be closed.
     pub fn connected(&mut self, now: u64, from: IpAddr) -> Option<u64>
         ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
-        ensures stranger { specs.may_ask self.old.allow from ≡ false → result ≡ None }
         ensures opens {
             elim result [
-              | None ↦ self.new.streams ≡ self.old.streams
-              | Some number ↦ specs.Opens now number self.old.streams self.new.streams
+              | None ↦ self.new ≡ self.old
+              | Some number ↦
+                  (specs.may_ask self.old.allow from ≡ true) × (number ≡ self.old.number) × (number < 2 ^ 62)
+                  × (self.new.number ≡ number + 1) × specs.Opens now number self.old.streams self.new.streams
             ]
         }
     {
-        if !self.may_ask(from) {
+        if !self.may_ask(from) || self.number >= MOST_NUMBERS {
             return None;
         }
         if self.streams.len() >= MOST_STREAMS {
@@ -104,7 +98,7 @@ impl<W: World> Server<W> {
             self.streams.swap_remove(at);
         }
         let number = self.number;
-        self.number = number.wrapping_add(1);
+        self.number = number + 1;
         self.streams.push(Stream::new(number, now));
         Some(number)
     }
@@ -112,6 +106,7 @@ impl<W: World> Server<W> {
     /// A piece of what a client sends over a connection.
     pub fn heard(&mut self, stream: u64, bytes: &[u8])
         ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
+        ensures number { self.new.number ≡ self.old.number }
         ensures touches { specs.HearsBytes bytes.now stream self.old.streams self.new.streams }
     {
         let Some(at) = place(&self.streams, stream) else {
@@ -125,6 +120,7 @@ impl<W: World> Server<W> {
     /// The client sends nothing more, but may still wait for replies.
     pub fn ended(&mut self, stream: u64)
         ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
+        ensures number { self.new.number ≡ self.old.number }
         ensures touches { specs.EndsHearing stream self.old.streams self.new.streams }
     {
         if let Some(at) = place(&self.streams, stream) {
@@ -134,6 +130,7 @@ impl<W: World> Server<W> {
 
     pub fn disconnected(&mut self, stream: u64)
         ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
+        ensures number { self.new.number ≡ self.old.number }
         ensures touches { specs.Disconnects stream self.old.streams self.new.streams }
     {
         if let Some(at) = place(&self.streams, stream) {
@@ -144,6 +141,7 @@ impl<W: World> Server<W> {
     /// The client took so many of the bytes that wait for it.
     pub fn took(&mut self, now: u64, stream: u64, count: usize)
         ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
+        ensures number { self.new.number ≡ self.old.number }
         ensures touches { specs.Takes now count stream self.old.streams self.new.streams }
     {
         if let Some(at) = place(&self.streams, stream) {
@@ -155,12 +153,13 @@ impl<W: World> Server<W> {
     pub fn arrived(&mut self, moment: Moment, origin: Origin, packet: &[u8]) -> Actions
         ensures same { self.new.allow ≡ self.old.allow }
         ensures allowed { specs.GoToAllowed self.old.allow result.datagrams }
-        ensures serves {
-            specs.Serves W moment.now self.old.desk.waiting self.new.desk.waiting self.old.streams
-              self.new.streams result.datagrams
+        ensures works {
+            specs.Works W W-World.settings W-World.happens moment (specs.Goes W W-World.settings W-World.happens moment)
+              self.old.streams (specs.state W self.old) (specs.state W self.new) result
         }
-        ensures checks {
-            specs.Checks W W-World.settings moment.calendar self.old.desk.watch self.new.desk.watch result.reports
+        ensures strange {
+            specs.AllStrange self.old.desk.table.questions origin packet.now
+            → specs.IsSilent W (specs.state W self.old) (specs.state W self.new) result
         }
     {
         let work = self.desk.arrived(moment, origin, packet);
@@ -171,12 +170,9 @@ impl<W: World> Server<W> {
     pub fn broken(&mut self, moment: Moment, token: u64) -> Actions
         ensures same { self.new.allow ≡ self.old.allow }
         ensures allowed { specs.GoToAllowed self.old.allow result.datagrams }
-        ensures serves {
-            specs.Serves W moment.now self.old.desk.waiting self.new.desk.waiting self.old.streams
-              self.new.streams result.datagrams
-        }
-        ensures checks {
-            specs.Checks W W-World.settings moment.calendar self.old.desk.watch self.new.desk.watch result.reports
+        ensures works {
+            specs.Works W W-World.settings W-World.happens moment (specs.Goes W W-World.settings W-World.happens moment)
+              self.old.streams (specs.state W self.old) (specs.state W self.new) result
         }
     {
         let work = self.desk.broken(moment, token);
@@ -190,25 +186,7 @@ impl<W: World> Server<W> {
         ensures allowed {
             (it : types.server-Actions) → result ≡ Some it → specs.GoToAllowed self.old.allow it.datagrams
         }
-        ensures serves {
-            elim result [
-              | None ↦
-                  (self.new.desk.waiting ≡ self.old.desk.waiting) × (self.new.streams ≡ self.old.streams)
-                  × specs.NoneReady self.old.streams
-              | Some it ↦
-                  specs.Serves W moment.now self.old.desk.waiting self.new.desk.waiting self.old.streams
-                    self.new.streams it.datagrams
-                  ⊎ specs.HasTurn W moment.now self.old.desk.waiting self.new.desk.waiting self.old.streams
-                    self.new.streams it.datagrams
-            ]
-        }
-        ensures checks {
-            elim result [
-              | None ↦ self.new.desk.watch ≡ self.old.desk.watch
-              | Some it ↦
-                  specs.Checks W W-World.settings moment.calendar self.old.desk.watch self.new.desk.watch it.reports
-            ]
-        }
+        ensures goes_on { specs.GoesOn W W-World.settings W-World.happens moment (specs.state W self.old) (specs.state W self.new) result }
     {
         if let Some(work) = self.desk.wake(moment) {
             return Some(self.send(moment.now, work));
@@ -233,6 +211,7 @@ impl<W: World> Server<W> {
     /// Forgets the connections whose time is over. Call this when `next` has nothing left.
     pub fn sweep(&mut self, now: u64)
         ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
+        ensures number { self.new.number ≡ self.old.number }
         ensures sweeps { specs.Sweeps now self.old.streams self.new.streams }
     {
         let mut at = 0;
@@ -265,7 +244,10 @@ impl<W: World> Server<W> {
     /// Hands out the replies.
     fn send(&mut self, now: u64, work: Work) -> Actions
         requires { specs.RepliesAllowed self.old.allow work.replies }
-        ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
+        ensures same {
+            (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) × (self.new.number ≡ self.old.number)
+        }
+        ensures queries { result.queries ≡ work.queries }
         ensures allowed { specs.GoToAllowed self.old.allow result.datagrams }
         ensures delivers { specs.Delivers now work.replies self.old.streams self.new.streams result.datagrams }
         ensures reports { result.reports ≡ work.reports }
@@ -273,11 +255,7 @@ impl<W: World> Server<W> {
         let mut datagrams = Vec::new();
         for reply in work.replies {
             match reply.to {
-                Place::Datagram(to) => {
-                    if let Some(packet) = reply.packet {
-                        datagrams.push(Datagram { to, packet });
-                    }
-                }
+                Place::Datagram(to) => datagrams.push(Datagram { to, packet: reply.packet }),
                 Place::Stream(number) => self.answer(now, number, reply.packet),
             }
         }
@@ -285,9 +263,11 @@ impl<W: World> Server<W> {
     }
 
     /// The connection may be gone already.
-    fn answer(&mut self, now: u64, stream: u64, packet: Option<Vec<u8>>)
-        requires { (it : List ℕ) → packet ≡ Some it → length it < 65536 }
-        ensures same { (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) }
+    fn answer(&mut self, now: u64, stream: u64, packet: Vec<u8>)
+        requires { length packet < 65536 }
+        ensures same {
+            (self.new.allow ≡ self.old.allow) × (self.new.desk ≡ self.old.desk) × (self.new.number ≡ self.old.number)
+        }
         ensures answers { specs.Answers now packet stream self.old.streams self.new.streams }
     {
         let Some(at) = place(&self.streams, stream) else {

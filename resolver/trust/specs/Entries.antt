@@ -1,6 +1,6 @@
 -- What is true of all entries of the cache.
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.cache.specs.Items use Item, item
 from Rattle.cache.specs.Keys use note_key, plain
 from Rattle.cache.specs.Store use Entry, HasAt, Memory, entries
@@ -12,6 +12,10 @@ from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌
 from std.Option use some
 from std.Path use ◌≡◌
+
+-- The memory of the cache is no more than this (C7).
+abbrev pub Fits : (size : ℕ) → Memory → Type 0
+Fits size memory = memory.ring.room + 4 * memory.most ≤ size
 
 -- The sort of the note that a delegation is unsigned. Its first owner is the delegation.
 abbrev pub cut_sort : ℕ

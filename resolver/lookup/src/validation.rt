@@ -43,12 +43,16 @@ pub struct Validation<W: World> {
 }
 
 impl<W: World> Validation<W> {
-    pub fn new() -> Validation<W> {
+    pub fn new() -> Validation<W>
+        ensures { result.budget.checker.checks ≡ 60 }
+    {
         Validation { budget: Budget::new(), zones: Vec::new(), cuts: Vec::new(), known: Vec::new() }
     }
 
     /// Finds the unsigned delegations at or above a name that are known already.
-    pub fn recall(&mut self, vault: &Vault<W>, now: u64, name: &Name) {
+    pub fn recall(&mut self, vault: &Vault<W>, now: u64, name: &Name)
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         for count in 1..labels(name.bytes()).saturating_add(1) {
             let above = ending(name, count);
             if !self.has_cut(&above) {
@@ -69,7 +73,9 @@ impl<W: World> Validation<W> {
     }
 
     /// Learns what was found about DS or DNSKEY records.
-    pub fn learn(&mut self, rules: &Rules<W>, name: Name, kind: u16, data: Judged<W>) {
+    pub fn learn(&mut self, rules: &Rules<W>, name: Name, kind: u16, data: Judged<W>)
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         if let Some(zone) = Zone::of(&data) {
             self.zones.push(zone);
         }
@@ -94,7 +100,9 @@ impl<W: World> Validation<W> {
         name: &Name,
         kind: u16,
         heard: &Heard,
-    ) -> Verdict<W> {
+    ) -> Verdict<W>
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         if let Some(judged) = self.judge_free(rules, name, kind, heard) {
             return Verdict::Judged(judged);
         }
@@ -112,7 +120,9 @@ impl<W: World> Validation<W> {
         }
     }
 
-    fn judge_keys(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, name: &Name, heard: &Heard) -> Verdict<W> {
+    fn judge_keys(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, name: &Name, heard: &Heard) -> Verdict<W>
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         let at = self.find(name, DS);
         if at.is_none() && !dnssec::has_anchor(rules.settings(), name.bytes()) {
             return Verdict::Needs { name: name.copy(), kind: DS, here: false };
@@ -137,7 +147,9 @@ impl<W: World> Validation<W> {
         name: &Name,
         kind: u16,
         heard: &Heard,
-    ) -> Verdict<W> {
+    ) -> Verdict<W>
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         let Some(at) = self.find_zone(signer) else {
             if self.find(signer, DNSKEY).is_some() {
                 return Verdict::Bogus;
@@ -156,7 +168,9 @@ impl<W: World> Validation<W> {
     }
 
     /// Choice U: an answer from proofs in the cache.
-    pub fn reuse(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, vault: &mut Vault<W>, name: &Name, kind: u16) -> Option<Judged<W>> {
+    pub fn reuse(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, vault: &mut Vault<W>, name: &Name, kind: u16) -> Option<Judged<W>>
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         if is_free(rules, &self.cuts, name, kind) {
             return None;
         }
@@ -173,7 +187,9 @@ impl<W: World> Validation<W> {
     }
 
     /// The deepest zone that may speak for this and whose keys are in the cache.
-    fn closest_zone(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, vault: &Vault<W>, name: &Name, kind: u16) -> Option<Name> {
+    fn closest_zone(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, vault: &Vault<W>, name: &Name, kind: u16) -> Option<Name>
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         let mut count = labels(name.bytes());
         for _ in 0..count.saturating_add(1) {
             let above = ending(name, count);
@@ -194,7 +210,9 @@ impl<W: World> Validation<W> {
     }
 
     /// Choice O: looks for the unsigned delegation above data without signatures.
-    fn walk(&mut self, rules: &Rules<W>, zone: &Name, name: &Name, kind: u16, heard: &Heard) -> Verdict<W> {
+    fn walk(&mut self, rules: &Rules<W>, zone: &Name, name: &Name, kind: u16, heard: &Heard) -> Verdict<W>
+        ensures costs { specs.Spends self.old.budget self.new.budget }
+    {
         let anchor = rules.settings().closest_anchor(name.bytes(), kind).unwrap_or(0);
         let above = labels(zone.bytes());
         let base = above.max(anchor);

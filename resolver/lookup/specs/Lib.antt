@@ -3,7 +3,9 @@ pub mod Steps
 pub mod Queries
 pub mod Questions
 pub mod Tables
+pub mod Lemmas
 pub from Rattle.cache.specs.Cache use Refused
+pub from Rattle.trust.specs.Budgets use Spends
 pub from Steps use *
 pub from Queries use *
 pub from Questions use *

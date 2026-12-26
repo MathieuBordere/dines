@@ -66,11 +66,12 @@ fn start(config: Config) -> io::Result<()> {
     serve::<Brand>(config)
 }
 
-/// All labels refer to the settings about validation. Returns after SIGTERM.
+/// All labels refer to the settings about validation, and the limits to the size of the cache. Returns after SIGTERM.
 #[unconfined]
 #[partial]
 fn serve<W: World>(config: Config) -> io::Result<()>
     requires settings { config.validation ≡ W-World.settings }
+    requires size { config.cache_bytes ≡ W-World.cache_size }
     requires moments { (now : ℕ) → W-World.happens now }
 {
     let Config { listen, allow, validation, reach, minimise, cache_bytes } = config;

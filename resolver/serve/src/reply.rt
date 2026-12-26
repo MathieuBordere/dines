@@ -41,36 +41,32 @@ const MOST_SIX: usize = 1452;
 const LEAST_UDP: usize = 512;
 const MOST_TCP: usize = 65535;
 
-/// An error, or `None` if it doesn't fit, which no question is long enough for.
-pub fn refusal(it: Refusal, way: Way) -> Option<Vec<u8>>
-    ensures packet {
-        (packet : List ℕ) → result ≡ Some packet → specs.IsPacket (specs.refusing it) (specs.limit it.head way) packet
-    }
-    ensures small { (packet : List ℕ) → result ≡ Some packet → length packet < 65536 }
+pub fn refusal(it: Refusal, way: Way) -> Vec<u8>
+    ensures packet { specs.IsPacket (specs.refusing it) (specs.limit it.head way) result }
+    ensures small { length result < 65536 }
 {
-    let limit = limit(&it.head, way);
-    fitting(&reply(&it.head, it.code, 0, it.question, Vec::new(), Vec::new()), limit)
+    short(&reply(&it.head, it.code, 0, it.question, Vec::new(), Vec::new()))
 }
 
 /// The reply to a question for which `lookup` found this. An answer to another question becomes a failure, so a mistake
 /// in the list of who waits for what can't give a client the answer of another.
-pub fn answer<W: World>(asked: &Asked, found: &Found<W>, way: Way) -> Option<Vec<u8>>
-    ensures reply { (packet : List ℕ) → result ≡ Some packet → specs.IsReply asked.now found.now way packet }
-    ensures small { (packet : List ℕ) → result ≡ Some packet → length packet < 65536 }
+pub fn answer<W: World>(asked: &Asked, found: &Found<W>, way: Way) -> Vec<u8>
+    ensures reply { specs.IsReply asked.now found.now way result }
+    ensures small { length result < 65536 }
 {
     let limit = limit(&asked.head, way);
     let code = code(found.end);
     // A failure may come with the aliases that lead to it, and those promise nothing.
     if !is_for(asked, found) || code == SERVER_FAILURE {
-        return fitting(&empty(asked, SERVER_FAILURE, 0), limit);
+        return short(&empty(asked, SERVER_FAILURE, 0));
     }
     if let Some(packet) = fitting(&whole(asked, found, code), limit) {
-        return Some(packet);
+        return packet;
     }
     if let Way::Tcp = way {
-        return fitting(&empty(asked, SERVER_FAILURE, 0), limit);
+        return short(&empty(asked, SERVER_FAILURE, 0));
     }
-    fitting(&empty(asked, code, TRUNCATED), limit)
+    short(&empty(asked, code, TRUNCATED))
 }
 
 fn is_for<W: World>(asked: &Asked, found: &Found<W>) -> bool
@@ -96,7 +92,7 @@ fn code(end: End) -> u16
 /// The largest reply that this client gets.
 fn limit(head: &Head, way: Way) -> usize
     ensures same { result ≡ specs.limit head.now way }
-    ensures small { result < 65536 }
+    ensures small { (512 ≤ result) × (result < 65536) }
 {
     let most = match way {
         Way::Tcp => return MOST_TCP,
@@ -219,6 +215,14 @@ fn options(head: &Head, code: u16) -> Vec<Record>
         out.push(Record { owner: Name::root(), kind: OPT, class: OUR_SIZE, ttl, rdata: Vec::new() });
     }
     out
+}
+
+/// A message with one question and an OPT record is so short that every client accepts it.
+fn short(message: &Message) -> Vec<u8>
+    requires { specs.IsShort message.now }
+    ensures { specs.IsPacket message.now 512 result }
+{
+    write(message).unwrap()
 }
 
 fn fitting(message: &Message, limit: usize) -> Option<Vec<u8>>

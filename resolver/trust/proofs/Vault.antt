@@ -9,7 +9,7 @@ from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.trust.crate.proofs.Entries use
     answer_right, cut_note, cut_right, entry_right, note_right, proof_right, puts_right, referral_right
 from Rattle.trust.crate.proofs.Lists use at_first
-from Rattle.trust.specs.Entries use AreEntriesRight
+from Rattle.trust.specs.Entries use AreEntriesRight, Fits
 from Rattle.trust.specs.Right use IsRight
 from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
@@ -32,13 +32,15 @@ vault-impl-Vault-W-add-invariant_of-self W known =
         (transport (λ i. IsRight settings W.W-World.happens held.label held.nature held.name held.kind
             (sym (known.copies.ensures.value ∙ known.deref.ensures.value) i)
             (sym (known.copies-2.ensures.value ∙ known.deref-2.ensures.value) i))
-          known.ranges.data-invariant.right)); }
+          known.ranges.data-invariant.right));
+      small = omega (known.ranges.self-invariant.small, known.add.ensures.memory.0, known.add.ensures.memory.1); }
 
 pub vault-impl-Vault-W-add_failure-invariant_of-self : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.vault-impl-Vault-W-add_failure-invariant_of-self-goal
 vault-impl-Vault-W-add_failure-invariant_of-self W known = 
     record { right = puts_right known.ranges.self-invariant.right known.add_failure.ensures.puts
       (entry_right {name = known.args.name.now} {kind = known.args.kind} known.ranges.kind Insecure Failure refl refl
-        (λ is. absurd (cc only is)) tt); }
+        (λ is. absurd (cc only is)) tt);
+      small = omega (known.ranges.self-invariant.small, known.add_failure.ensures.memory.0, known.add_failure.ensures.memory.1); }
 
 pub vault-impl-Vault-W-answer-new-requires : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.vault-impl-Vault-W-answer-new-requires-goal
 vault-impl-Vault-W-answer-new-requires W known = 
@@ -60,25 +62,31 @@ pub vault-impl-Vault-W-add_cut-invariant_of-self : ⦃the-name-Name-read : name-
 vault-impl-Vault-W-add_cut-invariant_of-self W known = 
     let (_, at, named) = known.loop-i.invariant in
     record { right = puts_right known.ranges.self-invariant.right known.add_note.ensures.puts
-      (cut_right (cut_note known.loop-i.all at named known.ranges.cut-invariant.right)); }
+      (cut_right (cut_note known.loop-i.all at named known.ranges.cut-invariant.right));
+      small = omega (known.ranges.self-invariant.small, known.add_note.ensures.memory.0, known.add_note.ensures.memory.1); }
 
 pub vault-impl-Vault-W-add_referral-invariant_of-self : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.vault-impl-Vault-W-add_referral-invariant_of-self-goal
 vault-impl-Vault-W-add_referral-invariant_of-self W known = 
-    record { right = puts_right known.ranges.self-invariant.right known.add_referral.ensures.puts referral_right; }
+    record { right = puts_right known.ranges.self-invariant.right known.add_referral.ensures.puts referral_right;
+      small = omega (known.ranges.self-invariant.small, known.add_referral.ensures.memory.0, known.add_referral.ensures.memory.1); }
 
 pub vault-impl-Vault-W-add_note-invariant_of-self : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.vault-impl-Vault-W-add_note-invariant_of-self-goal
 vault-impl-Vault-W-add_note-invariant_of-self W known = 
     elim known.if-sort-ne100.branch [
       | inl way ↦ record { right = subst (AreEntriesRight W.W-World.settings W.W-World.happens) (sym way.self-cache-is)
           (puts_right known.ranges.self-invariant.right way.add_note.ensures.puts
-            (note_right known.ranges.sort way.if-sort-ne100.is)); }
+            (note_right known.ranges.sort way.if-sort-ne100.is));
+          small = subst (Fits W.W-World.cache_size) (sym way.self-cache-is)
+            (omega (known.ranges.self-invariant.small, way.add_note.ensures.memory.0, way.add_note.ensures.memory.1)); }
       | inr way ↦ record { right = subst (AreEntriesRight W.W-World.settings W.W-World.happens) (sym way.self-cache-is)
-          known.ranges.self-invariant.right; }
+          known.ranges.self-invariant.right;
+          small = subst (Fits W.W-World.cache_size) (sym way.self-cache-is) known.ranges.self-invariant.small; }
     ]
 
 pub vault-impl-Vault-W-add_proof-invariant_of-self : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.vault-impl-Vault-W-add_proof-invariant_of-self-goal
 vault-impl-Vault-W-add_proof-invariant_of-self W known = 
-    record { right = puts_right known.ranges.self-invariant.right known.add_proof.ensures.puts proof_right; }
+    record { right = puts_right known.ranges.self-invariant.right known.add_proof.ensures.puts proof_right;
+      small = omega (known.ranges.self-invariant.small, known.add_proof.ensures.memory.0, known.add_proof.ensures.memory.1); }
 
 pub vault-impl-Vault-W-add_cut-loop-i-init : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄ → needs.vault-impl-Vault-W-add_cut-loop-i-init-goal
 vault-impl-Vault-W-add_cut-loop-i-init W known =

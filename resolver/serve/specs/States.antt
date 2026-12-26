@@ -1,0 +1,37 @@
+-- What the specifications see of a server.
+
+from Prim.Native.Nat use ℕ
+from Rattle.cache.specs.Store use Memory
+from Rattle.config.types use network-Network as Network
+from Rattle.lookup.specs.Questions use Question
+from Rattle.resolve.types use address-Reach as Reach
+from Rattle.serve.specs.Streams use Stream
+from Rattle.serve.types use desk-Desk, desk-Waiting as Waiting, server-Server, watch-Watch as Watch
+from std.List use List
+
+mod _ (W : Type 0) where
+  -- Who waits for what. `number` is that of the next client, and `token` that of the next query.
+  pub record Office : Type 0 where
+    pub reach : Reach
+    pub waiting : List Waiting
+    pub number : ℕ
+    pub watch : Watch
+    pub questions : List (Question W)
+    pub token : ℕ
+    pub memory : Memory
+
+  -- `next` is the number of the next connection.
+  pub record State : Type 0 where
+    pub allow : List Network
+    pub office : Office
+    pub streams : List Stream
+    pub next : ℕ
+
+  abbrev pub office : desk-Desk W → Office
+  office it = record {
+      reach = it.table.settings.reach; waiting = it.waiting; number = it.number; watch = it.watch;
+      questions = it.table.questions; token = it.table.token; memory = it.table.memory.vault.cache;
+    }
+
+  abbrev pub state : server-Server W (List ℕ) → State
+  state it = record { allow = it.allow; office = office it.desk; streams = it.streams; next = it.number }

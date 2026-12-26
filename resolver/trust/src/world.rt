@@ -8,12 +8,15 @@ pub trait World: Drop {
     ghost settings: { specs.Settings };
     /// The moments at which questions arrived, in seconds of the calendar.
     ghost happens: { ℕ → Type 0 };
+    /// How many bytes the cache may use.
+    ghost cache_size: { ℕ };
 }
 
 /// A program chooses these with its first call.
 impl World for Brand {
     ghost settings = { record { anchors = []; insecure = []; sha1 = false; } };
     ghost happens = { λ _. ⊤ };
+    ghost cache_size = { 0 };
 }
 
 /// The settings of the run. They never change.
