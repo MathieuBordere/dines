@@ -1,0 +1,173 @@
+//! What a zone proves with its NSEC and NSEC3 records.
+
+use crate::arc::{any_at, any_lacking, any_unsigned, any_whole, gap, Arc, Proof};
+use crate::checker::Crypto;
+use crate::hashes::Hashes;
+use crate::settings::is_over;
+use crate::span::{any_missing, deny_keys, deny_name, deny_type, star_of, Span};
+use packet::{is_same, is_within, labels, Name};
+
+const DS: u16 = 43;
+
+/// Records of one zone, all signed by it. The hashes in `arcs` all have this salt and these rounds.
+#[derive(Drop)]
+pub struct Proofs {
+    pub zone: Name,
+    pub spans: Vec<Span>,
+    pub arcs: Vec<Arc>,
+    pub salt: Vec<u8>,
+    pub rounds: u16,
+}
+
+// Each result is also `Nothing` if the hashes run out.
+impl Proofs {
+    /// D9: whether the name doesn't exist.
+    pub fn deny_name<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &Name) -> Proof
+        ensures { result ≢ types.Nothing → result ≡ specs.denies_name C-Crypto.does self.now name.now }
+    {
+        if !is_within(name.bytes(), self.zone.bytes()) {
+            return Proof::Nothing;
+        }
+        if deny_name(&self.spans, name.bytes()) {
+            return Proof::Holds;
+        }
+        let Some((encloser, proof)) = self.encloser(hashes, name) else {
+            return Proof::Nothing;
+        };
+        match self.gap(hashes, &star_of(encloser.bytes())) {
+            Proof::Nothing => Proof::Nothing,
+            _ => proof,
+        }
+    }
+
+    /// D10: whether the name has no such type.
+    pub fn deny_type<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &Name, kind: u16) -> Proof
+        ensures { result ≢ types.Nothing → result ≡ specs.denies_type C-Crypto.does self.now name.now kind }
+    {
+        if !is_over(self.zone.bytes(), name.bytes(), kind) {
+            return Proof::Nothing;
+        }
+        if deny_type(&self.spans, name.bytes(), kind) {
+            return Proof::Holds;
+        }
+        let Some(hash) = self.hash(hashes, name.bytes()) else {
+            return Proof::Nothing;
+        };
+        if any_lacking(&self.arcs, &hash, kind, name.bytes().len() == 1) {
+            return Proof::Holds;
+        }
+        let Some((encloser, proof)) = self.encloser(hashes, name) else {
+            return Proof::Nothing;
+        };
+        match proof {
+            Proof::Holds => self.deny_star(hashes, &encloser, kind),
+            _ => proof,
+        }
+    }
+
+    fn deny_star<C: Crypto>(&self, hashes: &mut Hashes<C>, encloser: &Name, kind: u16) -> Proof
+        ensures { result ≢ types.Nothing → result ≡ specs.denies_star C-Crypto.does self.now encloser.now kind }
+    {
+        let Some(hash) = self.hash(hashes, &star_of(encloser.bytes())) else {
+            return Proof::Nothing;
+        };
+        if any_lacking(&self.arcs, &hash, kind, false) {
+            return Proof::Holds;
+        }
+        Proof::Nothing
+    }
+
+    /// D3: whether the next closer name is missing, so that a wildcard may stand for names at or below it.
+    pub fn deny_closer<C: Crypto>(&self, hashes: &mut Hashes<C>, next: &Name) -> Proof
+        ensures { result ≢ types.Nothing → result ≡ specs.denies_closer C-Crypto.does self.now next.now }
+    {
+        if !is_within(next.bytes(), self.zone.bytes()) {
+            return Proof::Nothing;
+        }
+        if any_missing(&self.spans, next.bytes()) {
+            return Proof::Holds;
+        }
+        self.gap(hashes, next.bytes())
+    }
+
+    /// D11.2: whether this is an unsigned delegation, or such a one may hide there.
+    pub fn deny_keys<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &Name) -> bool
+        ensures { result ≡ true → specs.denies_keys C-Crypto.does self.now name.now ≡ true }
+    {
+        if !is_over(self.zone.bytes(), name.bytes(), DS) {
+            return false;
+        }
+        if deny_keys(&self.spans, name.bytes()) {
+            return true;
+        }
+        let Some(hash) = self.hash(hashes, name.bytes()) else {
+            return false;
+        };
+        if any_unsigned(&self.arcs, &hash) {
+            return true;
+        }
+        match self.encloser(hashes, name) {
+            Some((_, Proof::Open)) => true,
+            _ => false,
+        }
+    }
+
+    /// D8: the closest encloser, and what the gap says that has the next closer name.
+    fn encloser<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &Name) -> Option<(Name, Proof)>
+        ensures {
+            (found : List ℕ × types.arc-Proof) → result ≡ Some found
+            → specs.encloser C-Crypto.does self.now (specs.labels name.now) name.now ≡ Some found
+        }
+    {
+        let mut left = labels(name.bytes());
+        let mut next = name.copy();
+        while left > 0 {
+            if is_same(next.bytes(), self.zone.bytes()) {
+                return None;
+            }
+            let above = next.above();
+            let hash = self.hash(hashes, above.bytes())?;
+            if any_at(&self.arcs, &hash) {
+                if !any_whole(&self.arcs, &hash) {
+                    return None;
+                }
+                let proof = self.gap(hashes, next.bytes());
+                return some_proof(above, proof);
+            }
+            next = above;
+            left -= 1;
+        }
+        None
+    }
+
+    fn gap<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &[u8]) -> Proof
+        ensures { result ≢ types.Nothing → result ≡ specs.gap_at C-Crypto.does self.now name.now }
+    {
+        match self.hash(hashes, name) {
+            Some(hash) => gap(&self.arcs, &hash),
+            None => Proof::Nothing,
+        }
+    }
+
+    /// Without NSEC3 records there is nothing to compare a hash with.
+    fn hash<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &[u8]) -> Option<Vec<u8>>
+        ensures { (hash : List ℕ) → result ≡ Some hash → hash ≡ specs.hash_in C-Crypto.does self.now name.now }
+    {
+        if self.arcs.is_empty() {
+            return None;
+        }
+        hashes.hash(&self.salt, self.rounds, name)
+    }
+}
+
+fn some_proof(encloser: Name, proof: Proof) -> Option<(Name, Proof)>
+    ensures {
+        (found : List ℕ × types.arc-Proof) → result ≡ Some found
+        → (found ≡ (encloser, proof)) × (proof ≢ types.Nothing)
+    }
+{
+    match proof {
+        Proof::Nothing => None,
+        _ => Some((encloser, proof)),
+    }
+}

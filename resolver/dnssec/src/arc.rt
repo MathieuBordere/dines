@@ -1,0 +1,182 @@
+//! What NSEC3 records prove: D7 to D11.
+
+use crate::fields::{after_sized, byte_at, from, pair_at, sized};
+use crate::hashes::base32;
+use crate::span::{is_cut, is_unsigned, lacks};
+use packet::{after_first, is_same, Record};
+
+const MOST_ROUNDS: u16 = 50;
+const HASH: usize = 20;
+const DIGITS: usize = 32;
+
+/// An NSEC3 record. Hashes are written as in the names of these records. The name with the first hash has these types,
+/// and nothing is between the two hashes, except perhaps unsigned delegations if `hides`.
+#[derive(Drop)]
+pub struct Arc {
+    pub first: Vec<u8>,
+    pub second: Vec<u8>,
+    pub hides: bool,
+    pub types: Vec<u8>,
+    pub salt: Vec<u8>,
+    pub rounds: u16,
+}
+
+/// What proofs say.
+#[derive(Clone, Copy)]
+pub enum Proof {
+    Nothing,
+    /// It holds, unless an unsigned delegation hides in a gap.
+    Open,
+    Holds,
+}
+
+/// The record as an arc, if it counts.
+pub fn arc_of(zone: &[u8], record: &Record) -> Option<Arc>
+    ensures { result ≡ specs.arc_of zone.now record.now }
+{
+    if !is_usable(zone, record) {
+        return None;
+    }
+    let salted = from(&record.rdata, 4);
+    let hashed = after_sized(salted);
+    let mut first = sized(record.owner.bytes()).to_vec();
+    first.make_ascii_lowercase();
+    Some(Arc {
+        first,
+        second: base32(sized(hashed)),
+        hides: byte_at(&record.rdata, 1) == 1,
+        types: after_sized(hashed).to_vec(),
+        salt: sized(salted).to_vec(),
+        rounds: pair_at(&record.rdata, 2),
+    })
+}
+
+/// Whether it has a hash, flags and rounds that we know, and is directly below the zone.
+fn is_usable(zone: &[u8], record: &Record) -> bool
+    ensures { result ≡ specs.is_usable zone.now record.now }
+{
+    byte_at(&record.rdata, 0) == 1
+        && byte_at(&record.rdata, 1) < 2
+        && pair_at(&record.rdata, 2) <= MOST_ROUNDS
+        && sized(after_sized(from(&record.rdata, 4))).len() == HASH
+        && is_hash(sized(record.owner.bytes()))
+        && is_below(record.owner.bytes(), zone)
+}
+
+/// Whether the name has one label more than the zone.
+fn is_below(name: &[u8], zone: &[u8]) -> bool
+    ensures { result ≡ specs.is_below name.now zone.now }
+{
+    match after_first(name) {
+        Some(rest) => is_same(rest, zone),
+        None => false,
+    }
+}
+
+fn is_hash(label: &[u8]) -> bool
+    ensures { result ≡ specs.is_hash label.now }
+{
+    if label.len() != DIGITS {
+        return false;
+    }
+    for byte in label {
+        if !is_digit(*byte) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_digit(byte: u8) -> bool
+    ensures { result ≡ specs.is_digit byte }
+{
+    (byte >= b'0' && byte <= b'9') || (byte >= b'a' && byte <= b'v') || (byte >= b'A' && byte <= b'V')
+}
+
+impl Arc {
+    fn is_at(&self, hash: &[u8]) -> bool
+        ensures { result ≡ specs.is_at self.now hash.now }
+    {
+        is_same(&self.first, hash)
+    }
+
+    /// Whether the hash lies in the gap. The last record of a zone goes on to its first.
+    fn covers(&self, hash: &[u8]) -> bool
+        ensures { result ≡ specs.covers self.now hash.now }
+    {
+        if is_less(&self.first, &self.second) {
+            return is_less(&self.first, hash) && is_less(hash, &self.second);
+        }
+        is_less(&self.first, hash) || is_less(hash, &self.second)
+    }
+}
+
+fn is_less(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ specs.is_less (specs.by_bytes one.now other.now) }
+{
+    match one.cmp(other) {
+        std::cmp::Ordering::Less => true,
+        _ => false,
+    }
+}
+
+/// Whether the hash lies in a gap, and in none that may hide a delegation.
+pub fn gap(arcs: &[Arc], hash: &[u8]) -> Proof
+    ensures { result ≡ specs.gap arcs.now hash.now }
+{
+    let mut found = Proof::Nothing;
+    for arc in arcs {
+        if arc.covers(hash) {
+            if arc.hides {
+                return Proof::Open;
+            }
+            found = Proof::Holds;
+        }
+    }
+    found
+}
+
+pub fn any_at(arcs: &[Arc], hash: &[u8]) -> bool
+    ensures { result ≡ specs.any_at arcs.now hash.now }
+{
+    for arc in arcs {
+        if arc.is_at(hash) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the name with this hash exists, and names below it belong to nobody else.
+pub fn any_whole(arcs: &[Arc], hash: &[u8]) -> bool
+    ensures { result ≡ specs.any_whole arcs.now hash.now }
+{
+    for arc in arcs {
+        if arc.is_at(hash) && !is_cut(&arc.types) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn any_lacking(arcs: &[Arc], hash: &[u8], kind: u16, is_root: bool) -> bool
+    ensures { result ≡ specs.any_lacking arcs.now hash.now kind is_root }
+{
+    for arc in arcs {
+        if arc.is_at(hash) && lacks(&arc.types, kind, is_root) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn any_unsigned(arcs: &[Arc], hash: &[u8]) -> bool
+    ensures { result ≡ specs.any_unsigned arcs.now hash.now }
+{
+    for arc in arcs {
+        if arc.is_at(hash) && is_unsigned(&arc.types) {
+            return true;
+        }
+    }
+    false
+}

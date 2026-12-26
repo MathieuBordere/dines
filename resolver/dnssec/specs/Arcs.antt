@@ -1,0 +1,90 @@
+-- What NSEC3 records prove: D7 to D11. `hash` stands for hashing a name as these records do.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.dnssec.specs.Fields use after_sized, byte_at, pair_at, sized
+from Rattle.dnssec.specs.Hashes use base32
+from Rattle.dnssec.specs.Order use is_less
+from Rattle.dnssec.specs.Settings use any
+from Rattle.dnssec.specs.Spans use is_cut, is_unsigned, lacks, star_of
+from Rattle.dnssec.types use Holds, Nothing, Open, arc-Arc as Arc, arc-Proof as Proof
+from Rattle.packet.specs.Canonical use by_bytes, lower
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌, ◌≤?◌
+from Rattle.packet.specs.Tree use above, after_first, is_same, labels
+from native.List use drop, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = 48 ≤? byte && byte ≤? 57 || 97 ≤? byte && byte ≤? 118 || 65 ≤? byte && byte ≤? 86
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (byte ∷ others) = is_digit byte && all_digits others
+
+-- 20 bytes make 32 digits.
+abbrev pub is_hash : (label : List ℕ) → Bool
+is_hash label = length label == 32 && all_digits label
+
+abbrev pub is_below : (name zone : List ℕ) → Bool
+is_below name zone = elim (after_first name) [ none ↦ false | some rest ↦ is_same rest zone ]
+
+-- The fields are the kind of hash, flags, extra rounds, a salt with its size, the next hash with its size, and the types
+-- (RFC 5155, section 3.2). SHA-1 is 1.
+abbrev pub salted : Record → List ℕ
+salted it = drop 4 it.rdata
+
+abbrev pub is_usable : (zone : List ℕ) → Record → Bool
+is_usable zone it =
+    byte_at it.rdata 0 == 1 && byte_at it.rdata 1 <? 2 && pair_at it.rdata 2 ≤? 50
+    && length (sized (after_sized (salted it))) == 20 && is_hash (sized it.owner) && is_below it.owner zone
+
+unfoldable pub arc_of : (zone : List ℕ) → Record → Option Arc
+arc_of zone it =
+    if is_usable zone it
+      then some (record {
+        first = lower (sized it.owner);
+        second = base32 (sized (after_sized (salted it)));
+        hides = byte_at it.rdata 1 == 1;
+        types = after_sized (after_sized (salted it));
+        salt = sized (salted it);
+        rounds = pair_at it.rdata 2;
+      })
+      else none
+
+-- ---- One record
+
+abbrev pub is_at : Arc → (hash : List ℕ) → Bool
+is_at arc hash = is_same arc.first hash
+
+abbrev pub precedes : (one other : List ℕ) → Bool
+precedes one other = is_less (by_bytes one other)
+
+-- The hashes form a circle. With two equal ones, the gap is everything else.
+unfoldable pub covers : Arc → (hash : List ℕ) → Bool
+covers arc hash =
+    if precedes arc.first arc.second
+      then precedes arc.first hash && precedes hash arc.second
+      else precedes arc.first hash || precedes hash arc.second
+
+-- ---- A list of records
+
+-- A gap with the opt-out flag may hide an unsigned delegation.
+abbrev pub gap : List Arc → (hash : List ℕ) → Proof
+gap arcs hash =
+    if any (λ arc. covers arc hash && arc.hides) arcs then Open
+    else if any (λ arc. covers arc hash) arcs then Holds else Nothing
+
+abbrev pub any_at : List Arc → (hash : List ℕ) → Bool
+any_at arcs hash = any (λ arc. is_at arc hash) arcs
+
+-- The name exists, and the names below it belong to nobody else.
+abbrev pub any_whole : List Arc → (hash : List ℕ) → Bool
+any_whole arcs hash = any (λ arc. is_at arc hash && not (is_cut arc.types)) arcs
+
+abbrev pub any_lacking : List Arc → (hash : List ℕ) (kind : ℕ) (is_root : Bool) → Bool
+any_lacking arcs hash kind is_root = any (λ arc. is_at arc hash && lacks arc.types kind is_root) arcs
+
+abbrev pub any_unsigned : List Arc → (hash : List ℕ) → Bool
+any_unsigned arcs hash = any (λ arc. is_at arc hash && is_unsigned arc.types) arcs

@@ -1,0 +1,204 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.dnssec.specs.Arcs use any_at, any_lacking, any_whole
+from Rattle.dnssec.specs.Proofs use
+    both, denies_closer, denies_name, denies_star, denies_type, encloser, encloser_of, gap_at, hash_in, without_star
+from Rattle.dnssec.specs.Settings use is_over
+from Rattle.dnssec.specs.Signatures use Primitives
+from Rattle.dnssec.specs.Spans use deny_name, deny_type, star_of
+from Rattle.dnssec.types use Holds, Nothing, Open, arc-Proof as Proof, proofs-Proofs as Proofs
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.packet.specs.Tree use above, is_same, is_within
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub proofs-impl-Proofs-deny_name-returns-then-deny_name : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_name-returns-then-deny_name-goal
+unfolding denies_name if◌then◌else◌
+proofs-impl-Proofs-deny_name-returns-then-deny_name _ known = grind_qf
+
+pub proofs-impl-Proofs-deny_type-returns-then-deny_type : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_type-returns-then-deny_type-goal
+unfolding denies_type if◌then◌else◌
+proofs-impl-Proofs-deny_type-returns-then-deny_type _ known = grind_qf
+
+pub proofs-impl-Proofs-deny_closer-returns-then-any_missing : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_closer-returns-then-any_missing-goal
+unfolding denies_closer if◌then◌else◌
+proofs-impl-Proofs-deny_closer-returns-then-any_missing _ known = grind_qf
+
+pub proofs-impl-Proofs-deny_closer-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_closer-returns-goal
+unfolding denies_closer if◌then◌else◌
+proofs-impl-Proofs-deny_closer-returns _ known = grind_qf
+
+-- ---- encloser
+
+at_least_one : (n : ℕ) → 0 < n → (less : ℕ) × (n ≡ suc less)
+at_least_one zero never = absurd (omega only never)
+at_least_one (suc less) _ = (less, refl)
+
+mod _ (does : Primitives) (proofs : Proofs) (fuel : ℕ) (name : List ℕ) (goes : is_same name proofs.zone ≡ false) where
+  ends_here : any_at proofs.arcs (hash_in does proofs (above name)) ≡ true
+      → any_whole proofs.arcs (hash_in does proofs (above name)) ≡ true
+      → encloser does proofs (suc fuel) name ≡ some (above name, gap_at does proofs name)
+  unfolding encloser if◌then◌else◌
+  ends_here is whole = rw (goes, is, whole) refl
+
+  goes_on : any_at proofs.arcs (hash_in does proofs (above name)) ≡ false
+      → encloser does proofs (suc fuel) name ≡ encloser does proofs fuel (above name)
+  unfolding encloser if◌then◌else◌
+  goes_on is = rw (goes, is) refl
+
+pub proofs-impl-Proofs-encloser-loop-left-preserved : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-encloser-loop-left-preserved-goal
+proofs-impl-Proofs-encloser-loop-left-preserved C known =
+    let does = C.C-Crypto.does in
+    let self = known.args.self.now in
+    let next = known.loop-left.next in
+    let (less, is) = at_least_one known.loop-left.left known.loop-left-test.is in
+    let goes : is_same next self.zone ≡ false = grind_qf only (known.is_same.ensures.value, known.bytes-2.ensures.same, known.bytes-3.ensures.same, known.if-is_same.is) in
+    let hash : known.in_ok-hash.field-0 ≡ hash_in does self (above next) =
+      known.hash-hash.ensures.value known.in_ok-hash.field-0 known.in_ok-hash.is
+      ∙ ap (hash_in does self) (known.bytes-4.ensures.same ∙ known.above-above.ensures.value) in
+    let not_at : any_at self.arcs (hash_in does self (above next)) ≡ false =
+      sym (known.any_at.ensures.value ∙ (λ i. any_at (known.deref.ensures.value i) ((known.deref-2.ensures.value ∙ hash) i)))
+      ∙ known.if-any_at.is in
+    known.loop-left.invariant ∙ ap (λ n. encloser does self n next) is
+    ∙ goes_on does self less next goes not_at
+    ∙ (let left : less ≡ known.left.result = omega (is, known.left.is) in
+      λ i. encloser does self (left i) (sym known.above-above.ensures.value i))
+
+pub proofs-impl-Proofs-encloser-returns-then-any_at : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-encloser-returns-then-any_at-goal
+proofs-impl-Proofs-encloser-returns-then-any_at C known found is_found =
+    let does = C.C-Crypto.does in
+    let self = known.args.self.now in
+    let next = known.loop-left.next in
+    let (less, is) = at_least_one known.loop-left.left known.loop-left-test.is in
+    let goes : is_same next self.zone ≡ false = grind_qf only (known.is_same.ensures.value, known.bytes-2.ensures.same, known.bytes-3.ensures.same, known.if-is_same.is) in
+    let hash : known.in_ok-hash.field-0 ≡ hash_in does self (above next) =
+      known.hash-hash.ensures.value known.in_ok-hash.field-0 known.in_ok-hash.is
+      ∙ ap (hash_in does self) (known.bytes-4.ensures.same ∙ known.above-above.ensures.value) in
+    let here : any_at self.arcs (hash_in does self (above next)) ≡ true =
+      sym (known.any_at.ensures.value ∙ (λ i. any_at (known.deref.ensures.value i) ((known.deref-2.ensures.value ∙ hash) i)))
+      ∙ known.if-any_at.is in
+    let whole : any_whole self.arcs (hash_in does self (above next)) ≡ true =
+      sym (known.any_whole.ensures.value
+        ∙ (λ i. any_whole (known.deref-then-any_at.ensures.value i) ((known.deref-then-any_at-2.ensures.value ∙ hash) i)))
+      ∙ known.if-not-any_whole.is in
+    let (is_pair, holds) = known.some_proof.ensures.value found is_found in
+    let proof = known.gap-proof.ensures.value holds ∙ ap (gap_at does self) known.bytes-then-any_at.ensures.same in
+    known.loop-left.invariant ∙ ap (λ n. encloser does self n next) is
+    ∙ ends_here does self less next goes here whole
+    ∙ (λ i. some (sym known.above-above.ensures.value i, sym proof i)) ∙ ap some (sym is_pair)
+
+-- ---- deny_name and deny_type
+
+mod _ (does : Primitives) (self : Proofs) (name : List ℕ) where
+  by_arcs : {it : List ℕ × Proof} → is_within name self.zone ≡ true → deny_name self.spans name ≡ false
+      → encloser_of does self name ≡ some it
+      → denies_name does self name ≡ both does self it.1 (gap_at does self (star_of it.0))
+  unfolding denies_name if◌then◌else◌
+  by_arcs inside fails is = rw (inside, fails, is) refl
+
+  type_there : (kind : ℕ) → is_over self.zone name kind ≡ true
+      → any_lacking self.arcs (hash_in does self name) kind (length name == 1) ≡ true
+      → denies_type does self name kind ≡ Holds
+  unfolding denies_type if◌then◌else◌
+  type_there kind over is = go (deny_type self.spans name kind) refl
+    where
+      go : (test : Bool) → deny_type self.spans name kind ≡ test → denies_type does self name kind ≡ Holds
+      go true yes_it_is = rw (over, yes_it_is) refl
+      go false not_so = rw (over, not_so, is) refl
+
+  type_above : (kind : ℕ) {it : List ℕ × Proof} → is_over self.zone name kind ≡ true
+      → deny_type self.spans name kind ≡ false
+      → any_lacking self.arcs (hash_in does self name) kind (length name == 1) ≡ false
+      → encloser_of does self name ≡ some it → denies_type does self name kind ≡ without_star does self kind it
+  unfolding denies_type if◌then◌else◌
+  type_above _ over fails not_there is = rw (over, fails, not_there, is) refl
+
+  both_hold : (first second : Proof) → second ≢ Nothing → both does self first second ≡ first
+  both_hold _ Nothing not = absurd (not refl)
+  both_hold _ Open _ = refl
+  both_hold _ Holds _ = refl
+
+  star_after : (kind : ℕ) (it : List ℕ × Proof) → it.1 ≡ Holds → without_star does self kind it ≡ denies_star does self it.0 kind
+  star_after _ (_, Holds) _ = refl
+  star_after _ (_, Nothing) is = absurd (cc only is)
+  star_after _ (_, Open) is = absurd (cc only is)
+
+  same_after : (kind : ℕ) (it : List ℕ × Proof) → (it.1 ≡ Nothing) ⊎ (it.1 ≡ Open) → without_star does self kind it ≡ it.1
+  same_after _ (_, Nothing) _ = refl
+  same_after _ (_, Open) _ = refl
+  same_after _ (_, Holds) (inl is) = absurd (cc only is)
+  same_after _ (_, Holds) (inr is) = absurd (cc only is)
+
+pub proofs-impl-Proofs-deny_name-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_name-returns-goal
+proofs-impl-Proofs-deny_name-returns C known holds =
+    let does = C.C-Crypto.does in
+    let self = known.args.self.now in
+    let name = known.args.name.now in
+    let inside : is_within name self.zone ≡ true = sym (known.is_within.ensures.value
+      ∙ (λ i. is_within (known.bytes.ensures.same i) (known.bytes-2.ensures.same i))) ∙ known.if-not-is_within.is in
+    let fails : deny_name self.spans name ≡ false = sym (known.deny_name.ensures.value
+      ∙ (λ i. deny_name (known.deref.ensures.value i) (known.bytes-3.ensures.same i))) ∙ known.if-deny_name.is in
+    let found = known.in-Some.field-0 in
+    let all = by_arcs does self name inside fails (known.encloser-encloser.ensures.value found known.in-Some.is) in
+    let star = known.deref-2.ensures.value ∙ known.star_of.ensures.value ∙ ap star_of known.bytes-4.ensures.same in
+    elim known.match-gap.branch [
+      | inl way ↦ absurd (holds way.value-is)
+      | inr way ↦
+          let there : known.gap.result ≢ Nothing = λ is. elim way.in_default.is [
+            | inl one ↦ cc only (one.is, is)
+            | inr one ↦ cc only (one.is, is)
+          ] in
+          let gap_is = known.gap.ensures.value there ∙ ap (gap_at does self) star in
+          way.value-is ∙ sym (all ∙ ap (both does self found.1) (sym gap_is) ∙ both_hold does self name found.1 known.gap.result there)
+    ]
+
+pub proofs-impl-Proofs-deny_type-returns-then-any_lacking : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_type-returns-then-any_lacking-goal
+proofs-impl-Proofs-deny_type-returns-then-any_lacking C known _ =
+    let does = C.C-Crypto.does in
+    let self = known.args.self.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let over : is_over self.zone name kind ≡ true = sym (known.is_over.ensures.value
+      ∙ (λ i. is_over (known.bytes.ensures.same i) (known.bytes-2.ensures.same i) kind)) ∙ known.if-not-is_over.is in
+    let hash = known.hash-hash.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap (hash_in does self) known.bytes-4.ensures.same in
+    let there : any_lacking self.arcs (hash_in does self name) kind (length name == 1) ≡ true = sym (known.any_lacking.ensures.value
+      ∙ (λ i. any_lacking (known.deref-2.ensures.value i) ((known.deref-3.ensures.value ∙ hash) i) kind
+        ((known.len.ensures.value ∙ ap length known.bytes-5.ensures.same) i == 1))) ∙ known.if-any_lacking.is in
+    sym (type_there does self name kind over there)
+
+pub proofs-impl-Proofs-deny_type-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_type-returns-goal
+proofs-impl-Proofs-deny_type-returns C known holds =
+    let does = C.C-Crypto.does in
+    let self = known.args.self.now in
+    let name = known.args.name.now in
+    let kind = known.args.kind in
+    let over : is_over self.zone name kind ≡ true = sym (known.is_over.ensures.value
+      ∙ (λ i. is_over (known.bytes.ensures.same i) (known.bytes-2.ensures.same i) kind)) ∙ known.if-not-is_over.is in
+    let fails : deny_type self.spans name kind ≡ false = sym (known.deny_type.ensures.value
+      ∙ (λ i. deny_type (known.deref.ensures.value i) (known.bytes-3.ensures.same i) kind)) ∙ known.if-deny_type.is in
+    let hash = known.hash-hash.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap (hash_in does self) known.bytes-4.ensures.same in
+    let not_there : any_lacking self.arcs (hash_in does self name) kind (length name == 1) ≡ false = sym (known.any_lacking.ensures.value
+      ∙ (λ i. any_lacking (known.deref-2.ensures.value i) ((known.deref-3.ensures.value ∙ hash) i) kind
+        ((known.len.ensures.value ∙ ap length known.bytes-5.ensures.same) i == 1))) ∙ known.if-any_lacking.is in
+    let found = known.in-Some-encloser.field-0 in
+    let all = type_above does self name kind over fails not_there
+      (known.encloser-encloser.ensures.value found known.in-Some-encloser.is) in
+    elim known.match-proof.branch [
+      | inl way ↦
+          way.value-is ∙ way.deny_star.ensures.value (λ is. holds (way.value-is ∙ is))
+          ∙ sym (all ∙ star_after does self name kind found way.in-Holds.is)
+      | inr way ↦
+          let either : (found.1 ≡ Nothing) ⊎ (found.1 ≡ Open) = elim way.in_default.is [
+            | inl one ↦ inl one.is
+            | inr one ↦ inr one.is
+          ] in
+          way.value-is ∙ sym (all ∙ same_after does self name kind found either)
+    ]

@@ -3,11 +3,18 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod arc;
 mod checker;
 mod fields;
+mod hashes;
 mod order;
+mod proofs;
 mod settings;
 mod signature;
+mod span;
 
+pub use arc::Proof;
 pub use checker::{Checker, Crypto};
+pub use hashes::Hashes;
+pub use proofs::Proofs;
 pub use settings::Settings;

@@ -1,0 +1,41 @@
+-- The hashes of names for NSEC3 (RFC 5155, section 5).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.specs.Signatures use Primitives
+from Rattle.dnssec.types use hashes-Known as Known
+from Rattle.packet.specs.Canonical use lower
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The first hash counts too, so there is one more than the record says.
+unfoldable pub hashed : Primitives → (salt : List ℕ) (times : ℕ) (text : List ℕ) → List ℕ
+hashed _ _ zero text = text
+hashed does salt (suc times) text = hashed does salt times (does.digest 1 (text ++ salt))
+
+-- ---- How the names of NSEC3 records write a hash (RFC 4648, section 7), in lowercase
+
+abbrev pub digit : ℕ → ℕ
+digit number = if number <? 10 then 48 + number else 97 + (number - 10)
+
+abbrev pub eight_digits : (a b c d e : ℕ) → List ℕ
+eight_digits a b c d e = [
+  digit (a / 8), digit (a % 8 * 4 + b / 64), digit (b / 2 % 32), digit (b % 2 * 16 + c / 16),
+  digit (c % 16 * 2 + d / 128), digit (d / 4 % 32), digit (d % 4 * 8 + e / 32), digit (e % 32)
+]
+
+-- Hashes have a multiple of 5 bytes, so nothing is left at the end.
+unfoldable pub base32 : List ℕ → List ℕ
+base32 (a ∷ b ∷ c ∷ d ∷ e ∷ more) = eight_digits a b c d e ++ base32 more
+base32 _ = []
+
+abbrev pub hash_of : Primitives → (salt : List ℕ) (rounds : ℕ) (name : List ℕ) → List ℕ
+hash_of does salt rounds name = base32 (hashed does salt (rounds + 1) (lower name))
+
+-- What is remembered is what hashing would give again.
+abbrev pub IsRight : Primitives → Known → Type 0
+IsRight does it = it.hash ≡ base32 (hashed does it.salt (it.rounds + 1) it.name)
+
+abbrev pub AreRight : Primitives → List Known → Type 0
+AreRight does known = (n : ℕ) (it : Known) → HasAt known n it → IsRight does it

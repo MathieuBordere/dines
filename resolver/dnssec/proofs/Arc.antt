@@ -1,0 +1,72 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Arc {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Rattle.dnssec.specs.Arcs use arc_of, covers
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.dnssec.specs.Arcs use is_usable
+from Rattle.dnssec.specs.Fields use after_sized, byte_at, pair_at, sized
+from Rattle.dnssec.specs.Hashes use base32
+from Rattle.dnssec.types use arc-Arc as Arc
+from Rattle.packet.specs.Canonical use lower
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use ◌==◌
+from Prim.Native.Nat use ℕ
+from native.List use drop
+from std.Bool use true
+from std.List use List
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub arc-impl-Arc-covers-returns-then-is_less : needs.arc-impl-Arc-covers-returns-then-is_less-goal
+unfolding covers if◌then◌else◌
+arc-impl-Arc-covers-returns-then-is_less known = grind_qf
+
+pub arc-impl-Arc-covers-returns : needs.arc-impl-Arc-covers-returns-goal
+unfolding covers if◌then◌else◌
+arc-impl-Arc-covers-returns known = grind_qf
+
+pub arc-gap-returns-then-hides : needs.arc-gap-returns-then-hides-goal
+unfolding if◌then◌else◌
+arc-gap-returns-then-hides known = grind_qf
+
+pub arc-gap-returns : needs.arc-gap-returns-goal
+unfolding if◌then◌else◌
+arc-gap-returns known = grind_qf
+
+pub arc-arc_of-returns-then-not-is_usable : needs.arc-arc_of-returns-then-not-is_usable-goal
+unfolding arc_of if◌then◌else◌
+arc-arc_of-returns-then-not-is_usable known = grind_qf
+
+usable_arc : (zone : List ℕ) (it : Record) → is_usable zone it ≡ true → arc_of zone it ≡ some (record {
+    first = lower (sized it.owner);
+    second = base32 (sized (after_sized (drop 4 it.rdata)));
+    hides = byte_at it.rdata 1 == 1;
+    types = after_sized (after_sized (drop 4 it.rdata));
+    salt = sized (drop 4 it.rdata);
+    rounds = pair_at it.rdata 2;
+  })
+unfolding arc_of if◌then◌else◌
+usable_arc _ _ is = rw is refl
+
+pub arc-arc_of-returns : needs.arc-arc_of-returns-goal
+arc-arc_of-returns known =
+    let it = known.args.record.now in
+    let start = known.from-salted.ensures.value ∙ ap (drop 4) known.deref.ensures.value in
+    let hashed = known.after_sized-hashed.ensures.value ∙ ap after_sized start in
+    let label = equal_clones known.sized.result.now known.to_vec-first.result known.to_vec-first.ensures.value
+      ∙ known.sized.ensures.value ∙ ap sized known.bytes.ensures.same in
+    let first : known.borrow-deref_mut.new ≡ lower (sized it.owner) = sym known.deref_mut.ensures.after ∙ known.make_ascii_lowercase.ensures.value
+      ∙ ap lower (known.deref_mut.ensures.before ∙ label) in
+    let second = known.base32.ensures.value ∙ ap base32 (known.sized-2.ensures.value ∙ ap sized hashed) in
+    let flags = known.byte_at.ensures.value ∙ ap (λ l. byte_at l 1) known.deref-2.ensures.value in
+    let types = equal_clones known.after_sized.result.now known.to_vec.result known.to_vec.ensures.value
+      ∙ known.after_sized.ensures.value ∙ ap after_sized hashed in
+    let salt = equal_clones known.sized-3.result.now known.to_vec-2.result known.to_vec-2.ensures.value
+      ∙ known.sized-3.ensures.value ∙ ap sized start in
+    let rounds = known.pair_at.ensures.value ∙ ap (λ l. pair_at l 2) known.deref-3.ensures.value in
+    (λ i. some (record {
+      first = first i; second = second i; hides = flags i == 1; types = types i; salt = salt i; rounds = rounds i;
+    }))
+    ∙ sym (usable_arc known.args.zone.now it (sym known.is_usable.ensures.value ∙ known.if-not-is_usable.is))

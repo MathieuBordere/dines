@@ -1,0 +1,140 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Hashes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.dnssec.specs.Hashes use AreRight, IsRight, base32, eight_digits, hashed
+from Rattle.dnssec.types use hashes-Known as Known
+from std.Bool use Bool, true
+from std.Logic use inl, inr
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.dnssec.specs.Signatures use Primitives
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from native.List use drop, get_elem?, length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub hashes-digit-returns-then-number-lt10 : needs.hashes-digit-returns-then-number-lt10-goal
+unfolding if◌then◌else◌
+hashes-digit-returns-then-number-lt10 known = grind
+
+pub hashes-digit-returns : needs.hashes-digit-returns-goal
+unfolding if◌then◌else◌
+hashes-digit-returns known = grind
+
+-- ---- base32
+
+record Five (list : List ℕ) (a b c d e : ℕ) : Type 0 where
+  more : List ℕ
+  is : list ≡ a ∷ b ∷ c ∷ d ∷ e ∷ more
+  left : drop 5 list ≡ more
+
+five : (list : List ℕ) {a b c d e : ℕ} → get_elem? list 0 ≡ some a → get_elem? list 1 ≡ some b
+    → get_elem? list 2 ≡ some c → get_elem? list 3 ≡ some d → get_elem? list 4 ≡ some e → Five list a b c d e
+five [] is _ _ _ _ = absurd (cc only is)
+five (_ ∷ []) _ is _ _ _ = absurd (cc only is)
+five (_ ∷ _ ∷ []) _ _ is _ _ = absurd (cc only is)
+five (_ ∷ _ ∷ _ ∷ []) _ _ _ is _ = absurd (cc only is)
+five (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ is = absurd (cc only is)
+five (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ more) a b c d e = record { more = more; is = cc only (a, b, c, d, e); left = refl; }
+
+five_more : (a b c d e : ℕ) (more : List ℕ)
+    → base32 (a ∷ b ∷ c ∷ d ∷ e ∷ more) ≡ eight_digits a b c d e ++ base32 more
+unfolding base32
+five_more _ _ _ _ _ _ = refl
+
+too_few : (list : List ℕ) → length list < 5 → base32 list ≡ []
+unfolding base32
+too_few [] _ = refl
+too_few (_ ∷ []) _ = refl
+too_few (_ ∷ _ ∷ []) _ = refl
+too_few (_ ∷ _ ∷ _ ∷ []) _ = refl
+too_few (_ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+too_few (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) few = absurd (omega few)
+
+pub hashes-base32-loop-rest-preserved : needs.hashes-base32-loop-rest-preserved-goal
+hashes-base32-loop-rest-preserved known =
+    let step = five known.loop-rest.rest.now known.element-rest.is known.element-rest-2.is known.element-rest-3.is
+      known.element-rest-4.is known.element-rest-5.is in
+    let after = known.index-rest.ensures.value ∙ step.left in
+    known.loop-rest.invariant
+    ∙ ap (λ l. known.loop-rest.out ++ l) (ap base32 step.is ∙ five_more _ _ _ _ _ step.more)
+    ∙ sym (append_assoc known.loop-rest.out _ (base32 step.more))
+    ∙ sym (ap (λ l. l ++ base32 known.index-rest.result.now) known.add_digits.ensures.value ∙ ap (λ l.
+      (known.loop-rest.out ++ eight_digits known.element-rest.value known.element-rest-2.value known.element-rest-3.value
+        known.element-rest-4.value known.element-rest-5.value) ++ base32 l) after)
+
+pub hashes-base32-returns : needs.hashes-base32-returns-goal
+hashes-base32-returns known =
+    let few = too_few known.loop-rest.rest.now (omega (known.loop-rest-test.is, known.len.ensures.value)) in
+    sym (known.loop-rest.invariant ∙ ap (λ l. known.loop-rest.out ++ l) few ∙ append-nil known.loop-rest.out)
+
+-- ---- hashed
+
+at_least_one : (n : ℕ) → 0 < n → (less : ℕ) × (n ≡ suc less)
+at_least_one zero never = absurd (omega only never)
+at_least_one (suc less) _ = (less, refl)
+
+once_more : (does : Primitives) (salt text : List ℕ) (less : ℕ)
+    → hashed does salt (suc less) text ≡ hashed does salt less (does.digest 1 (text ++ salt))
+unfolding hashed
+once_more _ _ _ _ = refl
+
+done : (does : Primitives) (salt text : List ℕ) → hashed does salt 0 text ≡ text
+unfolding hashed
+done _ _ _ = refl
+
+pub hashes-hashed-loop-left-preserved : needs.hashes-hashed-loop-left-preserved-goal
+hashes-hashed-loop-left-preserved C known =
+    let does = C.C-Crypto.does in
+    let salt = known.args.salt.now in
+    let (less, is) = at_least_one known.loop-left.left known.loop-left-test.is in
+    let text = known.deref.ensures.value ∙ equal_appends known.extend_from_slice.ensures.value in
+    known.loop-left.invariant ∙ ap (λ n. hashed does salt n known.loop-left.hash) is
+    ∙ once_more does salt known.loop-left.hash less
+    ∙ ap (hashed does salt less) (sym (known.digest-hash.ensures.value ∙ ap (does.digest 1) text))
+    ∙ ap (λ n. hashed does salt n known.digest-hash.result) (omega (is, known.left-2.is))
+
+pub hashes-hashed-returns : needs.hashes-hashed-returns-goal
+hashes-hashed-returns C known =
+    let does = C.C-Crypto.does in
+    let salt = known.args.salt.now in
+    sym (known.loop-left.invariant
+      ∙ ap (λ n. hashed does salt n known.loop-left.hash) (omega known.loop-left-test.is)
+      ∙ done does salt known.loop-left.hash)
+
+-- ---- What is remembered
+
+is_same_text : {one other : List ℕ} {seen : List ℕ} {result : Bool} → seen ≡ one → result ≡ list_eq (λ x y. is_eq (nat_cmp x y)) seen other
+    → result ≡ true → one ≡ other
+is_same_text seen test is = sym seen ∙ (same_bytes _ _).0 (sym test ∙ is)
+
+pub hashes-impl-Known-is_for-returns : needs.hashes-impl-Known-is_for-returns-goal
+hashes-impl-Known-is_for-returns known is = elim known.after-if-rounds-rounds.branch [
+  | inl way ↦
+      (is_same_text way.as_slice.ensures.value way.eq.ensures.value way.if-eq.is,
+        is_same_text way.as_slice-then-eq.ensures.value way.eq-then-eq.ensures.value way.if-eq-then-eq.is,
+        way.if-rounds-rounds.is)
+  | inr way ↦ absurd (cc only (is, way.value-is))
+]
+
+one_more : (does : Primitives) (known : List Known) (it : Known) → AreRight does known → IsRight does it
+    → AreRight does (known ++ [ it ])
+one_more does [] it _ right zero other at = let same : it ≡ other = cc only at in subst (IsRight does) same right
+one_more _ [] _ _ _ (suc _) _ at = absurd (cc only at)
+one_more _ (_ ∷ _) _ all _ zero other at = all zero other at
+one_more does (_ ∷ others) it all right (suc n) other at =
+    one_more does others it (λ m x there. all (suc m) x there) right n other at
+
+pub hashes-impl-Hashes-C-hash-invariant_of-self : needs.hashes-impl-Hashes-C-hash-invariant_of-self-goal
+hashes-impl-Hashes-C-hash-invariant_of-self C known =
+    let does = C.C-Crypto.does in
+    let salt = equal_clones known.args.salt.now known.to_vec.result known.to_vec.ensures.value in
+    let hash = equal_clones known.deref-4.result.now known.to_vec-2.result known.to_vec-2.ensures.value
+      ∙ known.deref-4.ensures.value ∙ known.base32-hash.ensures.value ∙ ap base32 known.deref-3.ensures.value
+      ∙ ap base32 known.hashed.ensures.value in
+    let right = hash ∙ ap base32 (rw (known.deref-2.ensures.value, salt) refl) in
+    record { right = rw (known.push.ensures.value) (one_more does known.args.self.old.known _ known.ranges.self-invariant.right right) }

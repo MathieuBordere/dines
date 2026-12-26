@@ -6,4 +6,8 @@ pub mod Order
 pub mod Settings
 pub mod Checker
 pub mod Signature
+pub mod Span
+pub mod Hashes
+pub mod Arc
+pub mod Proofs
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

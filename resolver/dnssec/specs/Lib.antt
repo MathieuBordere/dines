@@ -3,11 +3,19 @@ pub mod Fields
 pub mod Order
 pub mod Settings
 pub mod Signatures
+pub mod Spans
+pub mod Hashes
+pub mod Arcs
+pub mod Proofs
 pub from Rattle.packet.specs.Canonical use lower
-pub from Rattle.packet.specs.Canonical use signed_form
-pub from Rattle.packet.specs.Tree use is_same
+pub from Rattle.packet.specs.Canonical use by_bytes, signed_form
+pub from Rattle.packet.specs.Tree use is_same, labels
 pub from native.List use drop, take
 pub from Fields use *
 pub from Order use *
 pub from Settings use *
 pub from Signatures use *
+pub from Spans use *
+pub from Hashes use *
+pub from Arcs use *
+pub from Proofs use *

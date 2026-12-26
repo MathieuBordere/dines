@@ -1,0 +1,105 @@
+-- What NSEC records prove: D7 to D10, and D11.2.
+
+from Prim.Native.Nat use ℕ
+from Rattle.dnssec.specs.Fields use lists, name_at
+from Rattle.dnssec.specs.Order use is_before
+from Rattle.dnssec.specs.Settings use any
+from Rattle.dnssec.types use span-Span as Span
+from Rattle.packet.specs.Messages use Record
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌<?◌, ◌==◌
+from Rattle.packet.specs.Tree use is_same, is_within, names_above
+from native.List use length
+from std.Bool use Bool, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub span_of : Record → Option Span
+span_of it = elim (name_at it.rdata 0) [
+  | none ↦ none
+  | some rest ↦ some (record { first = it.owner; second = rest.0; types = rest.1; })
+]
+
+-- ---- What the types say. NS is 2, CNAME 5, SOA 6, DNAME 39, DS 43, RRSIG 46 and NSEC 47.
+
+-- NS without SOA: the record comes from the zone above a delegation.
+abbrev pub is_parental : (types : List ℕ) → Bool
+is_parental types = lists types 2 && not (lists types 6)
+
+-- Names below belong to somebody else.
+abbrev pub is_cut : (types : List ℕ) → Bool
+is_cut types = lists types 39 || is_parental types
+
+-- A record with these types matches a name, and proves that it has no such type. For DS the record has to come from the
+-- zone above, and for all others it may not.
+unfoldable pub lacks : (types : List ℕ) (kind : ℕ) (is_root : Bool) → Bool
+lacks types kind is_root =
+    not (lists types kind) && not (lists types 5)
+    && (if kind == 43 then is_root || not (lists types 6) else not (is_parental types))
+
+abbrev pub is_unsigned : (types : List ℕ) → Bool
+is_unsigned types = is_parental types && not (lists types 43)
+
+-- ---- The gap
+
+-- If the second name isn't after the first, this is the last record of its zone.
+abbrev pub holds : Span → (name : List ℕ) → Bool
+holds span name =
+    is_before span.first name && (is_before name span.second || not (is_before span.first span.second))
+    && not (is_within name span.first && is_cut span.types)
+
+-- With the second name below it, the name would exist without records.
+abbrev pub is_missing : Span → (name : List ℕ) → Bool
+is_missing span name = holds span name && not (is_within span.second name)
+
+-- NSEC records never say anything about their own type and RRSIG (RFC 4035, section 5.4).
+abbrev pub has_no_type : Span → (name : List ℕ) (kind : ℕ) → Bool
+has_no_type span name kind =
+    not (kind == 47) && not (kind == 46) && is_same span.first name && lacks span.types kind (length name == 1)
+
+-- ---- The closest encloser
+
+abbrev pub first_over : (other : List ℕ) → (names : List (List ℕ)) → List ℕ
+first_over _ [] = []
+first_over other (name ∷ others) = if is_within other name then name else first_over other others
+
+-- The longest name at or above both.
+unfoldable pub shared : (name other : List ℕ) → List ℕ
+shared name other = first_over other (names_above name)
+
+-- What exists next to the gap shows which names above exist.
+unfoldable pub closest_to : Span → (name : List ℕ) → List ℕ
+closest_to span name =
+    if length (shared name span.first) <? length (shared name span.second)
+      then shared name span.second
+      else shared name span.first
+
+abbrev pub star_of : (name : List ℕ) → List ℕ
+star_of name = 1 ∷ 42 ∷ name
+
+-- ---- What a list of records proves
+
+abbrev pub any_missing : List Span → (name : List ℕ) → Bool
+any_missing spans name = any (λ span. is_missing span name) spans
+
+abbrev pub any_without : List Span → (name : List ℕ) (kind : ℕ) → Bool
+any_without spans name kind = any (λ span. has_no_type span name kind) spans
+
+-- D9
+abbrev pub deny_name : List Span → (name : List ℕ) → Bool
+deny_name spans name =
+    any (λ span. is_missing span name && any_missing spans (star_of (closest_to span name))) spans
+
+-- The name exists without records, or it is missing and a wildcard that stands for it has no such type.
+unfoldable pub span_denies_type : List Span → (name : List ℕ) (kind : ℕ) → Span → Bool
+span_denies_type spans name kind span =
+    if holds span name
+      then is_within span.second name || any_without spans (star_of (closest_to span name)) kind
+      else false
+
+-- D10
+abbrev pub deny_type : List Span → (name : List ℕ) (kind : ℕ) → Bool
+deny_type spans name kind = any_without spans name kind || any (span_denies_type spans name kind) spans
+
+-- D11.2
+abbrev pub deny_keys : List Span → (name : List ℕ) → Bool
+deny_keys spans name = any (λ span. is_same span.first name && is_unsigned span.types) spans

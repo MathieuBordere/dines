@@ -1,0 +1,200 @@
+//! What NSEC records prove: D7 to D10, and D11.2.
+
+use crate::fields::{lists, name_at};
+use crate::order::is_before;
+use packet::{after_first, is_same, is_within, Name, Record};
+
+const NS: u16 = 2;
+const CNAME: u16 = 5;
+const SOA: u16 = 6;
+const DNAME: u16 = 39;
+const DS: u16 = 43;
+const RRSIG: u16 = 46;
+const NSEC: u16 = 47;
+
+/// An NSEC record. Its own name has these types, and nothing is between the two names.
+#[derive(Drop)]
+pub struct Span {
+    pub first: Name,
+    pub second: Name,
+    pub types: Vec<u8>,
+}
+
+pub fn span_of(record: &Record) -> Option<Span>
+    ensures { result ≡ specs.span_of record.now }
+{
+    let (second, types) = name_at(&record.rdata, 0)?;
+    Some(Span {
+        first: record.owner.copy(),
+        second,
+        types: types.to_vec(),
+    })
+}
+
+/// Whether the record with these types comes from the zone above a delegation.
+pub fn is_parental(types: &[u8]) -> bool
+    ensures { result ≡ specs.is_parental types.now }
+{
+    lists(types, NS) && !lists(types, SOA)
+}
+
+/// Whether names below the owner of these types belong to somebody else.
+pub fn is_cut(types: &[u8]) -> bool
+    ensures { result ≡ specs.is_cut types.now }
+{
+    lists(types, DNAME) || is_parental(types)
+}
+
+/// Whether a record that matches a name proves that it has no such type.
+pub fn lacks(types: &[u8], kind: u16, is_root: bool) -> bool
+    ensures { result ≡ specs.lacks types.now kind is_root }
+{
+    if lists(types, kind) || lists(types, CNAME) {
+        return false;
+    }
+    if kind == DS {
+        return is_root || !lists(types, SOA);
+    }
+    !is_parental(types)
+}
+
+/// Whether a record that matches a name proves that this is an unsigned delegation.
+pub fn is_unsigned(types: &[u8]) -> bool
+    ensures { result ≡ specs.is_unsigned types.now }
+{
+    is_parental(types) && !lists(types, DS)
+}
+
+impl Span {
+    /// Whether the name lies in the gap, and belongs to this zone.
+    fn holds(&self, name: &[u8]) -> bool
+        ensures { result ≡ specs.holds self.now name.now }
+    {
+        let first = self.first.bytes();
+        let second = self.second.bytes();
+        is_before(first, name)
+            && (is_before(name, second) || !is_before(first, second))
+            && !(is_within(name, first) && is_cut(&self.types))
+    }
+
+    fn is_missing(&self, name: &[u8]) -> bool
+        ensures { result ≡ specs.is_missing self.now name.now }
+    {
+        self.holds(name) && !is_within(self.second.bytes(), name)
+    }
+
+    fn has_no_type(&self, name: &[u8], kind: u16) -> bool
+        ensures { result ≡ specs.has_no_type self.now name.now kind }
+    {
+        kind != NSEC && kind != RRSIG && is_same(self.first.bytes(), name) && lacks(&self.types, kind, name.len() == 1)
+    }
+
+    /// The second and third case of D10.
+    fn denies_type(&self, spans: &[Span], name: &[u8], kind: u16) -> bool
+        ensures { result ≡ specs.span_denies_type spans.now name.now kind self.now }
+    {
+        if !self.holds(name) {
+            return false;
+        }
+        if is_within(self.second.bytes(), name) {
+            return true;
+        }
+        any_without(spans, &self.star(name), kind)
+    }
+
+    /// `*` below the closest encloser of a name in the gap.
+    fn star(&self, name: &[u8]) -> Vec<u8>
+        ensures { result ≡ specs.star_of (specs.closest_to self.now name.now) }
+    {
+        let first = shared(name, self.first.bytes());
+        let second = shared(name, self.second.bytes());
+        star_of(if first.len() < second.len() { second } else { first })
+    }
+}
+
+/// The longest name at or above both. That is at least the root, so the last line never matters.
+fn shared<'a>(name: &'a [u8], other: &[u8]) -> &'a [u8]
+    ensures { result.now ≡ specs.shared name.now other.now }
+{
+    let mut rest = name;
+    'above: loop {
+        if is_within(other, rest) {
+            return rest;
+        }
+        match after_first(rest) {
+            Some(more) => rest = more,
+            None => return &rest[rest.len()..],
+        }
+    }
+}
+
+pub fn star_of(name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.star_of name.now }
+{
+    let mut out = Vec::new();
+    out.push(1);
+    out.push(b'*');
+    out.extend_from_slice(name);
+    out
+}
+
+pub fn any_missing(spans: &[Span], name: &[u8]) -> bool
+    ensures { result ≡ specs.any_missing spans.now name.now }
+{
+    for span in spans {
+        if span.is_missing(name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn any_without(spans: &[Span], name: &[u8], kind: u16) -> bool
+    ensures { result ≡ specs.any_without spans.now name.now kind }
+{
+    for span in spans {
+        if span.has_no_type(name, kind) {
+            return true;
+        }
+    }
+    false
+}
+
+/// D9: the name doesn't exist, and no wildcard stands for it.
+pub fn deny_name(spans: &[Span], name: &[u8]) -> bool
+    ensures { result ≡ specs.deny_name spans.now name.now }
+{
+    for span in spans {
+        if span.is_missing(name) && any_missing(spans, &span.star(name)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// D10: the name has no such type, and neither has a wildcard that stands for it.
+pub fn deny_type(spans: &[Span], name: &[u8], kind: u16) -> bool
+    ensures { result ≡ specs.deny_type spans.now name.now kind }
+{
+    if any_without(spans, name, kind) {
+        return true;
+    }
+    for span in spans {
+        if span.denies_type(spans, name, kind) {
+            return true;
+        }
+    }
+    false
+}
+
+/// D11.2
+pub fn deny_keys(spans: &[Span], name: &[u8]) -> bool
+    ensures { result ≡ specs.deny_keys spans.now name.now }
+{
+    for span in spans {
+        if is_same(span.first.bytes(), name) && is_unsigned(&span.types) {
+            return true;
+        }
+    }
+    false
+}

@@ -3,16 +3,28 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.dnssec.crate.given use
-    fields-lists-given, order-labels_down-given, settings-impl-Settings-closest_anchor-given,
+    arc-any_at-given, arc-any_lacking-given, arc-any_unsigned-given, arc-any_whole-given, arc-gap-given,
+    arc-is_hash-given, fields-lists-given, hashes-base32-given, hashes-hashed-given,
+    proofs-impl-Proofs-encloser-given, order-labels_down-given, settings-impl-Settings-closest_anchor-given,
     settings-impl-Settings-is_exempt-given, signature-fits_any-given, signature-is_set-given, signature-key_tag-given,
-    signature-signed_by-given
+    signature-signed_by-given, span-any_missing-given, span-any_without-given, span-deny_keys-given,
+    span-deny_name-given, span-deny_type-given, span-shared-given
+from Rattle.dnssec.specs.Arcs use all_digits, any_at, any_lacking, any_unsigned, any_whole, covers
 from Rattle.dnssec.specs.Fields use lists, lists_in
+from Rattle.dnssec.specs.Hashes use base32, hashed
 from Rattle.dnssec.specs.Order use labels_up
+from Rattle.dnssec.specs.Proofs use encloser
 from Rattle.dnssec.specs.Settings use any, closest, closest_anchor, is_over
 from Rattle.dnssec.specs.Signatures use all_fit, is_set, tag_sum
+from Rattle.dnssec.types use Holds, Nothing
 from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Messages use Record
+from Rattle.dnssec.specs.Spans use
+    any_missing, any_without, closest_to, deny_keys, deny_name, deny_type, first_over, is_missing, shared,
+    span_denies_type, star_of
+from Rattle.packet.specs.Tree use labels, upwards
 from native.List use get_elem?, length
+from std.Bool use true, ◌&&◌
 from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Option use some
@@ -72,4 +84,105 @@ signature-fits_any _ = record {
 abbrev pub signature-signed_by {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → signature-signed_by-given {𝓁, _} C
 signature-signed_by _ = record {
   loop-i = λ now. now.checker.old.checks ≤ now.args.checker.old.checks;
+}
+
+abbrev pub span-shared {𝓁} : span-shared-given {𝓁, _}
+span-shared = record {
+  above = λ now.
+      (fuel : ℕ) × (length now.rest.now < fuel)
+      × (shared now.args.name.now now.args.other.now ≡ first_over now.args.other.now (upwards fuel now.rest.now));
+  above-measure = λ now. length now.rest;
+}
+
+abbrev pub span-any_missing {𝓁} : span-any_missing-given {𝓁, _}
+span-any_missing = record {
+  loop-span = λ now.
+      any_missing now.args.spans.now now.args.name.now ≡ any_missing now.span-iterator now.args.name.now;
+}
+
+abbrev pub span-any_without {𝓁} : span-any_without-given {𝓁, _}
+span-any_without = record {
+  loop-span = λ now.
+      any_without now.args.spans.now now.args.name.now now.args.kind
+      ≡ any_without now.span-iterator now.args.name.now now.args.kind;
+}
+
+abbrev pub span-deny_name {𝓁} : span-deny_name-given {𝓁, _}
+span-deny_name = record {
+  loop-span = λ now.
+      deny_name now.args.spans.now now.args.name.now
+      ≡ any (λ span. is_missing span now.args.name.now
+        && any_missing now.args.spans.now (star_of (closest_to span now.args.name.now))) now.span-iterator;
+}
+
+abbrev pub span-deny_type {𝓁} : span-deny_type-given {𝓁, _}
+span-deny_type = record {
+  loop-span = λ now.
+      deny_type now.args.spans.now now.args.name.now now.args.kind
+      ≡ any (span_denies_type now.args.spans.now now.args.name.now now.args.kind) now.span-iterator;
+}
+
+abbrev pub span-deny_keys {𝓁} : span-deny_keys-given {𝓁, _}
+span-deny_keys = record {
+  loop-span = λ now.
+      deny_keys now.args.spans.now now.args.name.now ≡ deny_keys now.span-iterator now.args.name.now;
+}
+
+abbrev pub hashes-hashed {𝓁} : (C : _) → hashes-hashed-given {𝓁, _} C
+hashes-hashed C = record {
+  loop-left = λ now.
+      hashed C.C-Crypto.does now.args.salt.now (now.args.rounds + 1) now.args.name.now
+      ≡ hashed C.C-Crypto.does now.args.salt.now now.left now.hash;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub hashes-base32 {𝓁} : hashes-base32-given {𝓁, _}
+hashes-base32 = record {
+  loop-rest = λ now. base32 now.args.bytes.now ≡ now.out ++ base32 now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub arc-is_hash {𝓁} : arc-is_hash-given {𝓁, _}
+arc-is_hash = record {
+  loop-byte = λ now. all_digits now.args.label.now ≡ all_digits now.byte-iterator;
+}
+
+-- Nothing so far hides a delegation, and `found` says whether anything covered the hash.
+abbrev pub arc-gap {𝓁} : arc-gap-given {𝓁, _}
+arc-gap = record {
+  loop-arc = λ now.
+      let hash = now.args.hash.now in
+      let arcs = now.args.arcs.now in
+      (any (λ arc. covers arc hash && arc.hides) arcs ≡ any (λ arc. covers arc hash && arc.hides) now.arc-iterator)
+      × (((now.found ≡ Holds) × (any (λ arc. covers arc hash) arcs ≡ true))
+        ⊎ ((now.found ≡ Nothing)
+          × (any (λ arc. covers arc hash) arcs ≡ any (λ arc. covers arc hash) now.arc-iterator)));
+}
+
+abbrev pub arc-any_at {𝓁} : arc-any_at-given {𝓁, _}
+arc-any_at = record {
+  loop-arc = λ now. any_at now.args.arcs.now now.args.hash.now ≡ any_at now.arc-iterator now.args.hash.now;
+}
+
+abbrev pub arc-any_whole {𝓁} : arc-any_whole-given {𝓁, _}
+arc-any_whole = record {
+  loop-arc = λ now. any_whole now.args.arcs.now now.args.hash.now ≡ any_whole now.arc-iterator now.args.hash.now;
+}
+
+abbrev pub arc-any_unsigned {𝓁} : arc-any_unsigned-given {𝓁, _}
+arc-any_unsigned = record {
+  loop-arc = λ now. any_unsigned now.args.arcs.now now.args.hash.now ≡ any_unsigned now.arc-iterator now.args.hash.now;
+}
+
+abbrev pub arc-any_lacking {𝓁} : arc-any_lacking-given {𝓁, _}
+arc-any_lacking = record {
+  loop-arc = λ now. any_lacking now.args.arcs.now now.args.hash.now now.args.kind now.args.is_root ≡ any_lacking now.arc-iterator now.args.hash.now now.args.kind now.args.is_root;
+}
+
+abbrev pub proofs-impl-Proofs-encloser {𝓁} : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → (C : _) → proofs-impl-Proofs-encloser-given {𝓁, _} C
+proofs-impl-Proofs-encloser C = record {
+  loop-left = λ now.
+      encloser C.C-Crypto.does now.args.self.now (labels now.args.name.now) now.args.name.now
+      ≡ encloser C.C-Crypto.does now.args.self.now now.left now.next;
+  loop-left-measure = λ now. now.left;
 }

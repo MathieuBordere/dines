@@ -1,0 +1,84 @@
+-- What a zone proves with its NSEC and NSEC3 records: D3 and D8 to D11.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.dnssec.specs.Arcs use any_at, any_lacking, any_unsigned, any_whole, gap
+from Rattle.dnssec.specs.Hashes use hash_of
+from Rattle.dnssec.specs.Settings use is_over
+from Rattle.dnssec.specs.Signatures use Primitives
+from Rattle.dnssec.specs.Spans use any_missing, deny_keys, deny_name, deny_type, star_of
+from Rattle.dnssec.types use Holds, Nothing, Open, arc-Proof as Proof, proofs-Proofs as Proofs
+from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
+from Rattle.packet.specs.Tree use above, is_same, is_within, labels
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, some
+
+mod _ (does : Primitives) (proofs : Proofs) where
+  abbrev pub hash_in : (name : List ℕ) → List ℕ
+  hash_in name = hash_of does proofs.salt proofs.rounds name
+
+  abbrev pub gap_at : (name : List ℕ) → Proof
+  gap_at name = gap proofs.arcs (hash_in name)
+
+  -- D8: going up from the name, the first name above that exists, and what the gap says that has the name just below it.
+  -- `fuel` only has to be large enough.
+  unfoldable pub encloser : (fuel : ℕ) (name : List ℕ) → Option (List ℕ × Proof)
+  encloser zero _ = none
+  encloser (suc fuel) name =
+      if is_same name proofs.zone then none
+      else if any_at proofs.arcs (hash_in (above name))
+        then (if any_whole proofs.arcs (hash_in (above name)) then some (above name, gap_at name) else none)
+        else encloser fuel (above name)
+
+  abbrev pub encloser_of : (name : List ℕ) → Option (List ℕ × Proof)
+  encloser_of name = encloser (labels name) name
+
+  -- A proof that rests on two gaps is as good as the first, if the second holds at all. Only what the next closer name
+  -- says decides between secure and insecure (D11.4).
+  abbrev pub both : (first second : Proof) → Proof
+  both _ Nothing = Nothing
+  both first Open = first
+  both first Holds = first
+
+  -- D9
+  unfoldable pub denies_name : (name : List ℕ) → Proof
+  denies_name name =
+      if is_within name proofs.zone
+        then (if deny_name proofs.spans name then Holds
+          else elim (encloser_of name) [ none ↦ Nothing | some it ↦ both it.1 (gap_at (star_of it.0)) ])
+        else Nothing
+
+  abbrev pub denies_star : (encloser : List ℕ) (kind : ℕ) → Proof
+  denies_star found kind =
+      elim (any_lacking proofs.arcs (hash_in (star_of found)) kind false) [ true ↦ Holds | false ↦ Nothing ]
+
+  abbrev pub without_star : (kind : ℕ) → (List ℕ × Proof) → Proof
+  without_star kind (_, Nothing) = Nothing
+  without_star kind (_, Open) = Open
+  without_star kind (found, Holds) = denies_star found kind
+
+  -- D10. With NSEC3, a gap with the opt-out flag is enough, whatever the type (D11.4).
+  unfoldable pub denies_type : (name : List ℕ) (kind : ℕ) → Proof
+  denies_type name kind =
+      if is_over proofs.zone name kind
+        then (if deny_type proofs.spans name kind || any_lacking proofs.arcs (hash_in name) kind (length name == 1) then Holds
+          else elim (encloser_of name) [ none ↦ Nothing | some it ↦ without_star kind it ])
+        else Nothing
+
+  -- D3
+  unfoldable pub denies_closer : (next : List ℕ) → Proof
+  denies_closer next =
+      if is_within next proofs.zone
+        then (if any_missing proofs.spans next then Holds else gap_at next)
+        else Nothing
+
+  abbrev pub is_open : Option (List ℕ × Proof) → Bool
+  is_open none = false
+  is_open (some it) = elim it.1 [ Nothing ↦ false | Open ↦ true | Holds ↦ false ]
+
+  -- D11.2
+  abbrev pub denies_keys : (name : List ℕ) → Bool
+  denies_keys name =
+      is_over proofs.zone name 43
+      && (deny_keys proofs.spans name || any_unsigned proofs.arcs (hash_in name) || is_open (encloser_of name))

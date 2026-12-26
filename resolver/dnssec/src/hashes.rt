@@ -1,0 +1,139 @@
+//! The hashes of names for NSEC3 (RFC 5155, section 5), and how many of them one question may use.
+
+use crate::checker::Crypto;
+use std::marker::PhantomData;
+
+const MOST_HASHES: u32 = 300;
+const SHA1: u8 = 1;
+
+#[derive(Drop)]
+struct Known {
+    name: Vec<u8>,
+    salt: Vec<u8>,
+    rounds: u16,
+    hash: Vec<u8>,
+}
+
+impl Known {
+    fn is_for(&self, salt: &[u8], rounds: u16, name: &[u8]) -> bool
+        ensures {
+            result ≡ true → (self.now.name ≡ name.now) × (self.now.salt ≡ salt.now) × (self.now.rounds ≡ rounds)
+        }
+    {
+        self.rounds == rounds && self.name.as_slice() == name && self.salt.as_slice() == salt
+    }
+}
+
+/// Remembers what it hashed, so the same name costs only once.
+#[derive(Drop)]
+#[keyed_by(Crypto)]
+pub struct Hashes<C: Crypto> {
+    known: Vec<Known>,
+    left: u32,
+    crypto: PhantomData<C>,
+    ghost right: { specs.AreRight C-Crypto.does known },
+}
+
+impl<C: Crypto> Hashes<C> {
+    pub fn new() -> Hashes<C>
+        ensures { (result.known ≡ []) × (result.left ≡ 300) }
+    {
+        Hashes {
+            known: Vec::new(),
+            left: MOST_HASHES,
+            crypto: PhantomData,
+        }
+    }
+
+    /// The hash of a name as NSEC3 records write it, or `None` if none is left.
+    pub fn hash(&mut self, salt: &[u8], rounds: u16, name: &[u8]) -> Option<Vec<u8>>
+        ensures right { (hash : List ℕ) → result ≡ Some hash → hash ≡ specs.hash_of C-Crypto.does salt.now rounds name.now }
+        ensures costs { self.new.left ≤ self.old.left }
+        ensures complete { result ≡ None → self.old.left ≡ 0 }
+    {
+        let mut lower = name.to_vec();
+        lower.make_ascii_lowercase();
+        if let Some(found) = self.find(salt, rounds, &lower) {
+            return Some(found);
+        }
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        let hash = base32(&hashed::<C>(salt, rounds, &lower));
+        self.known.push(Known {
+            name: lower,
+            salt: salt.to_vec(),
+            rounds,
+            hash: hash.to_vec(),
+        });
+        Some(hash)
+    }
+
+    fn find(&self, salt: &[u8], rounds: u16, name: &[u8]) -> Option<Vec<u8>>
+        ensures {
+            (hash : List ℕ) → result ≡ Some hash
+            → hash ≡ specs.base32 (specs.hashed C-Crypto.does salt.now (rounds + 1) name.now)
+        }
+    {
+        for i in 0..self.known.len() {
+            if self.known[i].is_for(salt, rounds, name) {
+                return Some(self.known[i].hash.to_vec());
+            }
+        }
+        None
+    }
+}
+
+fn hashed<C: Crypto>(salt: &[u8], rounds: u16, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.hashed C-Crypto.does salt.now (rounds + 1) name.now }
+{
+    let mut hash = name.to_vec();
+    let mut left = rounds as u32 + 1;
+    while left > 0 {
+        hash.extend_from_slice(salt);
+        hash = C::digest(SHA1, &hash);
+        left -= 1;
+    }
+    hash
+}
+
+/// The digits of RFC 4648 (section 7), in lowercase. They have the same order as the bytes.
+pub fn base32(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.base32 bytes.now }
+{
+    let mut out = Vec::new();
+    let mut rest = bytes;
+    while rest.len() >= 5 {
+        add_digits(rest[0], rest[1], rest[2], rest[3], rest[4], &mut out);
+        rest = &rest[5..];
+    }
+    out
+}
+
+fn add_digits(a: u8, b: u8, c: u8, d: u8, e: u8, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.eight_digits a b c d e }
+{
+    let (a, b, c, d, e) = (a as u32, b as u32, c as u32, d as u32, e as u32);
+    let digits = [
+        digit(a / 8),
+        digit(a % 8 * 4 + b / 64),
+        digit(b / 2 % 32),
+        digit(b % 2 * 16 + c / 16),
+        digit(c % 16 * 2 + d / 128),
+        digit(d / 4 % 32),
+        digit(d % 4 * 8 + e / 32),
+        digit(e % 32),
+    ];
+    out.extend_from_slice(&digits);
+}
+
+fn digit(number: u32) -> u8
+    requires { number < 32 }
+    ensures { result ≡ specs.digit number }
+{
+    if number < 10 {
+        return b'0' + number as u8;
+    }
+    b'a' + (number - 10) as u8
+}

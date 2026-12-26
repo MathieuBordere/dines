@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Span {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dnssec.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.dnssec.specs.Spans use closest_to, first_over, lacks, shared, span_denies_type, star_of
+from Rattle.packet.specs.Lemmas.Above use shorter, zone_last, zone_next
+from Rattle.packet.specs.Reader use if◌then◌else◌
+from Rattle.packet.specs.Tree use is_within, upwards
+from native.List use drop, drop-length, length
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub span-lacks-returns-then-lists : needs.span-lacks-returns-then-lists-goal
+unfolding lacks if◌then◌else◌
+span-lacks-returns-then-lists known = grind_qf
+
+pub span-lacks-returns-then-kind-eq43 : needs.span-lacks-returns-then-kind-eq43-goal
+unfolding lacks if◌then◌else◌
+span-lacks-returns-then-kind-eq43 known = grind_qf
+
+pub span-lacks-returns : needs.span-lacks-returns-goal
+unfolding lacks if◌then◌else◌
+span-lacks-returns known = grind_qf
+
+pub span-impl-Span-denies_type-returns-then-not-holds : needs.span-impl-Span-denies_type-returns-then-not-holds-goal
+unfolding span_denies_type if◌then◌else◌
+span-impl-Span-denies_type-returns-then-not-holds known = grind_qf
+
+pub span-impl-Span-denies_type-returns-then-is_within : needs.span-impl-Span-denies_type-returns-then-is_within-goal
+unfolding span_denies_type if◌then◌else◌
+span-impl-Span-denies_type-returns-then-is_within known = grind_qf
+
+pub span-impl-Span-denies_type-returns : needs.span-impl-Span-denies_type-returns-goal
+unfolding span_denies_type if◌then◌else◌
+span-impl-Span-denies_type-returns known = grind_qf
+
+pub span-impl-Span-star-returns : needs.span-impl-Span-star-returns-goal
+unfolding closest_to if◌then◌else◌
+span-impl-Span-star-returns known = grind
+
+-- ---- shared
+
+over_here : (other : List ℕ) (fuel : ℕ) (rest : List ℕ) → length rest < fuel → is_within other rest ≡ true
+    → first_over other (upwards fuel rest) ≡ rest
+unfolding upwards if◌then◌else◌
+over_here _ zero _ never _ = absurd (omega only never)
+over_here _ (suc _) _ _ is = rw is refl
+
+over_later : (other rest : List ℕ) (others : List (List ℕ)) → is_within other rest ≡ false
+    → first_over other (rest ∷ others) ≡ first_over other others
+unfolding if◌then◌else◌
+over_later _ _ _ is = rw is refl
+
+pub span-shared-above-init : needs.span-shared-above-init-goal
+unfolding shared
+span-shared-above-init known = (suc (length known.args.name.now), omega, refl)
+
+pub span-shared-returns-then-is_within : needs.span-shared-returns-then-is_within-goal
+span-shared-returns-then-is_within known =
+    let (fuel, enough, all) = known.above.invariant in
+    sym (all ∙ over_here known.args.other.now fuel known.above.rest.now enough
+      (sym known.is_within.ensures.value ∙ known.if-is_within.is))
+
+pub span-shared-returns-in-None : needs.span-shared-returns-in-None-goal
+span-shared-returns-in-None known =
+    let other = known.args.other.now in
+    let rest = known.above.rest.now in
+    let (fuel, enough, all) = known.above.invariant in
+    let ends = rw known.in-None.is at known.after_first.ensures.value in
+    let not_here = sym known.is_within.ensures.value ∙ known.if-is_within.is in
+    known.index.ensures.value ∙ ap (λ n. drop n rest) known.len.ensures.value ∙ drop-length rest
+    ∙ sym (all ∙ ap (first_over other) (zone_last fuel rest enough ends) ∙ over_later other rest [] not_here)
+
+pub span-shared-above-preserved : needs.span-shared-above-preserved-goal
+span-shared-above-preserved known =
+    let other = known.args.other.now in
+    let rest = known.above.rest.now in
+    let (fuel, enough, all) = known.above.invariant in
+    let next = rw known.in-Some.is at known.after_first.ensures.value in
+    let (less, fuel_is, names) = zone_next fuel rest known.in-Some.field-0.now enough next in
+    let not_here = sym known.is_within.ensures.value ∙ known.if-is_within.is in
+    (less, omega (shorter next, enough, fuel_is),
+      all ∙ ap (first_over other) names ∙ over_later other rest _ not_here)
+
+pub span-shared-above-smaller : needs.span-shared-above-smaller-goal
+span-shared-above-smaller known = shorter (rw known.in-Some.is at known.after_first.ensures.value)
