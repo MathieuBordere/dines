@@ -96,7 +96,7 @@ About **26 hours** of Claude's working time, and between 12 and 46. That include
 - **Validation in the lookup, measured:** 1 hour and 35 minutes with three reviews, for about 2,100 lines of code and 2,700 of specifications and proofs. That the right things are asked is only tested.
 - **Crypto, measured:** about 65 minutes with two reviews, for 1,851 lines of code and 5,349 of specifications and proofs. That includes most of step 4: a signature is accepted exactly when the standards' formulas accept it. That those formulas add points is taken from the literature.
 - **Network and operation, measured:** about 80 minutes with four reviews, for about 3,400 lines of code and 2,800 of specifications and proofs. That includes passing the frozen tests, of which only two failed at first. The loop around the sockets is only tested.
-- **The first theorem of step 5, measured:** about 1 hour and 45 minutes before its reviews, for about 4,300 lines of specifications and proofs. That includes new promises in four crates.
+- **The first theorem of step 5, measured:** about 2 hours and 15 minutes with two reviews, for about 4,700 lines of specifications and proofs. That includes new promises in four crates.
 - **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
 ## Limits and risks
