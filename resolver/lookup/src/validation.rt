@@ -256,7 +256,8 @@ fn is_missing<W: World>(data: &Judged<W>) -> bool {
     }
 }
 
-/// The deepest zone that signed any of this and may speak for it.
+/// The deepest zone that signed any of this and may speak for it. Signatures with an algorithm that we don't support count
+/// for nothing (D2), so a zone with only those needs no keys to be found insecure.
 fn signer<W: World>(rules: &Rules<W>, name: &Name, kind: u16, heard: &Heard) -> Option<Name> {
     let records = match heard.nature {
         Nature::Records => &heard.records,
@@ -264,6 +265,9 @@ fn signer<W: World>(rules: &Rules<W>, name: &Name, kind: u16, heard: &Heard) -> 
     };
     let mut best: Option<Name> = None;
     for record in records {
+        if !record.rdata.get(2).is_some_and(|algorithm| rules.settings().supports(*algorithm)) {
+            continue;
+        }
         if let Some(signer) = signer_of(record) {
             let is_deeper = match &best {
                 Some(other) => labels(signer.bytes()) > labels(other.bytes()),

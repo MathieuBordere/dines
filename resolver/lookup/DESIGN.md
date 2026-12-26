@@ -48,3 +48,5 @@ The owner hasn't seen these yet.
 - The limit of choice E on depth counts lookups of servers' addresses, and not those for keys and DS records.
 - The addresses of servers aren't validated. A wrong one only leads to data that is validated itself.
 - That a delegation is unsigned is remembered for up to 3 hours, so names below it need no further proofs.
+
+**Open:** if an NSEC record lies at an `insecure-domain`, or at a deeper trust anchor, the zone above may use it as a proof, but may not speak for that name. By a strict reading of D13, such a record isn't secure, so a client gets the answer with AD and the record's signature, but without the record. The proof isn't reused either. The owner decides whether D13 means to allow it.

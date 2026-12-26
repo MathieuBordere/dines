@@ -557,3 +557,93 @@ func TestCostOfLargeReplies(t *testing.T) {
 		})
 	}
 }
+
+// The same for a chain of aliases over many zones, of which all replies are
+// large, and full of records that have to be compared. More zones would need more
+// checks than a question has.
+func TestCostOfManyLargeReplies(t *testing.T) {
+	var zones []*zone
+	for i := range 13 {
+		name := fmt.Sprintf("z%d.", i)
+		zones = append(zones, newZone(name, true, fmt.Sprintf("www.%s 60 CNAME www.z%d.", name, i+1)))
+	}
+	zones = append(zones, newZone("z13.", true, "www.z13. 60 A 192.0.2.80"))
+	signedLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, zones, func(l *lab) {
+		for i, z := range zones {
+			large := map[dnstest.Question]*dnstest.Msg{}
+			l.servers[fmt.Sprintf("192.0.2.%d", i+1)] = after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+				m := large[q.Question[0]]
+				if m == nil {
+					m = z.reply(q)
+					room := 64000
+					for n := 0; room > 200; n++ {
+						owner := dnstest.MustName(fmt.Sprintf("a%d.%s", n, z.name))
+						span := dnstest.RR{Name: owner, Type: dnstest.TypeNSEC, Class: 1, TTL: 60, Data: append([]byte("\x01b"+string(owner)), 0, 1, 64)}
+						sig := z.key.Sign([]dnstest.RR{span}, began.Add(-24*time.Hour), began.Add(24*time.Hour))
+						sig.Data = append(slices.Clone(sig.Data[:18+len(z.name)+1]), byte(n>>8), byte(n))
+						sig.Data[16] ^= 1 // Another key tag, so this doesn't use up the checks.
+						m.Authority = append(m.Authority, span, sig)
+						room -= 2*len(owner) + 20 + len(span.Data) + len(sig.Data)
+					}
+					large[q.Question[0]] = m
+				}
+				m.ID = q.ID
+				return m
+			})
+		}
+		m := l.want("www.z0.", dnstest.TypeA, 0, true, "")
+		t.Logf("rcode %d after %d queries and %v, and the costliest event took %v", m.Rcode, len(l.queries()), l.busy, l.worst)
+		if l.busy > time.Second {
+			t.Error("this takes too long")
+		}
+	})
+}
+
+// Data that comes from a DNAME record doesn't get in the way of proofs for the
+// name of that record.
+func TestProofsBelowDNAME(t *testing.T) {
+	for _, nsec3 := range []bool{false, true} {
+		t.Run(fmt.Sprint("NSEC3 ", nsec3), func(t *testing.T) {
+			one := newZone("one.", true, "sub.one. 3600 DNAME two.", "www.one. 3600 A 192.0.2.80")
+			one.nsec3 = nsec3
+			two := newZone("two.", true, "b.two. 3600 A 192.0.2.81", "a.b.two. 3600 A 192.0.2.81")
+			signedLab(t, dnstest.ScenarioConfig{NoMinimisation: true}, []*zone{one, two}, func(l *lab) {
+				honest := l.servers["192.0.2.1"]
+				l.servers["192.0.2.1"] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
+					if name := q.Question[0].Name.Lower().String(); strings.HasSuffix(name, ".sub.one.") {
+						return after(quick, func(q *dnstest.Msg) *dnstest.Msg {
+							m := dnstest.Reply(q)
+							m.Answer = one.sign(one.find("sub.one.", 39)...)
+							return m
+						})(network, q)
+					}
+					return honest(network, q)
+				}
+				l.want("a.b.sub.one.", dnstest.TypeA, 0, true, "")
+				l.want("sub.one.", dnstest.TypeMX, 0, true, "")
+				l.quietly(func() { l.want("sub.one.", dnstest.TypeAAAA, 0, true, "") })
+				if n := len(l.asked(func() { l.want("b.sub.one.", dnstest.TypeA, 0, true, "") })); n > 2 {
+					l.Errorf("another name took %d queries", n)
+				}
+			})
+		})
+	}
+}
+
+// D11.3: a zone whose algorithm isn't supported is insecure, even if its keys
+// can't be had.
+func TestUnknownAlgorithmWithoutKeys(t *testing.T) {
+	one := newZone("one.", true, "www.one. 60 A 192.0.2.80")
+	one.key = dnstest.NewKeyWith(dnstest.MustName("one."), dnstest.KSK, 5)
+	one.records = slices.DeleteFunc(one.records, func(rr dnstest.RR) bool { return rr.Type == dnstest.TypeDNSKEY })
+	signedLab(t, dnstest.ScenarioConfig{}, []*zone{one}, func(l *lab) {
+		honest := l.servers["192.0.2.1"]
+		l.servers["192.0.2.1"] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
+			if q.Question[0].Type == dnstest.TypeDNSKEY {
+				return after(quick, rcode(dnstest.RcodeRefused))(network, q)
+			}
+			return honest(network, q)
+		}
+		l.want("www.one.", dnstest.TypeA, 0, false, "192.0.2.80")
+	})
+}

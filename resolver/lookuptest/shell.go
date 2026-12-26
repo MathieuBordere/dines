@@ -23,9 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/MathieuBordere/dines/internal/dnstest"
 )
@@ -53,7 +51,7 @@ type shell struct {
 	sockets map[uint64]context.CancelFunc
 	timer   *time.Timer
 	most    int // The most sockets that were open at once.
-	// What the program needed, in real time: for all events, and for the costliest.
+	// The processor time of the program, for all events and for the costliest.
 	busy, worst time.Duration
 	faults      []error
 }
@@ -232,13 +230,17 @@ func (s *shell) later(letter byte, rest []byte) {
 	s.event(letter, rest)
 }
 
-// clock is a real clock. That of the time package is simulated in tests.
-func clock() time.Duration {
-	var now syscall.Timespec
-	if _, _, e := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, 1, uintptr(unsafe.Pointer(&now)), 0); e != 0 {
-		panic(e)
+// used is the processor time that the program has had.
+func (s *shell) used() time.Duration {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/schedstat", s.command.Process.Pid))
+	var n int64
+	if err == nil {
+		_, err = fmt.Sscan(string(stat), &n)
 	}
-	return time.Duration(now.Nano())
+	if err != nil {
+		s.fault(err)
+	}
+	return time.Duration(n)
 }
 
 // event tells the program about one event and does what it answers. The caller
@@ -251,7 +253,7 @@ func (s *shell) event(letter byte, rest []byte) {
 	b = binary.BigEndian.AppendUint64(b, uint64(time.Since(s.started).Milliseconds()))
 	b = binary.BigEndian.AppendUint64(b, uint64(time.Now().Unix()))
 	b = binary.BigEndian.AppendUint64(b, rand.Uint64())
-	began := clock()
+	began := s.used()
 	if _, err := s.in.Write(part(nil, append(b, rest...))); err != nil {
 		s.fault(err)
 		return
@@ -266,7 +268,7 @@ func (s *shell) event(letter byte, rest []byte) {
 		s.fault(fmt.Errorf("lookupshow stopped: %w", err))
 		return
 	}
-	took := clock() - began
+	took := s.used() - began
 	s.busy += took
 	s.worst = max(s.worst, took)
 	s.act(&reader{reply})

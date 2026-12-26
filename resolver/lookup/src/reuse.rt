@@ -63,11 +63,16 @@ pub fn signer_of(record: &Record) -> Option<Name> {
     Some(signer)
 }
 
-/// The wildcard that data came from, and its zone.
+/// The wildcard that data came from, and its zone. A DNAME record above the name has an owner of its own, so it doesn't
+/// come from there.
 fn wildcard_of<W: World>(data: &Judged<W>) -> Option<(Name, Name)> {
     for i in 0..data.answers.len().min(MOST_KEPT) {
         let one = &data.answers[i];
-        if one.kind == RRSIG && is_expanded(data.name.bytes(), one) && one.rdata.len() > 3 {
+        if one.kind == RRSIG
+            && is_same(one.owner.bytes(), data.name.bytes())
+            && is_expanded(data.name.bytes(), one)
+            && one.rdata.len() > 3
+        {
             let star = star_over(&ending(&data.name, one.rdata[3] as usize))?;
             return Some((signer_of(one)?, star));
         }

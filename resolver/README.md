@@ -145,7 +145,7 @@ Each query has the ID that comes from the random bytes of its event (N3), and on
 
 **Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
 
-**Speed:** the costliest event that we measured takes 90 ms, for a reply of 64 KB with wrong P-256 signatures, on the computer where it was written. Nearly all of that is the 60 checks that a question may cost. Without them, replies of that size took up to 24 ms. How long a question takes that gets many of those wasn't measured.
+**Speed:** on the computer where it was written, the costliest reply that we measured took 0.1 s of processor time. It has 64 KB and wrong P-256 signatures, and nearly all of that time goes to the 60 checks that a question may cost. A question about 14 zones that send 64 KB each time took 0.3 s. The contract allows 1 second.
 
 **Choices that the rules leave open** are in [the design](lookup/DESIGN.md).
 
