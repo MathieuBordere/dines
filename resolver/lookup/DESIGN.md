@@ -1,6 +1,6 @@
 # Design: finding answers
 
-How `lookup` works, for the rules R1 and R6 to R10. The owner approved the choices A to M on 26 December 2026.
+How `lookup` works, for the rules R1 and R6 to R10. The owner approved the choices A to M and the details at the end on 26 December 2026.
 
 An event goes in: a question, a packet, a broken connection, or the time for which a timer was set. A new state and a list of actions come out: sockets to close, queries to send, and answers for clients. Each event brings the monotonic time, the calendar, and random bytes from the kernel. Nothing here opens a socket, reads a clock or waits, so the proofs and the tests see everything.
 
@@ -27,7 +27,7 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 - **L.** If all servers of a remembered referral fail, the zone above is asked again, at most once per zone every 10 s.
 - **M.** If another question is asking the same servers for the same, this one waits for that once, and then looks in the cache.
 
-## Details that the tests brought up
+## Details that came up while building
 
 - An empty reply with AA that names servers of a zone outside the current one rules the server out. It doesn't know the name.
 - If a server's own zone gives other addresses for it than the zone above did, those from above go one round later.
