@@ -23,6 +23,8 @@ In short:
 
 - **That it finds an answer that exists.** SERVFAIL is always allowed.
 - **That it gets on and keeps its connections,** how fast it is, and that it has enough memory.
+- **That data is still valid at the moment of the answer.** At the system calls, it is only proven that each signature was valid at some time. The cache is proven to drop what has expired, but not that it is asked with the right time.
+- **That trust anchors and domains in the configuration are read as they are written.**
 - **That the [rules](docs/RULES.md) say what the RFCs mean.** Proofs only show that the program follows them.
 - **What the proofs build on:** the cryptography itself, Rattle, Linux and the hardware.
 
