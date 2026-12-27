@@ -5,8 +5,10 @@ from Rattle.resolver.crate.given use hub-append-given, system-impl-Table-load-gi
     shell-impl-Shell-W-fill-given, shell-impl-Shell-W-hear_datagrams-given, shell-impl-Shell-W-accept-given,
     shell-impl-Shell-W-hear_packets-given, shell-impl-Shell-W-hear_messages-given, shell-impl-Shell-W-go_on-given,
     shell-impl-Shell-W-perform-given, shell-impl-Shell-W-ask-given, shell-impl-Shell-W-settle-given,
-    log-contains-given, log-starts_with-given, start-given, system-roll-given, table-impl-Table-put-given
-from Rattle.resolver.specs use at_first, Keeps, Leaves, Ledger, Place, Steps, contains, starts_with, uses_of
+    log-contains-given, log-starts_with-given, start-given, system-roll-given, table-impl-Table-put-given,
+    hub-find-given, hub-impl-Hub-W-is_offered-given, talks-impl-Talks-reach-given
+from Rattle.resolver.specs use AreOffered, at_first, talks_of, Keeps, Leaves, Ledger, Place, Steps, contains,
+    starts_with, uses_of
 from Prim.Native.Nat use ℕ
 from Rattle.cache.contracts use cache-Cache-read-Hidden
 from Rattle.lookup.contracts use log-Log-read-Hidden
@@ -32,6 +34,17 @@ table-impl-Table-put = record {
   loop-self = λ now. (n : ℕ) → uses_of now.self.old n ≡ uses_of now.args.self.old n;
 }
 
+abbrev pub talks-impl-Talks-reach {𝓁} : talks-impl-Talks-reach-given {𝓁, _}
+talks-impl-Talks-reach = record {
+  loop-self = λ now. (n : ℕ) → talks_of now.self.old n ≡ talks_of now.args.self.old n;
+}
+
+-- The streams that were looked at, and those that are left.
+abbrev pub hub-find {𝓁} : hub-find-given {𝓁, _}
+hub-find = record {
+  loop-stream = λ now. (passed : _) × (now.args.streams.now ≡ passed ++ now.stream-iterator);
+}
+
 abbrev pub system-roll {𝓁} : system-roll-given {𝓁, _}
 system-roll = record { loop-bytes = λ now. Leaves now.io.old now.io.now }
 
@@ -45,6 +58,13 @@ mod _ {𝓁} ⦃the-queue : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
     ⦃the-cache : cache-Cache-read-Hidden {𝓁}⦄ ⦃the-log : log-Log-read-Hidden
         {𝓁}⦄ ⦃the-frames : frames-Frames-read-Hidden {𝓁}⦄
     (generics : _) where
+  -- For those that were looked at, it is true.
+  abbrev pub hub-impl-Hub-W-is_offered : hub-impl-Hub-W-is_offered-given {𝓁, _} generics
+  hub-impl-Hub-W-is_offered = record {
+    loop-stream = λ now. (passed : _) × (now.args.self.now.server.streams ≡ passed ++ now.stream-iterator)
+      × AreOffered (uses_of now.args.self.now.table) passed;
+  }
+
   abbrev pub shell-impl-Shell-W-run : shell-impl-Shell-W-run-given {𝓁, _} generics
   shell-impl-Shell-W-run = record {
     running = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size

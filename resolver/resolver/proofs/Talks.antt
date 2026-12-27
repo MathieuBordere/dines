@@ -1,0 +1,82 @@
+-- `src/talks.rt`, and the search for the use of a client.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Talks ⦃this_target : ThisTarget⦄ where
+
+from Rattle.resolver.crate.needs use
+    table-impl-Table-has_client-returns-then-bytes-left-goal, talks-impl-Talks-is_ready-returns-goal,
+    talks-impl-Talks-reach-loop-self-preserved-goal, talks-impl-Talks-reach-returns-clause-same-goal,
+    talks-impl-Talks-set-returns-goal, talks-impl-Talks-take-returns-clause-rest-goal,
+    talks-impl-Talks-take-returns-clause-talk-goal
+from Rattle.resolver.crate.proofs.Tables use at_set, one_other, past_all, there
+from Prim.Native.Nat use ℕ, ◌<◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.resolver.specs use Talk, is_ready, put, silent, talks_of
+from Rattle.resolver.types use Client
+from native.List use get_elem?, get_or, length, set
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub table-impl-Table-has_client-returns-then-bytes-left {𝓁} : table-impl-Table-has_client-returns-then-bytes-left-goal
+    {𝓁}
+table-impl-Table-has_client-returns-then-bytes-left known =
+    λ _. (known.loop-i.i, there known.args.self.now.uses known.loop-i.i none
+        (subst (λ list. get_elem? list known.loop-i.i ≡ some known.element-value.value) known.deref.ensures.value
+            known.element-value.is)
+      ∙ known.in-Some.is ∙ ap some known.in-Client.is
+      ∙ λ i. some (Client (known.if-other-connection.is i) (known.if-bytes-left.is i)))
+
+-- One entry changed.
+written : (before after old new : List Talk) (number : ℕ) {it what : Talk} → after ≡ new → new ≡ set old number it
+    → old ≡ before → number < length before → it ≡ what
+    → (n : ℕ) → get_or after n silent ≡ put number what (λ m. get_or before m silent) n
+written before after old new number {it} {what} after_is new_is old_is there_ is n =
+    ap (λ list. get_or list n silent) (after_is ∙ new_is ∙ λ i. set (old_is i) number (is i))
+      ∙ at_set before number n what silent there_
+
+pub talks-impl-Talks-take-returns-clause-talk {𝓁} : talks-impl-Talks-take-returns-clause-talk-goal {𝓁}
+talks-impl-Talks-take-returns-clause-talk known =
+    let number = known.args.number in
+    known.replace.ensures.value ∙ sym (there _ number silent known.element-value.is)
+      ∙ ap (λ list. get_or list number silent) known.deref_mut.ensures.before
+      ∙ known.reach.ensures.same number
+
+pub talks-impl-Talks-take-returns-clause-rest {𝓁} : talks-impl-Talks-take-returns-clause-rest-goal {𝓁}
+talks-impl-Talks-take-returns-clause-rest known =
+    ap talks_of known.end-self ∙ fun_ext (written known.borrow-reach.new.talks known.borrow-deref_mut.new _ _
+        known.args.number (sym known.deref_mut.ensures.after) known.end-value known.deref_mut.ensures.before
+        known.reach.ensures.room (known.replace.ensures.unnamed-2
+          ∙ known.new-2.ensures.value ∙ ap (λ w. record { waiting = w; heard = [] }) known.new.ensures.value))
+      ∙ ap (put known.args.number silent) (fun_ext known.reach.ensures.same)
+
+pub talks-impl-Talks-set-returns {𝓁} : talks-impl-Talks-set-returns-goal {𝓁}
+talks-impl-Talks-set-returns known =
+    ap talks_of known.end-self ∙ fun_ext (written known.borrow-reach.new.talks known.borrow-deref_mut.new _ _
+        known.args.number (sym known.deref_mut.ensures.after) known.end-value known.deref_mut.ensures.before
+        known.reach.ensures.room refl)
+      ∙ ap (put known.args.number known.args.talk) (fun_ext known.reach.ensures.same)
+
+pub talks-impl-Talks-reach-returns-clause-same {𝓁} : talks-impl-Talks-reach-returns-clause-same-goal {𝓁}
+talks-impl-Talks-reach-returns-clause-same known =
+    λ n. ap (λ t. talks_of t n) known.end-self ∙ known.loop-self.invariant n
+
+pub talks-impl-Talks-is_ready-returns {𝓁} : talks-impl-Talks-is_ready-returns-goal {𝓁}
+talks-impl-Talks-is_ready-returns known =
+    let list = known.args.self.now.talks in
+    let number = known.args.number in
+    elim known.match-get.branch [
+      | inl way ↦ way.value-is ∙ way.is_ready.ensures.value
+        ∙ ap (λ t. is_ready t.heard 65535) (sym (there list number silent
+          (subst (λ l. get_elem? l number ≡ some way.in-Some.field-0.now) known.deref.ensures.value
+            (rw way.in-Some.is at known.get.ensures.value).1)))
+      | inr way ↦ way.value-is ∙ ap (λ t. is_ready t.heard 65535) (sym (past_all list number silent
+          (let never = rw way.in-None.is at known.get.ensures.value in
+            omega (never, ap length known.deref.ensures.value))))
+    ]
+
+pub talks-impl-Talks-reach-loop-self-preserved {𝓁} : talks-impl-Talks-reach-loop-self-preserved-goal {𝓁}
+talks-impl-Talks-reach-loop-self-preserved known =
+    λ n. ap (λ list. get_or list n silent) (known.push.ensures.value ∙ ap (λ t. known.loop-self.self-talks ++ [ t ])
+        (known.new-2.ensures.value ∙ ap (λ w. record { waiting = w; heard = [] }) known.new.ensures.value))
+      ∙ one_other known.loop-self.self-talks n silent ∙ known.loop-self.invariant n

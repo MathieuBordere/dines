@@ -9,7 +9,7 @@ mod places;
 mod shell;
 mod system;
 mod table;
-mod upstream;
+mod talks;
 
 use config::{read, Config};
 use hub::Hub;
@@ -69,7 +69,7 @@ fn start<level l>(config: Config, table: Table) -> Result<(), i32>
     always io {
         specs.Own (λ calls. (path : List ℕ) → specs.IsReady path config table io.old → specs.Claim path calls) io.log
     }
-    ensures io { (path : List ℕ) → specs.IsReady path config table io.old → specs.Claim path io.new }
+    ensures io { (path : List ℕ) → specs.IsReady path config table io.old → specs.Finishes path io.new }
 {
     Server::<Brand>::keeps_promises();
     serve::<Brand>(config, table)
@@ -83,7 +83,7 @@ fn serve<W: World>(config: Config, table: Table) -> Result<(), i32>
     always io {
         specs.Own (specs.Runs W W-World.settings W-World.happens W-World.cache_size config table io.old) io.log
     }
-    ensures io { specs.Runs W W-World.settings W-World.happens W-World.cache_size config table io.old io.new }
+    ensures io { specs.Returns W W-World.settings W-World.happens W-World.cache_size config table io.old io.new }
 {
     let mut table = table;
     let Config { listen, allow, validation, reach, minimise, cache_bytes } = config;

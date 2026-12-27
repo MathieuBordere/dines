@@ -1,12 +1,9 @@
 //! The event loop: A12. It asks the hub for one call after the other, and decides nothing about questions.
 
-use crate::hub::{Answer, Hub, EVENTS};
+use crate::hub::{Hub, EVENTS};
 use crate::system::{EAGAIN, EINTR, GONE, IN, OUT, PACKET};
 use crate::table::EBADF;
-use crate::upstream::{Connection, Upstream};
 use resolve::Address;
-use serve::Event;
-use std::net::SocketAddr;
 use trust::World;
 
 /// How often memory goes back to the system.
@@ -38,6 +35,15 @@ struct Client {
     socket: u32,
     /// What epoll looks for.
     flags: u32,
+}
+
+/// The socket of one query to a name server: A9 and A10.
+#[derive(Clone, Copy)]
+struct Upstream {
+    /// Of the query.
+    token: u64,
+    socket: u32,
+    is_tcp: bool,
 }
 
 #[derive(Drop)]
@@ -91,7 +97,7 @@ impl<W: World> Shell<W> {
             }
             self.hear_datagrams(&mut buffer)?;
             is_busy = self.go_on(&mut buffer)?;
-            self.hub.note(Event::Sweep(self.hub.now()));
+            self.hub.sweep();
             is_busy |= self.settle() | self.hub.has_packets();
             if was_full {
                 // Files may be free again by now.
@@ -171,11 +177,8 @@ impl<W: World> Shell<W> {
     {
         'turns: for _ in 0..ACCEPTS {
             match self.hub.accept(self.door) {
-                Ok((socket, from)) => {
-                    if !self.welcome(socket, from) {
-                        self.hub.close(socket);
-                    }
-                }
+                Ok(Some((socket, number))) => self.welcome(socket, number),
+                Ok(None) => {}
                 Err(error) => {
                     if is_exhausted(error) {
                         self.hub.watch(self.poll, self.door, 0, LISTENER, false)?;
@@ -188,8 +191,7 @@ impl<W: World> Shell<W> {
         Ok(())
     }
 
-    /// Whether this client may stay.
-    fn welcome(&mut self, socket: u32, from: Option<SocketAddr>) -> bool
+    fn welcome(&mut self, socket: u32, number: u64)
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
         }
@@ -197,18 +199,12 @@ impl<W: World> Shell<W> {
             specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
         }
     {
-        let Some(from) = from else {
-            return false;
-        };
-        let Answer::Opens(number) = self.hub.note(Event::Connected(self.hub.now(), from.ip())) else {
-            return false;
-        };
         if self.prepare(socket, number).is_err() {
-            self.hub.note(Event::Disconnected(number));
-            return false;
+            self.hub.hang_up(number);
+            self.hub.close(socket);
+            return;
         }
         self.clients.push(Client { number, socket, flags: IN });
-        true
     }
 
     fn prepare(&self, socket: u32, number: u64) -> Result<(), i32>
@@ -232,11 +228,11 @@ impl<W: World> Shell<W> {
         }
     {
         if flags & GONE != 0 {
-            self.hub.note(Event::Disconnected(number));
+            self.hub.hang_up(number);
             return;
         }
         // With a question left, there may be no room for more.
-        let is_heard = match self.hub.streams().iter().find(|it| it.number() == number) {
+        let is_heard = match self.hub.stream(number) {
             Some(it) => it.is_heard() && !it.has_question(),
             None => false,
         };
@@ -246,21 +242,7 @@ impl<W: World> Shell<W> {
         let Some(client) = self.clients.iter().find(|it| it.number == number) else {
             return;
         };
-        let piece = buffer.split_at_mut(PIECE).0;
-        match self.hub.read(client.socket, piece) {
-            Ok(0) => {
-                self.hub.note(Event::Ended(number));
-            }
-            Ok(count) => {
-                if let Some(data) = piece.get(..count) {
-                    self.hub.note(Event::Heard(number, data));
-                }
-            }
-            Err(EAGAIN | EINTR) => {}
-            Err(_) => {
-                self.hub.note(Event::Disconnected(number));
-            }
-        }
+        self.hub.listen(client.socket, buffer.split_at_mut(PIECE).0);
     }
 
     fn hear_server(&mut self, token: u64, buffer: &mut [u8; PACKET]) -> Result<(), i32>
@@ -273,15 +255,11 @@ impl<W: World> Shell<W> {
         }
     {
         // An earlier event may have closed it.
-        let Some(at) = self.place(token) else {
+        let Some(&Upstream { socket, is_tcp, .. }) = self.upstreams.iter().find(|it| it.token == token) else {
             return Ok(());
         };
-        let Some(upstream) = self.upstreams.get(at) else {
-            return Ok(());
-        };
-        let (socket, address) = (upstream.socket, upstream.address);
-        let is_open = if upstream.connection.is_some() {
-            self.hear_messages(token, address, at, buffer)?
+        let is_open = if is_tcp {
+            self.hear_messages(token, socket, buffer)?
         } else {
             self.hear_packets(token, socket, buffer)?
         };
@@ -318,14 +296,8 @@ impl<W: World> Shell<W> {
         Ok(true)
     }
 
-    /// The same over TCP, for the upstream at this place.
-    fn hear_messages(
-        &mut self,
-        token: u64,
-        address: Address,
-        at: usize,
-        buffer: &mut [u8; PACKET],
-    ) -> Result<bool, i32>
+    /// The same over TCP, where the query has to go out first.
+    fn hear_messages(&mut self, token: u64, socket: u32, buffer: &mut [u8; PACKET]) -> Result<bool, i32>
         requires moments { (now : ℕ) → W-World.happens now }
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
@@ -334,20 +306,26 @@ impl<W: World> Shell<W> {
             specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
         }
     {
-        let Some(upstream) = self.upstreams.get_mut(at) else {
-            return Ok(true);
+        if !self.hub.is_sent(socket) {
+            return Ok(match self.hub.write(socket) {
+                Ok(()) => {
+                    !self.hub.is_sent(socket) || self.hub.watch(self.poll, socket, IN, UPSTREAM | token, false).is_ok()
+                }
+                Err(EAGAIN | EINTR) => true,
+                Err(_) => false,
+            });
+        }
+        let is_open = match self.hub.read(socket, buffer) {
+            Ok(is_open) => is_open,
+            Err(EAGAIN | EINTR) => true,
+            Err(_) => false,
         };
-        let socket = upstream.socket;
-        let Some(connection) = &mut upstream.connection else {
-            return Ok(true);
-        };
-        let (is_open, packets) = connection.work(&self.hub, self.poll, socket, UPSTREAM | token, buffer);
-        'messages: for packet in packets {
+        'messages: while self.hub.pass_message(socket)? {
+            self.perform()?;
+            // One reply may have been enough.
             if self.place(token).is_none() {
                 return Ok(true);
             }
-            self.hub.pass_message(token, address, &packet)?;
-            self.perform()?;
         }
         Ok(is_open)
     }
@@ -432,8 +410,8 @@ impl<W: World> Shell<W> {
         let socket = if tcp { self.hub.open_stream(is_four)? } else { self.hub.open_datagrams(is_four)? };
         let sent = if tcp { self.dial(socket, token) } else { self.ask(socket, token, is_four) };
         match sent {
-            Ok(connection) => {
-                self.upstreams.push(Upstream { token, socket, address, connection });
+            Ok(()) => {
+                self.upstreams.push(Upstream { token, socket, is_tcp: tcp });
                 Ok(())
             }
             Err(error) => {
@@ -444,7 +422,7 @@ impl<W: World> Shell<W> {
     }
 
     /// Epoll has to know the socket first. If it refuses, the query wasn't sent, and counts as failed.
-    fn ask(&mut self, socket: u32, token: u64, is_four: bool) -> Result<Option<Connection>, i32>
+    fn ask(&mut self, socket: u32, token: u64, is_four: bool) -> Result<(), i32>
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
         }
@@ -455,11 +433,10 @@ impl<W: World> Shell<W> {
         'trying: while !self.hub.take_port(socket, is_four)? {}
         self.hub.join(socket)?;
         self.hub.watch(self.poll, socket, IN, UPSTREAM | token, true)?;
-        self.hub.ask(socket)?;
-        Ok(None)
+        self.hub.ask(socket)
     }
 
-    fn dial(&mut self, socket: u32, token: u64) -> Result<Option<Connection>, i32>
+    fn dial(&mut self, socket: u32, token: u64) -> Result<(), i32>
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
         }
@@ -468,12 +445,11 @@ impl<W: World> Shell<W> {
         }
     {
         self.hub.watch(self.poll, socket, OUT, UPSTREAM | token, true)?;
-        let packet = self.hub.dial(socket)?;
-        Ok(Some(Connection::new(&packet)))
+        self.hub.dial(socket)
     }
 
-    /// Writes what waits for clients, and closes the sockets of connections that are gone. Returns whether a client took
-    /// something, because then it may ask more.
+    /// Writes what waits for clients, and closes the sockets of connections that are gone. Returns whether a client
+    /// took something, because then it may ask more.
     fn settle(&mut self) -> bool
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
@@ -514,23 +490,20 @@ impl<W: World> Shell<W> {
     {
         let number = client.number;
         let mut has_moved = false;
-        let Some(stream) = self.hub.streams().iter().find(|it| it.number() == number) else {
+        let Some(stream) = self.hub.stream(number) else {
             return Err(EBADF);
         };
         if !stream.waiting().is_empty() {
-            match self.hub.write(client.socket, stream.waiting()) {
-                Ok(count) => {
-                    self.hub.note(Event::Took(self.hub.now(), number, count));
-                    has_moved = true;
-                }
+            match self.hub.offer(client.socket) {
+                Ok(()) => has_moved = true,
                 Err(EAGAIN | EINTR) => {}
                 Err(error) => {
-                    self.hub.note(Event::Disconnected(number));
+                    self.hub.hang_up(number);
                     return Err(error);
                 }
             }
         }
-        let Some(stream) = self.hub.streams().iter().find(|it| it.number() == number) else {
+        let Some(stream) = self.hub.stream(number) else {
             return Err(EBADF);
         };
         let hears = if stream.is_heard() { IN } else { 0 };
@@ -539,7 +512,7 @@ impl<W: World> Shell<W> {
         if flags != client.flags {
             client.flags = flags;
             if let Err(error) = self.hub.watch(self.poll, client.socket, flags, CLIENT | number, false) {
-                self.hub.note(Event::Disconnected(number));
+                self.hub.hang_up(number);
                 return Err(error);
             }
         }

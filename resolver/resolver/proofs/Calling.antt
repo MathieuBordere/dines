@@ -54,8 +54,8 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       record {
         text = it.text; is_whole = it.is_whole; heard = next; history = it.history;
         story = subst (λ s. Story W settings Happens size path config now it.history (state W s)
-            (ledger_of W after it.text it.is_whole next)) (sym server)
-          (subst (Story W settings Happens size path config now it.history (state W before.server)) same
+            (ledger_of W after it.text it.is_whole next) none) (sym server)
+          (subst (λ l. Story W settings Happens size path config now it.history (state W before.server) l none) same
               (carry it.story all));
       }
 
@@ -80,7 +80,8 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       → Tells W settings Happens size before first now
   trying before call is_next allowed path config hub =
       let (ledger, one) = allowed hub.text hub.is_whole hub.heard path config.listen in
-      record { history = hub.history; now = _; ledger = ledger; story = carry hub.story (one_more call is_next one) }
+      record { history = hub.history; now = _; ledger = ledger; given = none;
+          story = carry hub.story (one_more call is_next one) }
 
   -- ---- Descriptors and clocks
 
@@ -88,12 +89,13 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       → Turns (uses_of before.table) first (uses_of table) now
       → Keeps W settings Happens size before first (record before { table = table }) now
   turned before table turns = by_steps before (record before { table = table }) refl
-      (λ text is_whole heard path listen. (heard, _, turns _ refl path listen, refl))
+      (λ text is_whole heard path listen. (heard, _, turns _ refl refl path listen, refl))
 
   pub turning : (before : Hub W) {first now : List Exchange} → Turning (uses_of before.table) first now
       → Tells W settings Happens size before first now
   turning before (after, turns) path config hub =
-      record { history = hub.history; now = _; ledger = _; story = carry hub.story (turns _ refl path config.listen) }
+      record { history = hub.history; now = _; ledger = _; given = none;
+          story = carry hub.story (turns _ refl refl path config.listen) }
 
   pub shows_time : (before : Hub W) (shown time : ℕ) {first now : List Exchange} → ShowsTime shown first now
       → later (some before.now) shown ≡ some time
@@ -115,14 +117,14 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
           → middle ++ [ call ] ≡ now
       → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
       → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
-      → IsAnywhere (1024 + random % 64512) to → (told : Told W settings Happens size path config before first)
+      → IsAnywhere (1024 + random % 64512) to → (told : Told W settings Happens size path config before none first)
       → Story W settings Happens size path config now told.history (state W before.server)
         (record (ledger_of W before told.text told.is_whole told.heard) {
           uses = put number (some (cond (is_success call.result) Bound (Datagram (refused + 1))))
               (uses_of before.table);
-        })
+        }) none
   port_story before number refused random place to {path} {config} call drawn is_next is uses there anywhere told =
-      subst (λ calls. Story W settings Happens size path config calls told.history (state W before.server) _)
+      subst (λ calls. Story W settings Happens size path config calls told.history (state W before.server) _ none)
         (ap (◌++ [ call ]) drawn.is_next ∙ is_next)
         (does call (does drawn.call (carry told.story (drawn.before _ path config.listen))
             (draws random drawn.is_draw refl))
@@ -135,7 +137,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       → IsAnywhere (1024 + random % 64512) to → Tells W settings Happens size before first now
   trying_port before number refused random place to call drawn is_next is uses there anywhere path config told =
       record {
-        history = told.history; now = _; ledger = _;
+        history = told.history; now = _; ledger = _; given = none;
         story = port_story before number refused random place to call drawn is_next is uses there anywhere told;
       }
 
@@ -152,7 +154,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       record {
         text = told.text; is_whole = told.is_whole; heard = told.heard; history = told.history;
         story = subst (λ u. Story W settings Happens size path config now told.history (state W before.server)
-            (record (ledger_of W before told.text told.is_whole told.heard) { uses = u }))
+            (record (ledger_of W before told.text told.is_whole told.heard) { uses = u }) none)
           (ap (λ w. put number (some w) (uses_of before.table)) (sym now_is) ∙ sym after)
           (port_story before number refused random place to call drawn is_next is uses there anywhere told);
       }
@@ -204,7 +206,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       (is_next : first ++ [ call ] ≡ now)
       (is : call.request ≡ request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ])
       (uses : uses_of before.table number ≡ some (Asked token address)) (path : List ℕ) (config : Config)
-      (told : Told W settings Happens size path config before first)
+      (told : Told W settings Happens size path config before none first)
       → (got_some before number token address call is_next is uses path config told).heard
         ≡ heard_from number token address call call.result
   unfolding got_some by_call by_steps

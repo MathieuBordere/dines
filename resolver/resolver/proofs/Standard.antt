@@ -8,18 +8,24 @@ from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.config.types use collected-Config as Config
 from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.resolver.specs use
-    Allowed, Exchange, Ledger, Place, Starting, Story, Uses, accepts, asks, binds_any, binds_desk, binds_door, closes,
+    Allowed, Brings, Exchange, Given, Ledger, a_guest, a_message, a_piece, a_share, an_end, brings, listens, offers,
+    picks, welcomed, Place, Starting, Story, Uses, accepts, asks, binds_any, binds_desk, binds_door, closes,
     dials, does, draws, draws_nothing, gets, goes, hears, is_quietly, is_started, is_success, joins, looks, opened,
     opens, opens_datagram, opens_poll, opens_settings, opens_stream, put, reads, reads_calendar, reads_clock,
     reads_no_clock, reads_settings, replies, reports, says, stays, takes_port, then, waits, writes
+from Rattle.resolver.crate.proofs.Guests use IsGuest, story_guest
 use Rattle.resolver.types as types
 from Rattle.resolver.types use table-Use as Use
-from Rattle.serve.specs.Runs use History
+from Rattle.serve.specs.Frames use framed
+from Rattle.serve.specs.Runs use
+    Happening, History, arrived, broke, came, checked, connected, other as something_else, read, rested, took, woke,
+        wrote
 from Rattle.serve.specs.States use State
+from Rattle.serve.specs.Streams use Stream as Connection
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
-from std.List use List
+from std.List use List, []
 from std.Option use Option, none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -44,7 +50,9 @@ mod _ {number : ℕ} where
   new_one (pos other) what uses stays_ = go (ltb other 4096) (uses other) refl
     where
       go : (test : Bool) (was : Option Use) → uses other ≡ was
-          → cond test (elim was [ some _ ↦ uses | none ↦ put other (some what) uses ]) uses number ≡ some types.Standard
+          → Stays (elim (cond test (elim was as (λ _. Option ℕ) [ some _ ↦ none | none ↦ some other ]) none) as
+          (λ _. Uses)
+              [ some free ↦ put free (some what) uses | none ↦ uses ])
       go false _ _ = stays_
       go true (some _) _ = stays_
       go true none is = other_put uses other (some what) none is (λ never. cc only never) stays_
@@ -56,9 +64,9 @@ mod _ {number : ℕ} where
     allowed_keeps {before} {one} (opens_settings _ _) stays_ = new_one one.result types.Settings before.uses stays_
     allowed_keeps (reads_settings _ _ _ _ _) stays_ = stays_
     allowed_keeps {before} {one} (opens_poll _) stays_ = new_one one.result types.Poll before.uses stays_
-    allowed_keeps {before} {one} (opens_datagram _ _) stays_ = new_one one.result (types.Datagram 0) before.uses stays_
-    allowed_keeps {before} {one} (opens_stream _ _) stays_ = new_one one.result types.Stream before.uses stays_
-    allowed_keeps {before} {one} (accepts _ _ _ _) stays_ = new_one one.result types.Guest before.uses stays_
+    allowed_keeps {before} {one} (opens_datagram _ _ _) stays_ =
+        new_one one.result (types.Datagram 0) before.uses stays_
+    allowed_keeps {before} {one} (opens_stream _ _ _) stays_ = new_one one.result types.Stream before.uses stays_
     allowed_keeps {before} (closes other _) stays_ = go (ltb other 3) refl
       where
         go : (test : Bool) → ltb other 3 ≡ test → Stays (cond test before.uses (put other none before.uses))
@@ -94,15 +102,17 @@ mod _ {number : ℕ} where
         go true = other_put before.uses other _ _ is (λ never. cc only never) stays_
         go false = stays_
     allowed_keeps (gets _ _ _ _ _) stays_ = stays_
-    allowed_keeps {before} {one} (dials other _ _ others _ is _ _ _) stays_ = go (is_started one.result)
+    allowed_keeps {before} {one} (dials other _ query others _ is _ _ _) stays_ = go (is_started one.result)
       where
         go : (test : Bool)
-            → Stays (cond test (record before
-            { uses = put other (some types.Line) before.uses; unsent = others }) before).uses
+            → Stays (cond test (record before {
+              uses = put other (some (types.Line query.token query.address)) before.uses; unsent = others;
+              talks = put other (record { waiting = framed query.packet; heard = [] }) before.talks;
+            }) before).uses
         go true = other_put before.uses other _ _ is (λ never. cc only never) stays_
         go false = stays_
-    allowed_keeps (reads _ _ _ _) stays_ = stays_
-    allowed_keeps (writes _ _ _ _) stays_ = stays_
+    allowed_keeps (reads _ _ _ _ _ _ _) stays_ = stays_
+    allowed_keeps (writes _ _ _ _ _) stays_ = stays_
     allowed_keeps (reports _ _ _ _) stays_ = stays_
     allowed_keeps (says _ _ _) stays_ = stays_
 
@@ -112,10 +122,41 @@ mod _ {number : ℕ} where
         let is_small : ltb number 3 ≡ true = grind only small in ap (λ b. cond b (some types.Standard) none) is_small
     starting_keeps (then _ earlier allowed) = allowed_keeps allowed (starting_keeps earlier)
 
+    brought_keeps : {connections : List Connection} {before : Ledger} {one : Exchange} {after : Ledger}
+        {given : Option Given} → Brings connections before one after given → Stays before.uses → Stays after.uses
+    brought_keeps {before} {one} (accepts _ _ _ _) stays_ = new_one one.result types.Guest before.uses stays_
+    brought_keeps (listens _ _ _ _ _ _) stays_ = stays_
+    brought_keeps {before} (offers other _ _ _ _ is _) stays_ =
+        other_put before.uses other _ _ is (λ never. cc only never) stays_
+
+    welcome_keeps : (given : Option Given) (what : Happening) (uses : Uses) → IsGuest given uses → Stays uses
+        → Stays (welcomed given what uses)
+    welcome_keeps none _ _ _ stays_ = stays_
+    welcome_keeps (some (a_piece _ _)) _ _ _ stays_ = stays_
+    welcome_keeps (some (an_end _)) _ _ _ stays_ = stays_
+    welcome_keeps (some (a_share _ _)) _ _ _ stays_ = stays_
+    welcome_keeps (some (a_message _ _)) _ _ _ stays_ = stays_
+    welcome_keeps (some (a_guest other _)) (connected _ _ _) uses is stays_ =
+        other_put uses other _ _ is (λ never. cc only never) stays_
+    welcome_keeps (some (a_guest _ _)) (came _ _ _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (arrived _ _ _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (broke _ _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (took _ _ _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (checked _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (woke _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (read _ _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (wrote _ _ _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) (rested _) _ _ stays_ = stays_
+    welcome_keeps (some (a_guest _ _)) something_else _ _ stays_ = stays_
+
     pub stays_standard : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} {path : List ℕ}
         {config : Config} {calls : List Exchange} {history : History} {now : State W} {ledger : Ledger}
-        → Story W settings Happens size path config calls history now ledger → Stays ledger.uses
-    stays_standard (opens begun _ _ _ _ _ _ _ _ _ _) = starting_keeps begun
+        {given : Option Given} → Story W settings Happens size path config calls history now ledger given
+        → Stays ledger.uses
+    stays_standard (opens begun _ _ _ _ _ _ _ _ _ _ _) = starting_keeps begun
+    stays_standard (brings _ earlier it) = brought_keeps it (stays_standard earlier)
     stays_standard (does _ earlier allowed) = allowed_keeps allowed (stays_standard earlier)
     stays_standard (waits _ _ _ _ earlier _ _) = stays_standard earlier
-    stays_standard (goes _ _ earlier _ _ _) = stays_standard earlier
+    stays_standard (picks _ _ _ _ _ earlier _ _) = stays_standard earlier
+    stays_standard (goes {ledger} {given} {seen} _ _ earlier _ _ _ _) =
+        welcome_keeps given seen.what ledger.uses (story_guest earlier) (stays_standard earlier)

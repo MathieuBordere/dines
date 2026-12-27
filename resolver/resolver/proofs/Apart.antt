@@ -1,0 +1,335 @@
+-- In every story, no two sockets are for the same connection.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Apart ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.config.types use collected-Config as Config
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolver.specs use
+    Allowed, Brings, Exchange, Given, Ledger, Place, Starting, Story, Uses, a_guest, a_message, a_piece, a_share,
+    accepts, an_end, asks, binds_any, binds_desk, binds_door, brings, closes, dials, does, draws, draws_nothing, gets,
+    goes, hears, is_quietly, is_started, is_success, joins, listens, looks, offers, opened, opens, opens_datagram,
+    opens_poll, opens_settings, opens_stream, picks, put, reads, reads_calendar, reads_clock, reads_no_clock,
+    reads_settings, replies, reports, says, stays, takes_port, then, waits, welcomed, writes
+use Rattle.resolver.types as types
+from Rattle.resolver.types use Client, table-Use as Use
+from Rattle.serve.specs.Frames use framed
+from Rattle.serve.specs.Runs use Happening, History, Seen, Step, connected
+from Rattle.serve.specs.States use State
+from Rattle.serve.specs.Streams use Stream as Connection
+from Rattle.serve.types use
+    Arrived, Broken, Connected, Disconnected, Do, Ended, Heard, Next, Nothing, Opened, Packet, Sweep, Took,
+    server-Event as Event, server-Outcome as Outcome
+from Rattle.std.specs.System.Io use count_of
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `next` is the number of the next connection.
+pub record AreApart (uses : Uses) (next : ℕ) : Type 0 where
+  pub old : (number connection left : ℕ) → uses number ≡ some (Client connection left) → connection < next
+  pub one : (first second connection left other : ℕ) → uses first ≡ some (Client connection left)
+      → uses second ≡ some (Client connection other) → first ≡ second
+
+-- Each socket of a connection was one of the same connection before.
+abbrev NoneNew : (before after : Uses) → Type 0
+NoneNew before after =
+    (number connection left : ℕ) → after number ≡ some (Client connection left)
+    → (other : ℕ) × (before number ≡ some (Client connection other))
+
+still_apart : {before after : Uses} {next : ℕ} → NoneNew before after → AreApart before next → AreApart after next
+still_apart none_new apart = record {
+    old = λ number connection left is. let (other, was) = none_new number connection left is in
+      apart.old number connection other was;
+    one = λ first second connection left other is this.
+      let (one, was) = none_new first connection left is in
+      let (two, had) = none_new second connection other this in
+      apart.one first second connection one two was had;
+  }
+
+same : {uses : Uses} → NoneNew uses uses
+same _ _ left is = (left, is)
+
+abbrev IsNoClient : Option Use → Type 0
+IsNoClient what = (connection left : ℕ) → what ≡ some (Client connection left) → ⊥
+
+put_none : (uses : Uses) (number : ℕ) (what : Option Use) → IsNoClient what → NoneNew uses (put number what uses)
+put_none uses number what never other connection left = either (eqb other number)
+  where
+    either : (test : Bool) → cond test what (uses other) ≡ some (Client connection left)
+        → (was : ℕ) × (uses other ≡ some (Client connection was))
+    either true is = absurd (never connection left is)
+    either false is = (left, is)
+
+if_worked : (test : Bool) {before one two : Uses} → NoneNew before one → NoneNew before two
+    → NoneNew before (cond test one two)
+if_worked true one _ = one
+if_worked false _ two = two
+
+open_none : (result : ℤ) (what : Use) (uses : Uses) → IsNoClient (some what) → NoneNew uses (opened result what uses)
+open_none (negsuc _) _ _ _ = same
+open_none (pos number) what uses never = go (ltb number 4096) (uses number)
+  where
+    go : (test : Bool) (was : Option Use)
+        → NoneNew uses (elim (cond test (elim was as (λ _. Option ℕ) [ some _ ↦ none | none ↦ some number ]) none)
+          as (λ _. Uses) [ some free ↦ put free (some what) uses | none ↦ uses ])
+    go false _ = same
+    go true (some _) = same
+    go true none = put_none uses number (some what) never
+
+allowed_none : {path : List ℕ} {listen : Place} {before : Ledger} {one : Exchange} {after : Ledger}
+    → Allowed path listen before one after → NoneNew before.uses after.uses
+allowed_none (is_quietly _) = same
+allowed_none {before} {one} (opens_settings _ _) =
+    open_none one.result types.Settings before.uses (λ _ _ never. cc only never)
+allowed_none (reads_settings _ _ _ _ _) = same
+allowed_none {before} {one} (opens_poll _) = open_none one.result types.Poll before.uses (λ _ _ never. cc only never)
+allowed_none {before} {one} (opens_datagram _ _ _) =
+    open_none one.result (types.Datagram 0) before.uses (λ _ _ never. cc only never)
+allowed_none {before} {one} (opens_stream _ _ _) =
+    open_none one.result types.Stream before.uses (λ _ _ never. cc only never)
+allowed_none {before} (closes number _) =
+    if_worked (ltb number 3) same (put_none before.uses number none (λ _ _ never. cc only never))
+allowed_none (reads_clock _ _) = same
+allowed_none (reads_calendar _ _) = same
+allowed_none (reads_no_clock _ _ _) = same
+allowed_none (draws _ _ _) = same
+allowed_none (draws_nothing _ _) = same
+allowed_none (looks _ _ _) = same
+allowed_none {before} {one} (binds_desk number _ _ _ _) =
+    if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
+allowed_none {before} {one} (binds_door number _ _ _ _) =
+    if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
+allowed_none (hears _ _ _ _) = same
+allowed_none (replies _ _ _ _ _ _ _ _) = same
+allowed_none {before} {one} (takes_port number refused _ _ _ _ _ _ _ _) =
+    put_none before.uses number _ (go (is_success one.result))
+  where
+    go : (test : Bool) → IsNoClient (some (cond test types.Bound (types.Datagram (refused + 1))))
+    go true _ _ never = cc only never
+    go false _ _ never = cc only never
+allowed_none {before} {one} (binds_any number _ _ _ _ _ _ _ _) =
+    if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
+allowed_none {before} {one} (joins number _ _ _ _ _ _ _ _) =
+    if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
+allowed_none {before} {one} (asks number _ query others _ _ _ _) = go (is_success one.result)
+  where
+    new : Uses
+    new = put number (some (types.Asked query.token query.address)) before.uses
+    go : (test : Bool) → NoneNew before.uses (cond test (record before { uses = new; unsent = others }) before).uses
+    go true = put_none before.uses number _ (λ _ _ never. cc only never)
+    go false = same
+allowed_none (gets _ _ _ _ _) = same
+allowed_none {before} {one} (dials number _ query others _ _ _ _ _) = go (is_started one.result)
+  where
+    go : (test : Bool)
+        → NoneNew before.uses (cond test (record before {
+          uses = put number (some (types.Line query.token query.address)) before.uses; unsent = others;
+          talks = put number (record { waiting = framed query.packet; heard = [] }) before.talks;
+        }) before).uses
+    go true = put_none before.uses number _ (λ _ _ never. cc only never)
+    go false = same
+allowed_none (reads _ _ _ _ _ _ _) = same
+allowed_none (writes _ _ _ _ _) = same
+allowed_none (reports _ _ _ _) = same
+allowed_none (says _ _ _) = same
+
+brought_none : {connections : List Connection} {before : Ledger} {one : Exchange} {after : Ledger}
+    {given : Option Given} → Brings connections before one after given → NoneNew before.uses after.uses
+brought_none {before} {one} (accepts _ _ _ _) =
+    open_none one.result types.Guest before.uses (λ _ _ never. cc only never)
+brought_none (listens _ _ _ _ _ _) = same
+brought_none {before} {one} (offers number left _ it _ was _) = keeps
+  where
+    either : (other connection now : ℕ) (test : Bool) → eqb other number ≡ test
+        → cond test (some (Client it.number (length it.waiting - count_of one))) (before.uses other) ≡ some
+        (Client connection now)
+        → (had : ℕ) × (before.uses other ≡ some (Client connection had))
+    either other connection _ true this is =
+        let itself : other ≡ number = grind only this in
+        let same_one : it.number ≡ connection = cc only is in
+        (left, ap before.uses itself ∙ was ∙ ap (λ n. some (Client n left)) same_one)
+    either _ _ now false _ is = (now, is)
+    keeps : NoneNew before.uses (put number (some (Client it.number (length it.waiting - count_of one))) before.uses)
+    keeps other connection now = either other connection now (eqb other number) refl
+
+-- ---- At the start there are no connections
+
+abbrev NoClients : Uses → Type 0
+NoClients uses = (number : ℕ) → IsNoClient (uses number)
+
+no_clients : {path : List ℕ} {listen : Place} {calls : List Exchange} {ledger : Ledger}
+    → Starting path listen calls ledger → NoClients ledger.uses
+no_clients stays number = either (ltb number 3)
+  where
+    either : (test : Bool) → IsNoClient (cond test (some types.Standard) none)
+    either true _ _ never = cc only never
+    either false _ _ never = cc only never
+no_clients (then _ earlier allowed) number = λ connection left is.
+    let (other, was) = allowed_none allowed number connection left is in
+    no_clients earlier number connection other was
+
+abbrev IsNoOpening : Happening → Type 0
+IsNoOpening (connected _ _ _) = ⊥
+IsNoOpening _ = Unit
+
+unmoved : (given : Option Given) (what : Happening) (uses : Uses) → IsNoOpening what → welcomed given what uses ≡ uses
+unmoved none _ _ _ = refl
+unmoved (some (a_piece _ _)) _ _ _ = refl
+unmoved (some (an_end _)) _ _ _ = refl
+unmoved (some (a_share _ _)) _ _ _ = refl
+unmoved (some (a_message _ _)) _ _ _ = refl
+unmoved (some (a_guest _ _)) (connected _ _ _) _ never = absurd never
+unmoved (some (a_guest _ _)) (Happening.came _ _ _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.read _ _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.wrote _ _ _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.took _ _ _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.checked _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.woke _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.arrived _ _ _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.broke _ _) _ _ = refl
+unmoved (some (a_guest _ _)) (Happening.rested _) _ _ = refl
+unmoved (some (a_guest _ _)) Happening.other _ _ = refl
+
+-- A new connection gets a new number, whichever socket it has.
+welcome_apart : (uses : Uses) (next number : ℕ) → AreApart uses next
+    → AreApart (put number (some (Client next 0)) uses) (next + 1)
+welcome_apart uses next number apart = record { old = older; one = only_one }
+  where
+    now : Uses
+    now = put number (some (Client next 0)) uses
+
+    -- It is the new one, or it was there.
+    which : (other connection left : ℕ) → now other ≡ some (Client connection left)
+        → ((other ≡ number) × (connection ≡ next)) ⊎ (uses other ≡ some (Client connection left))
+    which other connection left = either (eqb other number) refl
+      where
+        either : (test : Bool) → eqb other number ≡ test
+            → cond test (some (Client next 0)) (uses other) ≡ some (Client connection left)
+            → ((other ≡ number) × (connection ≡ next)) ⊎ (uses other ≡ some (Client connection left))
+        either true this is = inl (grind only this, cc only is)
+        either false _ is = inr is
+
+    older : (other connection left : ℕ) → now other ≡ some (Client connection left) → connection < next + 1
+    older other connection left is = elim (which other connection left is) [
+        | inl new ↦ omega (new.1)
+        | inr was ↦ let below = apart.old other connection left was in omega below
+      ]
+
+    only_one : (first second connection left other : ℕ) → now first ≡ some (Client connection left)
+        → now second ≡ some (Client connection other) → first ≡ second
+    only_one first second connection left other is this =
+        elim (which first connection left is) [
+          | inl new ↦ elim (which second connection other this) [
+            | inl too ↦ new.0 ∙ sym too.0
+            | inr was ↦ let below = apart.old second connection other was in absurd (omega (below, new.1))
+          ]
+          | inr had ↦ elim (which second connection other this) [
+            | inl new ↦ let below = apart.old first connection left had in absurd (omega (below, new.1))
+            | inr was ↦ apart.one first second connection left other had was
+          ]
+        ]
+
+-- ---- Events
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
+  -- Only a new connection uses up a number.
+  abbrev Numbers : (before after : State W) → Happening → Type 0
+  Numbers before after what =
+      ((now : ℕ) × (from : ℕ ⊎ ℕ) × (what ≡ connected now before.next from) × (after.next ≡ before.next + 1))
+      ⊎ ((after.next ≡ before.next) × IsNoOpening what)
+
+  numbers : {before after : State W} (event : Event) (outcome : Outcome) {seen : Seen}
+      → Step W settings Happens before after event outcome seen → Numbers before after seen.what
+  numbers (Packet _ _ _) (Do _) (is, how) = inr (elim how [
+      | inl nothing ↦ ap (λ s. s.next) nothing.1
+      | inr works ↦ works.1.1
+    ], subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Connected now from) (Opened number) (is, _, _, _, same, _, next, _) =
+      inl (now, from, ap (λ s. s.what) is ∙ ap (λ n. connected now n from) same, next ∙ ap (λ n. n + 1) same)
+  numbers (Connected _ _) Nothing (is, stood) =
+      inr (ap (λ s. s.next) stood, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Heard _ _) Nothing (is, keeps, _) = inr (keeps.2, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Ended _) Nothing (is, keeps, _) = inr (keeps.2, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Disconnected _) Nothing (is, keeps, _) = inr (keeps.2, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Took _ _ _) Nothing (_, is, _, keeps, _) = inr (keeps.2, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Arrived _ _ _) (Do _) (is, works, _) = inr (works.1, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Broken _ _) (Do _) (is, works) = inr (works.1, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Next _) (Do _) wakes = elim wakes [
+      | inl check ↦ inr (check.2.1, subst (λ s. IsNoOpening s.what) (sym check.0) tt)
+      | inr (inl due) ↦ inr (due.1.1, subst (λ s. IsNoOpening s.what) (sym due.0) tt)
+      | inr (inr (inl (_, _, is, (_, _, _, _, _, works)))) ↦
+        inr (works.1, subst (λ s. IsNoOpening s.what) (sym is) tt)
+      | inr (inr (inr (_, is, (_, _, _, _, _, (stood, _, _))))) ↦
+        inr (ap (λ s. s.next) stood, subst (λ s. IsNoOpening s.what) (sym is) tt)
+    ]
+  numbers (Next _) Nothing (is, stood, _, _) =
+      inr (ap (λ s. s.next) stood, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  numbers (Sweep _) Nothing (is, keeps, _) = inr (keeps.2, subst (λ s. IsNoOpening s.what) (sym is) tt)
+  -- `Step` allows no other answers.
+  numbers (Packet _ _ _) Nothing never = absurd never
+  numbers (Packet _ _ _) (Opened _) never = absurd never
+  numbers (Connected _ _) (Do _) never = absurd never
+  numbers (Heard _ _) (Opened _) never = absurd never
+  numbers (Heard _ _) (Do _) never = absurd never
+  numbers (Ended _) (Opened _) never = absurd never
+  numbers (Ended _) (Do _) never = absurd never
+  numbers (Disconnected _) (Opened _) never = absurd never
+  numbers (Disconnected _) (Do _) never = absurd never
+  numbers (Took _ _ _) (Opened _) never = absurd never
+  numbers (Took _ _ _) (Do _) never = absurd never
+  numbers (Arrived _ _ _) Nothing never = absurd never
+  numbers (Arrived _ _ _) (Opened _) never = absurd never
+  numbers (Broken _ _) Nothing never = absurd never
+  numbers (Broken _ _) (Opened _) never = absurd never
+  numbers (Next _) (Opened _) never = absurd never
+  numbers (Sweep _) (Opened _) never = absurd never
+  numbers (Sweep _) (Do _) never = absurd never
+
+  event_apart : {before after : State W} (given : Option Given) (what : Happening) (uses : Uses)
+      → Numbers before after what → AreApart uses before.next → AreApart (welcomed given what uses) after.next
+  event_apart {before} {after} given what uses (inr (next, no_opening)) apart =
+      subst (AreApart (welcomed given what uses)) (sym next)
+        (subst (λ u. AreApart u before.next) (sym (unmoved given what uses no_opening)) apart)
+  event_apart {before} {after} given what uses (inl (now, from, is, next)) apart =
+      subst (AreApart (welcomed given what uses)) (sym next)
+        (subst (λ w. AreApart (welcomed given w uses) (before.next + 1)) (sym is) (new given))
+    where
+      grown : AreApart uses (before.next + 1)
+      grown = record {
+          old = λ number connection left has. let below = apart.old number connection left has in omega below;
+          one = apart.one;
+        }
+
+      new : (given : Option Given) → AreApart (welcomed given (connected now before.next from) uses) (before.next + 1)
+      new (some (a_guest number _)) = welcome_apart uses before.next number apart
+      new none = grown
+      new (some (a_piece _ _)) = grown
+      new (some (an_end _)) = grown
+      new (some (a_share _ _)) = grown
+      new (some (a_message _ _)) = grown
+
+  -- ---- The whole story
+
+  pub apart : {size : ℕ} {path : List ℕ} {config : Config} {calls : List Exchange} {history : History} {now : State W}
+      {ledger : Ledger} {given : Option Given}
+          → Story W settings Happens size path config calls history now ledger given
+      → AreApart ledger.uses now.next
+  apart (opens start _ _ _ _ _ _ _ _ _ _ _) =
+      let never = no_clients start in record {
+        old = λ number connection left is. absurd (never number connection left is);
+        one = λ first _ connection left _ is _. absurd (never first connection left is);
+      }
+  apart (does _ story allowed) = still_apart (allowed_none allowed) (apart story)
+  apart (brings _ story brought) = still_apart (brought_none brought) (apart story)
+  apart (waits _ _ _ _ story _ _) = apart story
+  apart (picks _ _ _ _ _ story _ _) = apart story
+  apart (goes {before} {after} {ledger} {given} {seen} event outcome story step _ _ _) =
+      event_apart {before = before} {after = after} given seen.what ledger.uses (numbers event outcome step)
+          (apart story)

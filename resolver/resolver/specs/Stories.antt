@@ -11,22 +11,28 @@ from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.lookup.specs.Questions use Question
 from Rattle.lookup.types use query-Query as Query, question-Moment as Moment
 from Rattle.resolver.specs.Ledgers use
-    Allowed, Came, Exchange, Ledger, Steps, at_first
+    Allowed, Brings, Came, Exchange, Given, Ledger, Steps, Uses, a_guest, a_message, a_piece, a_share, an_end, at_first,
+    put
 from Rattle.resolver.specs.Places use Place
-from Rattle.resolver.types use Asked
+from Rattle.resolver.types use Asked, Client, Line
+from Rattle.serve.specs.Frames use IsNext
 from Rattle.serve.specs.Promises use InOrder, Promise
+from Rattle.resolve.types use address-Address as Address
 from Rattle.serve.specs.Runs use
     Happening, History, IsNew, IsWithin, Seen, Step, arrived, broke, came, checked, connected, rested, took, woke, wrote
 from Rattle.serve.specs.States use State
+from Rattle.serve.specs.Streams use Stream
 from Rattle.serve.types use
-    Arrived, Broken, Next, Packet, server-Actions as Actions, server-Event as Event, server-Outcome as Outcome
+    Arrived, Broken, Connected, Ended, Heard, Next, Packet, Took, Whole, server-Actions as Actions,
+        server-Event as Event, server-Outcome as Outcome
 from Rattle.std.specs.System.Linux use request
+from Rattle.std.specs.System.NetRanges use ip_of
 from native.Bool use eqb
-from native.List use drop
+from native.List use drop, length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use Lift, ◌⊎◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- ---- An event
@@ -35,7 +41,7 @@ abbrev pub IsNow : Ledger → Moment → Type 0
 IsNow ledger moment =
     (ledger.now ≡ some moment.now) × (ledger.calendar ≡ some moment.calendar) × (ledger.drawn ≡ some moment.random)
 
--- When the server may get this event. Those of connections say nothing about TCP.
+-- When the server may get this event. For those of connections, `Needs` says the rest.
 abbrev pub Fits : Ledger → Happening → Type 0
 Fits ledger (came moment from packet) =
     IsNow ledger moment × (others : List Came) × (ledger.left ≡ record { from = from; packet = packet } ∷ others)
@@ -52,6 +58,26 @@ Fits ledger (connected now _ _) = ledger.now ≡ some now
 Fits ledger (wrote now _ _) = ledger.now ≡ some now
 Fits ledger (rested now) = ledger.now ≡ some now
 Fits _ _ = Unit
+
+-- Whether an event is what the last call gave. All others have to wait until the server got that.
+abbrev pub Needs : Option Given → Event → Type 0
+Needs (some (a_guest _ from)) (Connected _ address) = address ≡ ip_of from
+Needs (some (a_piece connection bytes)) (Heard number it) = (number ≡ connection) × (it.now ≡ bytes)
+Needs (some (an_end connection)) (Ended number) = number ≡ connection
+Needs (some (a_share connection count)) (Took _ number it) = (number ≡ connection) × (it ≡ count)
+Needs (some (a_message from packet)) (Arrived _ origin it) = (origin ≡ from) × (it.now ≡ packet)
+Needs (some _) _ = ⊥
+Needs none (Connected _ _) = ⊥
+Needs none (Heard _ _) = ⊥
+Needs none (Ended _) = ⊥
+Needs none (Took _ _ _) = ⊥
+Needs none (Arrived _ origin _) = origin.tcp ≡ false
+Needs none _ = Unit
+
+-- If the server takes a new connection, its descriptor belongs to that from then on.
+abbrev pub welcomed : Option Given → Happening → Uses → Uses
+welcomed (some (a_guest number _)) (connected _ connection _) uses = put number (some (Client connection 0)) uses
+welcomed _ _ uses = uses
 
 -- Whether an event has a random number, which can't be used again then.
 abbrev pub has_number : Event → Bool
@@ -74,9 +100,10 @@ abbrev pub without_broken : Happening → List Query → List Query
 without_broken (broke _ token) unsent = without token unsent
 without_broken _ unsent = unsent
 
-abbrev pub after_event : Ledger → Event → Happening → Actions → Ledger
-after_event ledger event what actions = record ledger {
-    left = without_first what ledger.left; owed = ledger.owed ++ actions.datagrams;
+abbrev pub after_event : Ledger → Option Given → Event → Happening → Actions → Ledger
+after_event ledger given event what actions = record ledger {
+    uses = welcomed given what ledger.uses; left = without_first what ledger.left;
+        owed = ledger.owed ++ actions.datagrams;
     unsent = without_broken what ledger.unsent ++ actions.queries; unsaid = ledger.unsaid ++ actions.reports;
     heard = none; drawn = cond (has_number event) none ledger.drawn;
   }
@@ -93,6 +120,12 @@ IsReadFrom text config = (entries : List Entry) × AreRead (lines text) entries 
 
 -- ---- The whole story
 
+-- What is left for each client was offered to Linux after the last reply was added, and Linux didn't take all of it.
+abbrev pub AreOffered : Uses → List Stream → Type 0
+AreOffered uses streams =
+    (at : ℕ) (it : Stream) → HasAt streams at it
+    → (it.waiting ≡ []) ⊎ ((number : ℕ) × (uses number ≡ some (Client it.number (length it.waiting))))
+
 mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ) (path : List ℕ) (config : Config) where
   -- `next` just had nothing left to do, nothing waits to go out or to come in, and no timer is due before the end.
   pub record MayWait (history : History) (now : State W) (ledger : Ledger) (milliseconds : ℕ) : Type 0 where
@@ -104,28 +137,45 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ)
     pub nothing_owed : ledger.owed ≡ []
     pub nothing_unsent : ledger.unsent ≡ []
     pub nothing_unsaid : ledger.unsaid ≡ []
+    pub offered : AreOffered ledger.uses now.streams
     pub short : milliseconds ≤ 1000
     pub in_time : (at : ℕ) (it : Question W) → HasAt now.office.questions at it → time + milliseconds ≤ it.timer
 
-  pub data Story : List Exchange → History → State W → Ledger → Type 0 where
+  -- The last index is what the last call gave, until the server gets it.
+  pub data Story : List Exchange → History → State W → Ledger → Option Given → Type 0 where
     opens : {before : List Exchange} {now : State W} {ledger : Ledger} → Starting path config.listen before ledger
         → (time day : ℕ) → ledger.now ≡ some time → ledger.calendar ≡ some day → ledger.is_whole ≡ true
+        → ledger.has_standard ≡ true
         → IsReadFrom ledger.text config → settings ≡ config.validation
         → size ≡ config.cache_bytes → IsNew config.allow config.reach now → IsWithin size now
-        → Story before [] now ledger
+        → Story before [] now ledger none
     does : {earlier : List Exchange} {history : History} {now : State W} {before after : Ledger} (one : Exchange)
-        → Story earlier history now before → Allowed path config.listen before one after
-        → Story (earlier ++ [ one ]) history now after
+        → Story earlier history now before none → Allowed path config.listen before one after
+        → Story (earlier ++ [ one ]) history now after none
+    brings : {earlier : List Exchange} {history : History} {now : State W} {before after : Ledger}
+        {given : Option Given}
+        (one : Exchange) → Story earlier history now before none → Brings now.streams before one after given
+        → Story (earlier ++ [ one ]) history now after given
     waits : {earlier : List Exchange} {history : History} {now : State W} {ledger : Ledger} (one : Exchange)
-        (number most milliseconds : ℕ) → Story earlier history now ledger
+        (number most milliseconds : ℕ) → Story earlier history now ledger none
         → one.request ≡ request "epoll_wait" [ number, most, milliseconds ] []
-        → MayWait history now ledger milliseconds → Story (earlier ++ [ one ]) history now ledger
-    goes : {earlier : List Exchange} {history : History} {before after : State W} {ledger : Ledger} {seen : Seen}
-        (event : Event) (outcome : Outcome) → Story earlier history before ledger
-        → Step W settings Happens before after event outcome seen → IsWithin size after → Fits ledger seen.what
+        → MayWait history now ledger milliseconds → Story (earlier ++ [ one ]) history now ledger none
+    -- The next whole message of a name server is taken from what came in over its connection.
+    picks : {earlier : List Exchange} {history : History} {now : State W} {ledger : Ledger} (number token : ℕ)
+        (address : Address) (packet rest : List ℕ) → Story earlier history now ledger none
+        → ledger.uses number ≡ some (Line token address)
+        → IsNext (ledger.talks number).heard rest 65535 (Whole packet)
+        → Story earlier history now
+            (record ledger { talks = put number (record (ledger.talks number) { heard = rest }) ledger.talks })
+            (some (a_message (record { token = token; address = address; port = 53; tcp = true }) packet))
+    goes : {earlier : List Exchange} {history : History} {before after : State W} {ledger : Ledger}
+        {given : Option Given}
+        {seen : Seen} (event : Event) (outcome : Outcome) → Story earlier history before ledger given
+        → Step W settings Happens before after event outcome seen → IsWithin size after → Needs given event
+        → Fits ledger seen.what
         → Story earlier
             (record { what = seen.what; actions = seen.actions; memory = after.office.memory } ∷ history) after
-            (after_event ledger event seen.what seen.actions)
+            (after_event ledger given event seen.what seen.actions) none
 
 -- ---- The claim
 
@@ -137,7 +187,8 @@ pub record Serving (path : List ℕ) (calls : List Exchange) : Type 1 where
   pub history : History
   pub now : State W
   pub ledger : Ledger
-  pub story : Story W config.validation Happens config.cache_bytes path config calls history now ledger
+  pub given : Option Given
+  pub story : Story W config.validation Happens config.cache_bytes path config calls history now ledger given
   pub promise : Promise W config.validation Happens config.allow config.reach config.cache_bytes history now
   pub time : ℕ
   pub is_now : ledger.now ≡ some time
@@ -147,6 +198,12 @@ abbrev pub path_in : (arguments : List (List ℕ)) → List ℕ
 path_in (_ ∷ path ∷ _) = path
 path_in _ = []
 
+abbrev pub IsNotServing : (path : List ℕ) → List Exchange → Type 1
+IsNotServing path calls = Lift {0, 1} ((listen : Place) × (ledger : Ledger) × Starting path listen calls ledger)
+
 abbrev pub Claim : (path : List ℕ) → List Exchange → Type 1
-Claim path calls =
-    Lift {0, 1} ((listen : Place) × (ledger : Ledger) × Starting path listen calls ledger) ⊎ Serving path calls
+Claim path calls = IsNotServing path calls ⊎ Serving path calls
+
+-- The same at the end, when the server has all that the calls gave.
+abbrev pub Finishes : (path : List ℕ) → List Exchange → Type 1
+Finishes path calls = IsNotServing path calls ⊎ ((it : Serving path calls) × (it.given ≡ none))

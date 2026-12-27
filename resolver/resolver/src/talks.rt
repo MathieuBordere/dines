@@ -1,0 +1,81 @@
+//! What goes over the connections to name servers: A9 and A10.
+
+use serve::{Frames, Next};
+
+/// Over TCP, the length has 2 bytes.
+pub const MOST_MESSAGE: usize = 65_535;
+
+/// One connection.
+#[derive(Drop)]
+pub struct Talk {
+    /// What the server didn't take yet of the query.
+    pub waiting: Vec<u8>,
+    /// What came in, without the messages that were passed on.
+    pub heard: Frames,
+}
+
+/// By descriptor. Those without a connection are silent.
+#[derive(Drop)]
+pub struct Talks {
+    talks: Vec<Talk>,
+}
+
+impl Talk {
+    pub fn new(waiting: Vec<u8>) -> Talk
+        ensures { result ≡ record { waiting = waiting; heard = [] } }
+    {
+        Talk { waiting, heard: Frames::new() }
+    }
+}
+
+impl Talks {
+    pub fn new() -> Talks
+        ensures { specs.talks_of result ≡ (λ _. specs.silent) }
+    {
+        Talks { talks: Vec::new() }
+    }
+
+    /// Leaves silence behind.
+    pub fn take(&mut self, number: u32) -> Talk
+        ensures talk { result ≡ specs.talks_of self.old number }
+        ensures rest { specs.talks_of self.new ≡ specs.put number specs.silent (specs.talks_of self.old) }
+    {
+        self.reach(number as usize);
+        std::mem::replace(&mut self.talks[number as usize], Talk::new(Vec::new()))
+    }
+
+    pub fn set(&mut self, number: u32, talk: Talk)
+        ensures { specs.talks_of self.new ≡ specs.put number talk (specs.talks_of self.old) }
+    {
+        self.reach(number as usize);
+        self.talks[number as usize] = talk;
+    }
+
+    /// Makes room for this one.
+    fn reach(&mut self, number: usize)
+        ensures room { number < length self.new.talks }
+        ensures same { (n : ℕ) → specs.talks_of self.new n ≡ specs.talks_of self.old n }
+    {
+        while self.talks.len() <= number {
+            self.talks.push(Talk::new(Vec::new()));
+        }
+    }
+
+    /// Whether a whole message is there.
+    pub fn is_ready(&self, number: u32) -> bool
+        ensures { result ≡ specs.is_ready (specs.talks_of self.now number).heard 65535 }
+    {
+        match self.talks.get(number as usize) {
+            Some(talk) => talk.heard.is_ready(MOST_MESSAGE),
+            None => false,
+        }
+    }
+
+    /// Whether the server took all of the query.
+    pub fn is_sent(&self, number: u32) -> bool {
+        match self.talks.get(number as usize) {
+            Some(talk) => talk.waiting.is_empty(),
+            None => true,
+        }
+    }
+}

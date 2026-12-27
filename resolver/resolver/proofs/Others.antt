@@ -11,9 +11,9 @@ from Rattle.resolver.crate.needs use
     system-roll-returns-in_8-goal, system-roll-returns-in_default-goal, system-subscribe-new-always-goal,
     system-subscribe-returns-goal
 from Rattle.resolver.crate.proofs.Filling use fills, front_of, second, third, whole
-from Rattle.resolver.crate.proofs.Stepping use once, both, nothing, quietly, still, still_then, turns
+from Rattle.resolver.crate.proofs.Stepping use once, both, in_turn, nothing, quietly, wanders
 from Rattle.resolver.specs use
-    Drawing, is_drawn, draws_nothing, Exchange, Fails, Leaves, Receives, Turning, Uses, closed, closes, filled,
+    Drawing, is_drawn, draws_nothing, Exchange, Fails, Leaves, Receives, Wanders, closes, filled,
     is_success, place_in
 from Rattle.std.specs.System.Linux use Appends, request
 from Rattle.std.specs.System.Signals use
@@ -35,15 +35,14 @@ mod _ {signals : List Signal} {first : List Exchange} where
       → Leaves first now
   both_asked (_, one, other) = both (quietly one.0 refl) (quietly other.0 refl)
 
-  backed_out : {now : List Exchange} {error : ℕ} → BacksOut signals first now error → (uses : Uses)
-      → Turning uses first now
-  backed_out (file, _, asked, it) uses =
-      (_, still_then (both_asked asked) (turns {uses = uses} (closed file) it λ _ _ _. closes file it.is_call.0))
+  backed_out : {now : List Exchange} {error : ℕ} → BacksOut signals first now error → Wanders first now
+  backed_out (file, _, asked, it) ledger path listen =
+      (_, in_turn (both_asked asked ledger path listen) (once it (closes file it.is_call.0)))
 
-  subscribing : {now : List Exchange} → IsSubscribing signals first now → (uses : Uses) → Turning uses first now
-  subscribing (has_opened it) uses = (uses, still (quietly it refl))
-  subscribing (has_asked _ _ asked) uses = (uses, still (both_asked asked))
-  subscribing (has_backed_out _ out) uses = backed_out out uses
+  subscribing : {now : List Exchange} → IsSubscribing signals first now → Wanders first now
+  subscribing (has_opened it) = wanders (quietly it refl)
+  subscribing (has_asked _ _ asked) = wanders (both_asked asked)
+  subscribing (has_backed_out _ out) = backed_out out
 
 pub system-subscribe-new-always {𝓁} : system-subscribe-new-always-goal {𝓁}
 system-subscribe-new-always known = own_steps λ _ it. subscribing it
@@ -51,14 +50,14 @@ system-subscribe-new-always known = own_steps λ _ it. subscribing it
 pub system-subscribe-returns {𝓁} : system-subscribe-returns-goal {𝓁}
 system-subscribe-returns known = record { plain = tt; io = elim known.match-new.branch [
     | inl way ↦ subst (λ r. elim r
-        [ Ok _ ↦ Leaves known.io.old known.new.io | Err _ ↦ (uses : Uses) → Turning uses known.io.old known.new.io ])
+        [ Ok _ ↦ Leaves known.io.old known.new.io | Err _ ↦ Wanders known.io.old known.new.io ])
         (sym way.value-is) (let n =
             rw way.in-Ok.is at known.new.ensures.io in both_asked {signals = [ Signal.Terminate ]} n)
     | inr way ↦ subst (λ r. elim r
-        [ Ok _ ↦ Leaves known.io.old known.new.io | Err _ ↦ (uses : Uses) → Turning uses known.io.old known.new.io ])
+        [ Ok _ ↦ Leaves known.io.old known.new.io | Err _ ↦ Wanders known.io.old known.new.io ])
         (sym way.value-is) (let n = rw way.in-Err.is at known.new.ensures.io in elim n [
-          | too_late same _ ↦ λ uses. (uses, still (subst (Leaves known.io.old) (sym same) nothing))
-          | not_opened it ↦ λ uses. (uses, still (quietly it.0 refl))
+          | too_late same _ ↦ wanders (subst (Leaves known.io.old) (sym same) nothing)
+          | not_opened it ↦ wanders (quietly it.0 refl)
           | not_blocked out ↦ backed_out {signals = [ Signal.Terminate ]} out
         ])
   ] }

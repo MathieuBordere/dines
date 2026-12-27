@@ -30,16 +30,17 @@ from Rattle.resolver.crate.needs use
     system-impl-Table-open_door-reuse_address-always-goal, system-impl-Table-open_door-start_listening-always-goal
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
 from Rattle.resolver.crate.proofs.Beginning use
-    anywhere, at_the_end, claim_and, claimed, ends_with, from_nothing, goes_on, is_path, no_bytes, not_at_end,
+    anywhere, at_the_end, claim_and, claimed, ends, ends_with, finished, from_nothing, is_path, no_bytes, not_at_end,
+        not_serving,
         nothing_read,
-        nothing_yet, perhaps, still_at,
+        perhaps, still_at,
     told_first, turns_once
 from Rattle.resolver.crate.proofs.Calling use to_place
 from Rattle.resolver.crate.proofs.Filling use fills_read, front_of
 from Rattle.resolver.crate.proofs.Stepping use in_turn, once
 from Rattle.resolver.specs use
-    Claim, GoesOn, IsReadFrom, IsReady, Ledger, Place, Starting, Steps, Told, as_came, at_first, binds_desk,
-        binds_door, is_end, is_success, opened, opens_settings, path_in, put,
+    Claim, Ends, IsReadFrom, IsReady, Ledger, Place, Starting, Steps, Told, as_came, at_first, binds_desk,
+        binds_door, is_end, is_success, opened, opens_settings, path_in, put, hushed, silent,
     reads_settings, stays, uses_of
 from Rattle.resolver.types use Desk, Door, Settings
 from Rattle.serve.specs.Runs use IsNew
@@ -49,11 +50,22 @@ from RattleIntegers.Integer use pos
 from RattleStatements.Proofs.OwnCalls use own_steps
 from RattleGenerated.Prelude use Ok, ℕ
 from native.List use get_or, take
-from std.Bool use cond, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use [], append-nil, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from native.Bool use eqb, ltb
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+still_silent : (number : ℕ) → hushed number (λ _. silent) ≡ λ _. silent
+still_silent number = either (ltb number 3)
+  where
+    all_same : (same : Bool) → cond same silent silent ≡ silent
+    all_same true = refl
+    all_same false = refl
+    either : (small : Bool) → cond small (λ _. silent) (put number silent (λ _. silent)) ≡ λ _. silent
+    either true = refl
+    either false = fun_ext λ other. all_same (eqb other number)
 
 pub system-impl-Table-open_desk-bind-always {𝓁} : system-impl-Table-open_desk-bind-always-goal {𝓁}
 system-impl-Table-open_desk-bind-always known =
@@ -61,9 +73,11 @@ system-impl-Table-open_desk-bind-always known =
     (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
     (anywhere known.open_datagrams-number.ensures.io) it
     (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
-            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))
+            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is))
+            known.bytes-place.ensures.place))
 
 pub system-impl-Table-open_desk-returns-in_err-checked {𝓁} : system-impl-Table-open_desk-returns-in_err-checked-goal {𝓁}
 system-impl-Table-open_desk-returns-in_err-checked known =
@@ -76,9 +90,11 @@ system-impl-Table-open_desk-returns-in_err-checked known =
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
           (anywhere known.open_datagrams-number.ensures.io) it
           (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
-            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) }
+            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is))
+            known.bytes-place.ensures.place))) }
 
 pub system-impl-Table-open_desk-returns {𝓁} : system-impl-Table-open_desk-returns-goal {𝓁}
 system-impl-Table-open_desk-returns known =
@@ -91,9 +107,11 @@ system-impl-Table-open_desk-returns known =
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
           (anywhere known.open_datagrams-number.ensures.io) it
           (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
-            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) }
+            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is))
+            known.bytes-place.ensures.place))) }
 
 pub system-impl-Table-open_door-reuse_address-always {𝓁} : system-impl-Table-open_door-reuse_address-always-goal {𝓁}
 system-impl-Table-open_door-reuse_address-always known =
@@ -111,7 +129,8 @@ system-impl-Table-open_door-bind-always known =
     (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
     (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
     (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
             ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))
 
@@ -125,9 +144,11 @@ system-impl-Table-open_door-returns-in_err-checked known =
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
           (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
           (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
-            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) }
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is))
+            known.bytes-place.ensures.place))) }
 
 pub system-impl-Table-open_door-start_listening-always {𝓁} : system-impl-Table-open_door-start_listening-always-goal {𝓁}
 system-impl-Table-open_door-start_listening-always known =
@@ -139,9 +160,11 @@ system-impl-Table-open_door-start_listening-always known =
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
           (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
           (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
-            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) last)
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is))
+            known.bytes-place.ensures.place))) last)
 
 pub system-impl-Table-open_door-returns-in_err-start_listening
     {𝓁} : system-impl-Table-open_door-returns-in_err-start_listening-goal {𝓁}
@@ -154,9 +177,11 @@ system-impl-Table-open_door-returns-in_err-start_listening known =
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
           (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
           (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
-            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) known.start_listening.ensures.io }
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is))
+            known.bytes-place.ensures.place))) known.start_listening.ensures.io }
 
 pub system-impl-Table-open_door-returns {𝓁} : system-impl-Table-open_door-returns-goal {𝓁}
 system-impl-Table-open_door-returns known =
@@ -168,9 +193,11 @@ system-impl-Table-open_door-returns known =
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
           (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
           (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
-        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
+            known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
-            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) known.start_listening.ensures.io }
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is))
+            known.bytes-place.ensures.place))) known.start_listening.ensures.io }
 
 pub system-impl-Table-load-returns-then-contains {𝓁} : system-impl-Table-load-returns-then-contains-goal {𝓁}
 system-impl-Table-load-returns-then-contains known = record { plain = tt; io = λ ledger _ _ _. (ledger, stays) }
@@ -203,7 +230,8 @@ system-impl-Table-load-returns-in_err-number known =
     record { plain = tt; io = λ ledger _ new _.
         (_, once known.openat-answer.ensures.io.0
         (opens_settings new (rw (known.deref.ensures.value ∙ known.push.ensures.value
-        ∙ ap (◌++ [ 0 ]) (equal_clones _ _ known.to_vec-name.ensures.value)) at known.openat-answer.ensures.io.0.is_call.0))) }
+        ∙ ap (◌++ [ 0 ]) (equal_clones _ _ known.to_vec-name.ensures.value)) at
+        known.openat-answer.ensures.io.0.is_call.0))) }
 
 pub system-impl-Table-load-reading-init {𝓁} : system-impl-Table-load-reading-init-goal {𝓁}
 system-impl-Table-load-reading-init known =
@@ -281,7 +309,7 @@ system-impl-Table-load-close-always known =
           is_whole = is_end (is i);
         }) (in_turn steps (once it
             (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0 refl))) in
-    own_steps λ _ last ledger same new listen. (_, in_turn (done ledger same new listen) (last.1 _ refl _ listen))
+    own_steps λ _ last ledger same new listen. (_, in_turn (done ledger same new listen) (last _ _ listen).1)
 
 pub system-impl-Table-load-returns {𝓁} : system-impl-Table-load-returns-goal {𝓁}
 system-impl-Table-load-returns known =
@@ -300,8 +328,15 @@ system-impl-Table-load-returns known =
           is_whole = is_end (is i);
         }) (in_turn steps (once it
             (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0 refl))) in
-    record { plain = tt; io = λ ledger same new listen. in_turn (done ledger same new listen)
-        (known.close.ensures.io _ refl _ listen) }
+    record { plain = tt; io = λ ledger same new listen.
+        subst (λ after. Steps known.args.path.now listen known.io.old ledger known.close.io after)
+          (λ i. record ledger {
+            uses = sym known.close.ensures.plain.uses i;
+            talks = (ap (λ l. hushed known.in_ok-number.field-0 l.talks) new
+              ∙ still_silent known.in_ok-number.field-0 ∙ ap (λ l. l.talks) (sym new)) i;
+            text = known.reading.text; is_whole = true;
+          })
+          (in_turn (done ledger same new listen) (known.close.ensures.io _ _ listen)) }
 
 pub serve-subscribe-signals-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -312,7 +347,7 @@ pub serve-subscribe-signals-always {𝓁} :
     → serve-subscribe-signals-always-goal {𝓁}
 serve-subscribe-signals-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
-      inl (_, in_turn begun ((it (uses_of known.args.table)).1 _ refl path listen))
+      inl (_, in_turn begun (it _ path listen).1)
 
 pub serve-open_desk-desk-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -324,7 +359,7 @@ pub serve-open_desk-desk-always {𝓁} :
 serve-open_desk-desk-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      inl (_, in_turn b1 (it.1 _ refl path))
+      inl (_, in_turn b1 (it.1 _ refl refl path))
 
 pub serve-open_door-door-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -336,8 +371,8 @@ pub serve-open_door-door-always {𝓁} :
 serve-open_door-door-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      inl (_, in_turn b2 (it.1 _ refl path))
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      inl (_, in_turn b2 (it.1 _ refl refl path))
 
 pub serve-most_files-files-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -349,8 +384,8 @@ pub serve-most_files-files-always {𝓁} :
 serve-most_files-files-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       inl (_, in_turn b3 (it _ path listen))
 
 pub serve-start-always {𝓁} :
@@ -363,8 +398,8 @@ pub serve-start-always {𝓁} :
 serve-start-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       inl (_, in_turn b4 (it _ path listen))
 
@@ -378,8 +413,8 @@ pub serve-few_files-always {𝓁} :
 serve-few_files-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       inl (_, in_turn b5 (it _ path listen))
@@ -394,8 +429,8 @@ pub serve-no_validation-always {𝓁} :
 serve-no_validation-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -413,8 +448,8 @@ pub serve-open_poll-poll-always {𝓁} :
 serve-open_poll-poll-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -424,7 +459,7 @@ serve-open_poll-poll-always generics known = own_steps λ _ it. λ path (text, f
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      inl (_, in_turn b7 (it.1 _ refl path listen))
+      inl (_, in_turn b7 (it.1 _ refl refl path listen))
 
 pub serve-watch-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -436,8 +471,8 @@ pub serve-watch-always {𝓁} :
 serve-watch-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -447,7 +482,7 @@ serve-watch-always generics known = own_steps λ _ it. λ path (text, from_file,
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl refl path listen) in
       inl (_, in_turn b8 (it _ path listen))
 
 pub serve-watch-2-always {𝓁} :
@@ -460,8 +495,8 @@ pub serve-watch-2-always {𝓁} :
 serve-watch-2-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -471,7 +506,7 @@ serve-watch-2-always generics known = own_steps λ _ it. λ path (text, from_fil
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl refl path listen) in
       let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
       inl (_, in_turn b9 (it _ path listen))
 
@@ -485,8 +520,8 @@ pub serve-watch-3-always {𝓁} :
 serve-watch-3-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -496,7 +531,7 @@ serve-watch-3-always generics known = own_steps λ _ it. λ path (text, from_fil
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl refl path listen) in
       let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
       let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
       inl (_, in_turn b10 (it _ path listen))
@@ -511,8 +546,8 @@ pub serve-time-now-always {𝓁} :
 serve-time-now-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -522,7 +557,7 @@ serve-time-now-always generics known = own_steps λ _ it. λ path (text, from_fi
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl refl path listen) in
       let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
       let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
       let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
@@ -539,8 +574,8 @@ pub serve-day-calendar-always {𝓁} :
 serve-day-calendar-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -550,7 +585,7 @@ serve-day-calendar-always generics known = own_steps λ _ it. λ path (text, fro
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl refl path listen) in
       let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
       let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
       let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
@@ -568,8 +603,8 @@ pub serve-run-always {𝓁} :
 serve-run-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -579,16 +614,18 @@ serve-run-always generics known = own_steps λ _ it. λ path (text, from_file, b
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl refl path listen) in
       let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
       let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
       let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
       let b12 = in_turn b11 ((rw known.in_ok-now.is at known.time-now.ensures.io) _ path listen) in
       let b13 = in_turn b12 ((rw known.in_ok-calendar.is at known.day-calendar.ensures.io) _ path listen) in
       inr (it path known.args.config
-          (subst (λ hub. Told generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config hub known.day-calendar.io) (sym known.new-3.ensures.value)
+          (subst (λ hub. Told generics.W.Value generics.W-World.settings generics.W-World.happens
+              generics.W-World.cache_size path known.args.config hub none known.day-calendar.io)
+              (sym known.new-3.ensures.value)
         (told_first known.new-2.result known.in_ok-now.field-0 known.in_ok-calendar.field-0 _ b13 (λ i. record {
-          drawn = none;
+          drawn = none; talks = known.new-2.ensures.silent i; has_standard = true;
           uses = uses_of (known.new-2.ensures.holds.0 i); text = text; is_whole = true;
               now = some (known.new-2.ensures.holds.1 i);
           calendar = some (known.new-2.ensures.holds.2 i); left = map as_came (known.new-2.ensures.empty.0 i);
@@ -612,32 +649,39 @@ serve-returns generics known = record { plain = tt; io = λ path (text, from_fil
       let listen = known.args.config.listen in
       elim known.after-try-signals-2.branch [
         | inl way ↦
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, in_turn begun (((rw way.in_err-signals.is at known.subscribe-signals.ensures.io) (uses_of known.args.table)).1 _ refl path listen)))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is)
+              (inl (_, in_turn begun ((rw way.in_err-signals.is at known.subscribe-signals.ensures.io) _ path
+              listen).1))
         | inr (inl way) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b2))
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b2))
         | inr (inr (inl way)) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b3))
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b3))
         | inr (inr (inr (inl way))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b4))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b4))
         | inr (inr (inr (inr (inl way)))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b4))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b4))
         | inr (inr (inr (inr (inr (inl way))))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
           let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
           let b6 = in_turn b5 (perhaps
@@ -648,12 +692,13 @@ serve-returns generics known = record { plain = tt; io = λ path (text, from_fil
               (elim way.if-not-any.branch
               [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
               way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b8))
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl refl path listen) in
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b8))
         | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
           let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
           let b6 = in_turn b5 (perhaps
@@ -664,13 +709,14 @@ serve-returns generics known = record { plain = tt; io = λ path (text, from_fil
               (elim way.if-not-any.branch
               [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
               way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl refl path listen) in
           let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b9))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b9))
         | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
           let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
           let b6 = in_turn b5 (perhaps
@@ -681,14 +727,15 @@ serve-returns generics known = record { plain = tt; io = λ path (text, from_fil
               (elim way.if-not-any.branch
               [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
               way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl refl path listen) in
           let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
           let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b10))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b10))
         | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
           let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
           let b6 = in_turn b5 (perhaps
@@ -699,15 +746,16 @@ serve-returns generics known = record { plain = tt; io = λ path (text, from_fil
               (elim way.if-not-any.branch
               [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
               way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl refl path listen) in
           let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
           let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
           let b11 = in_turn b10 (way.watch-3.ensures.io _ path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b11))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is) (inl (_, b11))
         | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
           let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
           let b6 = in_turn b5 (perhaps
@@ -718,15 +766,17 @@ serve-returns generics known = record { plain = tt; io = λ path (text, from_fil
               (elim way.if-not-any.branch
               [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
               way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl refl path listen) in
           let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
           let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
           let b11 = in_turn b10 (way.watch-3.ensures.io _ path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, in_turn b11 ((rw way.in_err-now.is at way.time-now.ensures.io) _ path listen)))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is)
+              (inl (_, in_turn b11 ((rw way.in_err-now.is at way.time-now.ensures.io) _ path listen)))
         | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦
           let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
-          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl refl path) in
           let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
           let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
           let b6 = in_turn b5 (perhaps
@@ -737,12 +787,14 @@ serve-returns generics known = record { plain = tt; io = λ path (text, from_fil
               (elim way.if-not-any.branch
               [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
               way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl refl path listen) in
           let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
           let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
           let b11 = in_turn b10 (way.watch-3.ensures.io _ path listen) in
           let b12 = in_turn b11 ((rw way.in_ok-now.is at way.time-now.ensures.io) _ path listen) in
-          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, in_turn b12 ((rw way.in_err-calendar.is at way.day-calendar.ensures.io) _ path listen)))
+          subst (Ends generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+              path known.args.config) (sym way.io-is)
+              (inl (_, in_turn b12 ((rw way.in_err-calendar.is at way.day-calendar.ensures.io) _ path listen)))
       ] }
 
 pub serve-returns-2 {𝓁} :
@@ -755,8 +807,8 @@ pub serve-returns-2 {𝓁} :
 serve-returns-2 generics known = record { plain = tt; io = λ path (text, from_file, begun).
       let listen = known.args.config.listen in
       let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
-      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
-      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl refl path) in
       let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
       let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
       let b6 = in_turn b5 (perhaps
@@ -766,16 +818,18 @@ serve-returns-2 generics known = record { plain = tt; io = λ path (text, from_f
           (elim known.if-not-any.branch
           [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
           way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
-      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl refl path listen) in
       let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
       let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
       let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
       let b12 = in_turn b11 ((rw known.in_ok-now.is at known.time-now.ensures.io) _ path listen) in
       let b13 = in_turn b12 ((rw known.in_ok-calendar.is at known.day-calendar.ensures.io) _ path listen) in
-      goes_on (known.run.ensures.io path known.args.config
-          (subst (λ hub. Told generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config hub known.day-calendar.io) (sym known.new-3.ensures.value)
+      ends (known.run.ensures.io path known.args.config
+          (subst (λ hub. Told generics.W.Value generics.W-World.settings generics.W-World.happens
+              generics.W-World.cache_size path known.args.config hub none known.day-calendar.io)
+              (sym known.new-3.ensures.value)
         (told_first known.new-2.result known.in_ok-now.field-0 known.in_ok-calendar.field-0 _ b13 (λ i. record {
-          drawn = none;
+          drawn = none; talks = known.new-2.ensures.silent i; has_standard = true;
           uses = uses_of (known.new-2.ensures.holds.0 i); text = text; is_whole = true;
               now = some (known.new-2.ensures.holds.1 i);
           calendar = some (known.new-2.ensures.holds.2 i); left = map as_came (known.new-2.ensures.empty.0 i);
@@ -797,7 +851,7 @@ start-serve-always known = own_steps λ _ it path ready. claimed known.keeps_pro
 
 pub start-returns {𝓁 ≥ 1} : start-returns-goal {𝓁}
 start-returns known =
-    record { plain = tt; io = λ path ready. claimed known.keeps_promises.ensures.value
+    record { plain = tt; io = λ path ready. finished known.keeps_promises.ensures.value
         (known.serve.ensures.io path ready) }
 
 pub main-usage-always {𝓁 ≥ 1} : main-usage-always-goal {𝓁}
@@ -812,7 +866,7 @@ main-load-always known =
         ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
     let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
     own_steps λ _ it. subst (λ p. Claim p _) named
-        (nothing_yet (λ listen. it at_first (sym known.new-table.ensures.value) refl listen))
+        (inl (not_serving (λ listen. it at_first (sym known.new-table.ensures.value) refl listen)))
 
 pub main-failure-always {𝓁 ≥ 1} : main-failure-always-goal {𝓁}
 main-failure-always known =
@@ -822,10 +876,10 @@ main-failure-always known =
       sym (ap path_in ((rw known.in-Some.is at known.next_bytes.ensures.value)
         ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
     let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
-    let failed = nothing_yet {path = path}
+    let failed = not_serving {path = path}
         (λ listen. (rw known.in-Err.is at known.load.ensures.io) at_first
         (sym known.new-table.ensures.value) refl listen) in
-    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it failed)
+    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it (inl failed))
 
 pub main-mistake-always {𝓁 ≥ 1} : main-mistake-always-goal {𝓁}
 main-mistake-always known =
@@ -839,7 +893,7 @@ main-mistake-always known =
           uses = uses_of known.borrow-load.new; text = known.in-Ok.field-0; is_whole = true;
         }) = λ listen. (rw known.in-Ok.is at known.load.ensures.io) at_first
             (sym known.new-table.ensures.value) refl listen in
-    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it (nothing_yet (λ listen. (_, loaded listen))))
+    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it (inl (not_serving (λ listen. (_, loaded listen)))))
 
 pub main-start-always {𝓁 ≥ 1} : main-start-always-goal {𝓁}
 main-start-always known =

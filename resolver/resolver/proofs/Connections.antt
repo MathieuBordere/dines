@@ -1,0 +1,751 @@
+-- The methods of `src/hub.rt` for connections, of clients and to name servers.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Connections ⦃this_target : ThisTarget⦄ where
+
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.serve.contracts use frames-Frames-read-Hidden
+from Rattle.resolver.crate.needs use
+    hub-find-loop-stream-preserved-goal, hub-find-returns-then-number-number-goal,
+    hub-impl-Hub-W-close-close-always-goal, hub-impl-Hub-W-close-returns-goal,
+    hub-impl-Hub-W-dial-connect-answer-always-goal, hub-impl-Hub-W-dial-returns-goal,
+    hub-impl-Hub-W-dial-returns-then-answer-ne-goal, hub-impl-Hub-W-greet-returns-else-step-goal,
+    hub-impl-Hub-W-greet-returns-goal, hub-impl-Hub-W-hang_up-returns-goal,
+    hub-impl-Hub-W-is_offered-loop-stream-preserved-goal, hub-impl-Hub-W-is_offered-returns-goal,
+    hub-impl-Hub-W-listen-read-always-goal, hub-impl-Hub-W-listen-returns-goal, hub-impl-Hub-W-offer-returns-goal,
+    hub-impl-Hub-W-offer-returns-in_err-answer-goal, hub-impl-Hub-W-offer-sendto-always-goal,
+    hub-impl-Hub-W-pass_message-moment-moment-always-goal, hub-impl-Hub-W-pass_message-returns-goal,
+    hub-impl-Hub-W-pass_message-returns-in_err-moment-goal, hub-impl-Hub-W-read-read-always-goal,
+    hub-impl-Hub-W-read-returns-goal, hub-impl-Hub-W-read-returns-in_err-count-goal, hub-impl-Hub-W-sweep-returns-goal,
+    hub-impl-Hub-W-take_guest-accept4-answer-always-goal, hub-impl-Hub-W-take_guest-returns-goal,
+    hub-impl-Hub-W-take_guest-returns-in_err-guest-goal, hub-impl-Hub-W-write-returns-goal,
+    hub-impl-Hub-W-write-returns-in_err-answer-goal, hub-impl-Hub-W-write-sendto-always-goal
+from Rattle.resolver.crate.proofs.Beginning use nothing_read
+from Rattle.resolver.crate.proofs.Calling use
+    by_call, by_steps, has_started, not_started, to_place, trying, use_is
+from Rattle.resolver.crate.proofs.Filling use fills_read, front_of, second, whole
+from Rattle.resolver.crate.proofs.Giving use
+    a_piece_came, by_giving, hears_end, hears_piece, hears_share, message_picked, nothing_came, owed_to, settled,
+        to_nobody, refuses, trying_to_give,
+    wandering, welcomes
+from Rattle.resolver.crate.proofs.Passing use noted
+from Rattle.resolver.crate.proofs.Tables use each_more, front_is, put_same, put_twice, the_next
+from Rattle.resolver.crate.proofs.Telling use drawing, ended, same
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.resolver.specs use
+    AreOffered, Exchange, Given, Hub, Keeps, Owes, Passes, Talk, is_ready, a_piece, a_share, accepts, an_end, caller,
+        dials, filled, guest_if, hushed, is_started,
+    is_success, ledger_of, listens, new_number, offers, opened, piece_of, place_in, put, reads, share_of,
+    silent, talks_of, uses_of, writes
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolve.types use address-Address as Address
+from Rattle.serve.specs.Frames use framed
+from Rattle.std.specs.System.Io use bytes_read, count_of
+from RattleLinuxSignatures.Signatures use named
+from RattleSpecs.SystemCalls use IsAnswer
+from Rattle.resolver.types use Client, Guest, Line
+from Rattle.std.specs.System.Linux use request
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleStatements.Proofs.OwnCalls use own_steps
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌-◌, ◌≤◌
+from native.Bool use ltb
+from native.List use drop, get_or, length, take
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} where
+  -- What is known of a connection to a name server changed, and nothing else.
+  talk_changed : (before : Hub W) (talks taken : _) (number : ℕ) (one other : Talk)
+      → talks_of talks ≡ put number other (talks_of taken) → talks_of taken ≡ put number silent (talks_of before.talks)
+      → one ≡ other → put number one (talks_of before.talks) ≡ talks_of talks
+  talk_changed before talks taken number one other set_ take_ is =
+      ap (λ t. put number t (talks_of before.talks)) is
+        ∙ sym (set_ ∙ ap (put number other) take_ ∙ put_twice number other silent (talks_of before.talks))
+
+  line_written : (before : Hub W) (talks taken : _) (number token : ℕ) (address : Address) {first now : List Exchange}
+      (call : Exchange) (waiting : List ℕ) → first ++ [ call ] ≡ now
+      → call.request ≡ request "sendto"
+        [ number, length (talks_of before.talks number).waiting, 0x4000, 0, 0 ]
+            [ (talks_of before.talks number).waiting ]
+      → uses_of before.table number ≡ some (Line token address)
+      → talks_of talks ≡ put number
+        (record { waiting = waiting; heard = (talks_of before.talks number).heard }) (talks_of taken)
+      → talks_of taken ≡ put number silent (talks_of before.talks)
+      → waiting ≡ drop (count_of call) (talks_of before.talks number).waiting
+      → Keeps W settings Happens size before first (record before { talks = talks }) now
+  line_written before talks taken number token address call waiting is_next is uses set_ take_ left =
+      by_call before (record before { talks = talks }) call is_next refl (λ text is_whole heard _ _. (heard, _,
+        writes number token address is uses,
+        ap (λ t. record (ledger_of W before text is_whole heard) { talks = t })
+          (talk_changed before talks taken number _ _ set_ take_
+            (λ i. record (talks_of before.talks number) { waiting = sym left i }))))
+
+  line_read : (before : Hub W) (talks taken : _) (number room token : ℕ) (address : Address) {first now : List Exchange}
+      (call : Exchange) (heard : List ℕ) → first ++ [ call ] ≡ now → call.request ≡ request "read" [ number, room ] []
+      → uses_of before.table number ≡ some (Line token address)
+      → is_ready (talks_of before.talks number).heard 65535 ≡ false
+      → talks_of talks ≡ put number
+        (record { waiting = (talks_of before.talks number).waiting; heard = heard }) (talks_of taken)
+      → talks_of taken ≡ put number silent (talks_of before.talks)
+      → heard ≡ (talks_of before.talks number).heard ++ bytes_read call
+      → Keeps W settings Happens size before first (record before { talks = talks }) now
+  line_read before talks taken number room token address call more is_next is uses not_ready set_ take_ is_more =
+      by_call before (record before { talks = talks }) call is_next refl (λ text is_whole heard _ _. (heard, _,
+        reads number room token address is uses not_ready,
+        ap (λ t. record (ledger_of W before text is_whole heard) { talks = t })
+          (talk_changed before talks taken number _ _ set_ take_
+            (λ i. record (talks_of before.talks number) { heard = sym is_more i }))))
+
+no_bytes_sent : (call : Exchange) (result : ℤ) → is_success result ≡ false
+    → elim result [ pos count ↦ count | _ ↦ 0 ] ≡ 0
+no_bytes_sent _ (pos _) never = cc only never
+no_bytes_sent _ (negsuc _) _ = refl
+
+drop_least : (n : ℕ) (list : List ℕ) → drop (min n (length list)) list ≡ drop n list
+drop_least zero list = let none_ : min 0 (length list) ≡ 0 = omega in ap (λ k. drop k list) none_
+drop_least (suc n) [] = let none_ : min (suc n) 0 ≡ 0 = omega in ap (λ k. drop k []) none_
+drop_least (suc n) (first ∷ list) =
+    let next : min (suc n) (suc (length list)) ≡ suc (min n (length list)) = omega in
+    ap (λ k. drop k (first ∷ list)) next ∙ drop_least n list
+
+empty : (list : List ℕ) → length list ≤ 0 → list ≡ []
+empty [] _ = refl
+empty (_ ∷ _) never = absurd (omega never)
+
+-- What `read` put into the buffer.
+bytes_are : (call : Exchange) (n : ℕ) (new : List ℕ) → call.result ≡ pos n → IsAnswer (named "read") call call.result
+    → take (length (get_or call.received 0 [])) new ≡ get_or call.received 0 [] → take n new ≡ bytes_read call
+bytes_are call n new is answer front =
+    front_of n new (get_or call.received 0 []) (fills_read call n is answer) front
+      ∙ ap (λ r. take (elim r [ pos count ↦ count | _ ↦ 0 ]) (get_or call.received 0 [])) (sym is)
+
+-- ---- The connections of the server
+
+pub hub-find-loop-stream-preserved {𝓁} : hub-find-loop-stream-preserved-goal {𝓁}
+hub-find-loop-stream-preserved known =
+    let (passed, is) = known.loop-stream.invariant in
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    (passed ++ [ known.in-Some.field-0.now ],
+      is ∙ ap (passed ++◌) next ∙ sym (append_assoc passed [ known.in-Some.field-0.now ] known.borrow-next.new))
+
+pub hub-find-returns-then-number-number {𝓁} : hub-find-returns-then-number-number-goal {𝓁}
+hub-find-returns-then-number-number known =
+    λ it same.
+    let (passed, is) = known.loop-stream.invariant in
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let at_it : (at : ℕ) × HasAt known.args.streams.now at known.in-Some.field-0.now
+        × (known.in-Some.field-0.now.number ≡ known.args.number) =
+      (length passed, subst (λ list. HasAt list (length passed) known.in-Some.field-0.now)
+          (sym (is ∙ ap (passed ++◌) next))
+        (the_next passed known.in-Some.field-0.now known.borrow-next.new),
+        sym known.number.ensures.value ∙ known.if-number-number.is) in
+    subst (λ found. (at : ℕ) × HasAt known.args.streams.now at found.now × (found.now.number ≡ known.args.number))
+      (some_inj.0 same) at_it
+
+pub hub-impl-Hub-W-is_offered-loop-stream-preserved {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-is_offered-loop-stream-preserved-goal {𝓁}
+hub-impl-Hub-W-is_offered-loop-stream-preserved generics known =
+    let (passed, is, offered) = known.loop-stream.invariant in
+    let stream = known.in-Some.field-0.now in
+    let next = rw known.in-Some.is at known.next.ensures.value.lower in
+    let table = known.args.self.now.table in
+    let left : known.len-left.result ≡ length stream.waiting =
+      known.len-left.ensures.value ∙ ap length known.waiting.ensures.value in
+    let this : (stream.waiting ≡ [])
+        ⊎ ((number : ℕ) × (uses_of table number ≡ some (Client stream.number (length stream.waiting)))) =
+      elim known.not-then-left-gt0.branch [
+        | inl way ↦ inl (empty stream.waiting (omega (way.if-left-gt0.is, left)))
+        | inr way ↦
+          let (number, uses) = way.has_client.ensures.value way.if-not-has_client.is in
+          inr (number, uses ∙ λ i. some (Client (way.number.ensures.value i) (left i)))
+      ] in
+    (passed ++ [ stream ],
+      is ∙ ap (passed ++◌) next ∙ sym (append_assoc passed [ stream ] known.borrow-next.new),
+      each_more (λ it. (it.waiting ≡ [])
+          ⊎ ((number : ℕ) × (uses_of table number ≡ some
+          (Client it.number (length it.waiting))))) passed stream offered this)
+
+pub hub-impl-Hub-W-is_offered-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-is_offered-returns-goal {𝓁}
+hub-impl-Hub-W-is_offered-returns generics known =
+    λ _.
+    let (passed, is, offered) = known.loop-stream.invariant in
+    let next = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+    subst (AreOffered (uses_of known.args.self.now.table)) (sym (is ∙ ap (passed ++◌) next ∙ append-nil passed)) offered
+
+pub hub-impl-Hub-W-hang_up-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-hang_up-returns-goal {𝓁}
+hub-impl-Hub-W-hang_up-returns generics known =
+    noted known.args.self.old _ tt known.step.ensures.value
+
+pub hub-impl-Hub-W-sweep-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-sweep-returns-goal {𝓁}
+hub-impl-Hub-W-sweep-returns generics known =
+    noted known.args.self.old _ tt known.step.ensures.value
+
+pub hub-impl-Hub-W-close-close-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-close-close-always-goal {𝓁}
+hub-impl-Hub-W-close-close-always generics known = own_steps λ _ it. wandering it
+
+pub hub-impl-Hub-W-close-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-close-returns-goal {𝓁}
+hub-impl-Hub-W-close-returns generics known =
+    let number = known.args.number in
+    let before = known.args.self.old in
+    let shut : talks_of known.if-number-gt2.self-talks ≡ hushed number (talks_of before.talks) =
+      elim known.if-number-gt2.branch [
+        | inl way ↦
+          let is_other : false ≡ ltb number 3 = grind only (way.if-number-gt2.is) in
+          ap talks_of way.self-talks-is ∙ way.set.ensures.value
+            ∙ ap (λ t. put number t (talks_of before.talks)) (way.new-then-number-gt2.ensures.value
+              ∙ ap (λ w. record { waiting = w; heard = [] }) way.new.ensures.value)
+            ∙ ap (λ b. cond b (talks_of before.talks) (put number silent (talks_of before.talks))) is_other
+        | inr way ↦
+          let is_standard : true ≡ ltb number 3 = grind only (way.if-number-gt2.is) in
+          ap talks_of way.self-talks-is
+            ∙ ap (λ b. cond b (talks_of before.talks) (put number silent (talks_of before.talks))) is_standard
+      ] in
+    record { plain = tt; io = ended known.end-self
+        (by_steps before (record before { table = known.borrow-close.new; talks = known.if-number-gt2.self-talks }) refl
+          (λ text is_whole heard path listen. (heard, _, known.close.ensures.io _ path listen,
+            λ i. record (ledger_of _ before text is_whole heard) {
+              uses = sym known.close.ensures.plain.uses i; talks = sym shut i;
+            }))) }
+
+-- ---- Name servers
+
+pub hub-impl-Hub-W-pass_message-moment-moment-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-pass_message-moment-moment-always-goal {𝓁}
+hub-impl-Hub-W-pass_message-moment-moment-always generics known = own_steps λ _ it. drawing it
+
+pub hub-impl-Hub-W-pass_message-returns-in_err-moment {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-pass_message-returns-in_err-moment-goal {𝓁}
+hub-impl-Hub-W-pass_message-returns-in_err-moment generics known =
+    record { plain = tt; io = ended known.end-self
+        (same (rw known.in_err-moment.is at known.moment-moment.ensures.io)) }
+
+pub hub-impl-Hub-W-pass_message-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-pass_message-returns-goal {𝓁}
+hub-impl-Hub-W-pass_message-returns generics known =
+    record { plain = tt; io = message_picked known.args.self.old known.borrow-pick.new known.args.number _ _ _ _ _
+        (use_is known.args.self.old.table known.args.number known.at-token.ensures.value known.in-Some.is
+            known.in-Line.is)
+        (rw known.in_ok-moment.is at known.moment-moment.ensures.io) known.pick-packet.ensures.value
+        known.deref.ensures.value known.step.ensures.value }
+
+pub hub-impl-Hub-W-dial-connect-answer-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-dial-connect-answer-always-goal {𝓁}
+hub-impl-Hub-W-dial-connect-answer-always generics known =
+    own_steps λ _ it. trying known.args.self.old it.call it.is_next (λ _ _ _ _ _. (_,
+          dials known.args.number known.bytes-place.result known.in-Some.field-0.now
+              (drop 1 known.args.self.old.queries)
+          (it.is_call.0 ∙ to_place "connect" known.args.number _ _ _ known.len-2.ensures.value
+              known.deref-2.ensures.value)
+          (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some-at.is
+              known.in-Stream.is)
+          (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-not-tcp.is
+          (known.bytes-place.ensures.place ∙ ap some known.server.ensures.value)))
+
+pub hub-impl-Hub-W-dial-returns-then-answer-ne {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-dial-returns-then-answer-ne-goal {𝓁}
+hub-impl-Hub-W-dial-returns-then-answer-ne generics known =
+    let (it, gave) = known.connect-answer.ensures.io in
+    let before = known.args.self.old in
+    let query = known.in-Some.field-0.now in
+    let failed = ap is_started (sym gave.0)
+        ∙ not_started known.connect-answer.result known.if-answer-lt0.is known.if-answer-ne.is in
+    record { plain = tt; io = ended known.end-self
+        (by_call before before it.call it.is_next refl (λ text is_whole heard _ _. (heard, _,
+          dials known.args.number known.bytes-place.result query (drop 1 before.queries)
+          (it.is_call.0 ∙ to_place "connect" known.args.number _ _ _ known.len-2.ensures.value
+              known.deref-2.ensures.value)
+          (use_is before.table known.args.number known.at.ensures.value known.in-Some-at.is known.in-Stream.is)
+          (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-not-tcp.is
+          (known.bytes-place.ensures.place ∙ ap some known.server.ensures.value),
+          ap (λ b. cond b (record (ledger_of _ before text is_whole heard) {
+            uses = put known.args.number (some (Line query.token query.address)) (uses_of before.table);
+            unsent = drop 1 before.queries;
+            talks = put known.args.number (record { waiting = framed query.packet; heard = [] })
+                (talks_of before.talks);
+          }) (ledger_of _ before text is_whole heard)) failed))) }
+
+pub hub-impl-Hub-W-dial-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-dial-returns-goal {𝓁}
+hub-impl-Hub-W-dial-returns generics known =
+    let (it, gave) = known.connect-answer.ensures.io in
+    let before = known.args.self.old in
+    let query = known.in-Some.field-0.now in
+    let worked : is_started it.call.result ≡ true =
+      ap is_started (sym gave.0) ∙ elim known.not-then-answer-lt0.branch [
+        | inl way ↦ has_started known.connect-answer.result way.if-answer-lt0.is
+        | inr way ↦ ap is_started way.if-answer-ne.is
+      ] in
+    record { plain = tt; io = ended known.end-self
+        (by_call before
+          (record before { table =
+              known.borrow-put.new; talks = known.borrow-set.new; queries = known.borrow-pop_front.new })
+          it.call it.is_next refl (λ text is_whole heard _ _. (heard, _,
+          dials known.args.number known.bytes-place.result query (drop 1 before.queries)
+          (it.is_call.0 ∙ to_place "connect" known.args.number _ _ _ known.len-2.ensures.value
+              known.deref-2.ensures.value)
+          (use_is before.table known.args.number known.at.ensures.value known.in-Some-at.is known.in-Stream.is)
+          (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-not-tcp.is
+          (known.bytes-place.ensures.place ∙ ap some known.server.ensures.value),
+          ap (λ b. cond b (record (ledger_of _ before text is_whole heard) {
+            uses = put known.args.number (some (Line query.token query.address)) (uses_of before.table);
+            unsent = drop 1 before.queries;
+            talks = put known.args.number (record { waiting = framed query.packet; heard = [] })
+                (talks_of before.talks);
+          }) (ledger_of _ before text is_whole heard)) worked
+            ∙ λ i. record (ledger_of _ before text is_whole heard) {
+              uses = sym known.put.ensures.value i; unsent = sym known.pop_front.ensures.rest i;
+              talks = (sym (known.set.ensures.value
+                ∙ ap (λ t. put known.args.number t (talks_of before.talks)) (known.new-talk.ensures.value
+                  ∙ λ j. record {
+                    waiting = (known.framed.ensures.value ∙ ap framed known.deref.ensures.value) j; heard = [];
+                  }))) i;
+            }))) }
+
+-- ---- Clients
+
+pub hub-impl-Hub-W-greet-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-greet-returns-goal {𝓁}
+hub-impl-Hub-W-greet-returns generics known =
+    settled known.end-self (welcomes known.args.self.old known.borrow-put.new known.args.guest known.args.from
+      (subst (Passes generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+          known.args.self.old _ known.borrow-step.new) known.in-Opens.is known.step-connection.ensures.value)
+      known.ip.ensures.value known.put.ensures.value)
+
+pub hub-impl-Hub-W-greet-returns-else-step {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-greet-returns-else-step-goal {𝓁}
+hub-impl-Hub-W-greet-returns-else-step generics known =
+    settled known.end-self (refuses known.args.self.old known.args.guest known.args.from
+        known.step-connection.ensures.value
+      known.ip.ensures.value (λ number is. elim known.in_default.is [
+        | inl way ↦ cc only (is, way.is)
+        | inr way ↦ cc only (is, way.is)
+      ]))
+
+pub hub-impl-Hub-W-take_guest-accept4-answer-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-take_guest-accept4-answer-always-goal {𝓁}
+hub-impl-Hub-W-take_guest-accept4-answer-always generics known =
+    own_steps λ _ it. trying_to_give known.args.self.old it.call it.is_next (λ _ _ _. (_, _,
+      accepts known.args.number it.is_call.0
+        (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some.is known.in-Door.is)
+        refl))
+
+pub hub-impl-Hub-W-take_guest-returns-in_err-guest {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-take_guest-returns-in_err-guest-goal {𝓁}
+hub-impl-Hub-W-take_guest-returns-in_err-guest generics known =
+    let (it, gave) = known.accept4-answer.ensures.io in
+    let before = known.args.self.old in
+    let none_new : new_number it.call.result (uses_of before.table) ≡ none =
+      ap (λ r. new_number r (uses_of before.table)) (sym gave.0)
+        ∙ rw known.in_err-guest.is at known.add-guest.ensures.number in
+    record { plain = tt; io = owed_to known.end-self
+        (by_giving before (record before { table = known.borrow-add.new }) it.call none it.is_next refl
+          (λ text is_whole heard. (_, _,
+            accepts known.args.number it.is_call.0
+              (use_is before.table known.args.number known.at.ensures.value known.in-Some.is known.in-Door.is) refl,
+            ap (λ u. record (ledger_of _ before text is_whole heard) { uses = u })
+              (ap (λ r. opened r Guest (uses_of before.table)) (sym gave.0) ∙ sym known.add-guest.ensures.uses),
+            ap (λ n. guest_if n (caller it.call)) none_new))) }
+
+pub hub-impl-Hub-W-take_guest-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-take_guest-returns-goal {𝓁}
+hub-impl-Hub-W-take_guest-returns generics known =
+    let (it, gave) = known.accept4-answer.ensures.io in
+    let before = known.args.self.old in
+    let is_new : new_number it.call.result (uses_of before.table) ≡ some known.in_ok-guest.field-0 =
+      ap (λ r. new_number r (uses_of before.table)) (sym gave.0)
+        ∙ rw known.in_ok-guest.is at known.add-guest.ensures.number in
+    let from : known.address.result ≡ caller it.call = known.address.ensures.value
+      ∙ λ i. place_in ((known.min.ensures.value ∙ ap (λ n. min n 128) (known.from_le_bytes.ensures.value.0
+          ∙ ap of_little_endian (whole _ _ _ gave.1.1.1.0.1 gave.1.1.1.1.0
+            ∙ ap (filled [ 128, 0, 0, 0 ]) (second it.call.received)))) i)
+        (whole _ _ _ gave.1.0.1 gave.1.1.0 i) in
+    record { plain = tt; io = owed_to known.end-self
+        (by_giving before (record before { table = known.borrow-add.new }) it.call
+          (guest_if (some known.in_ok-guest.field-0) known.address.result) it.is_next refl
+          (λ text is_whole heard. (_, _,
+            accepts known.args.number it.is_call.0
+              (use_is before.table known.args.number known.at.ensures.value known.in-Some.is known.in-Door.is) refl,
+            ap (λ u. record (ledger_of _ before text is_whole heard) { uses = u })
+              (ap (λ r. opened r Guest (uses_of before.table)) (sym gave.0) ∙ sym known.add-guest.ensures.uses),
+            λ i. guest_if (is_new i) (sym from i)))) }
+
+pub hub-impl-Hub-W-listen-read-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-listen-read-always-goal {𝓁}
+hub-impl-Hub-W-listen-read-always generics known =
+    own_steps λ _ it. trying_to_give known.args.self.old it.0.call it.0.is_next (λ _ _ _. (_, _,
+      listens known.args.number _ known.in-Client.field-0 known.in-Client.field-1 it.0.is_call.0
+        (use_is known.args.self.old.table known.args.number known.at-connection.ensures.value known.in-Some.is
+          known.in-Client.is)))
+
+pub hub-impl-Hub-W-listen-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-listen-returns-goal {𝓁}
+hub-impl-Hub-W-listen-returns generics known =
+    let (it, gave) = known.read.ensures.io in
+    let before = known.args.self.old in
+    let connection = known.in-Client.field-0 in
+    let came : (given : Option Given) → piece_of connection (bytes_read it.call) it.call.result ≡ given
+        → Owes generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+          before known.io.old before given known.read.io =
+              λ given is. by_giving before before it.call given it.is_next refl (λ _ _ _. (_, _,
+        listens known.args.number _ connection known.in-Client.field-1 it.is_call.0
+          (use_is before.table known.args.number known.at-connection.ensures.value known.in-Some.is known.in-Client.is),
+        refl, is)) in
+    record { plain = tt; io = elim known.after-match-checked.branch [
+        | inl way ↦
+          let result : it.call.result ≡ pos 0 =
+            sym gave.0 ∙ rw way.in-Ok.is at known.checked.ensures.value ∙ ap pos way.in_0.is in
+          λ path config told. hears_end before connection way.step.ensures.value path config _
+            (came (some (an_end connection)) (ap (piece_of connection (bytes_read it.call)) result) path config told)
+        | inr (inl way) ↦
+          let count = way.in-Ok.field-0 in
+          let result : it.call.result ≡ pos count = sym gave.0 ∙ rw way.in-Ok.is at known.checked.ensures.value in
+          let bytes : bytes_read it.call ≡ way.split_at.result.0.now = sym (way.split_at.ensures.front
+            ∙ bytes_are it.call count known.borrow-read.new result it.is_call.1 gave.1.0.1) in
+          λ path config told. hears_piece before connection way.split_at.result.0 way.step-in_default.ensures.value
+            path config _ (came (some (a_piece connection way.split_at.result.0.now))
+              (ap (piece_of connection (bytes_read it.call)) result
+                ∙ a_piece_came connection (bytes_read it.call) count
+                (λ none_. grind only (way.in_default-checked.is, none_))
+                ∙ ap (λ b. some (a_piece connection b)) bytes) path config told)
+        | inr (inr (inl way)) ↦
+          let failed = ap is_success (sym gave.0) ∙ rw way.in-Err.is at known.checked.ensures.value in
+          λ path config told. noted before _ tt way.step-in_default-2.ensures.value _ path config
+            (came none (nothing_came connection (bytes_read it.call) it.call.result failed).0 path config told)
+        | inr (inr (inr way)) ↦
+          let failed = ap is_success (sym gave.0) ∙ rw way.in-Err.is at known.checked.ensures.value in
+          ended way.end-self (came none (nothing_came connection (bytes_read it.call) it.call.result failed).0)
+      ] }
+
+pub hub-impl-Hub-W-offer-sendto-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-offer-sendto-always-goal {𝓁}
+hub-impl-Hub-W-offer-sendto-always generics known =
+    let (at, has, same_number) = known.find-stream.ensures.value _ known.in-Some-find.is in
+    own_steps λ _ it. trying_to_give known.args.self.old it.call it.is_next (λ _ _ _. (_, _,
+      offers known.args.number known.in-Client.field-1 at known.in-Some-find.field-0.now
+        (it.is_call.0 ∙ to_nobody known.args.number known.waiting-2.ensures.value)
+        (use_is known.args.self.old.table known.args.number known.at-connection.ensures.value known.in-Some.is
+          (known.in-Client.is ∙ ap (λ n. Client n known.in-Client.field-1) (sym same_number)))
+        (subst (λ streams. HasAt streams at known.in-Some-find.field-0.now) known.streams.ensures.value has)))
+
+pub hub-impl-Hub-W-offer-returns-in_err-answer {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-offer-returns-in_err-answer-goal {𝓁}
+hub-impl-Hub-W-offer-returns-in_err-answer generics known =
+    let (it, gave) = known.sendto.ensures.io in
+    let before = known.args.self.old in
+    let number = known.args.number in
+    let connection = known.in-Client.field-0 in
+    let stream = known.in-Some-find.field-0.now in
+    let (at, has, same_number) = known.find-stream.ensures.value _ known.in-Some-find.is in
+    let failed = ap is_success (sym gave.0) ∙ rw known.in_err-answer.is at known.checked-answer.ensures.value in
+    let count : known.match-answer.count ≡ count_of it.call = elim known.match-answer.branch [
+        | inl way ↦ cc only (way.in-Ok.is, known.in_err-answer.is)
+        | inr way ↦ way.count-is ∙ sym (no_bytes_sent it.call it.call.result failed)
+      ] in
+    let left : known.saturating_sub.result ≡ length stream.waiting - count_of it.call =
+      known.saturating_sub.ensures.value
+          ∙ λ i. (known.len-length.ensures.value ∙ ap length known.waiting.ensures.value) i - count i in
+    record { plain = tt; io = ended known.end-self
+        (by_giving before (record before { table = known.borrow-put.new }) it.call none it.is_next refl
+          (λ text is_whole heard. (_, _,
+            offers number known.in-Client.field-1 at stream
+              (it.is_call.0 ∙ to_nobody number known.waiting-2.ensures.value)
+              (use_is before.table number known.at-connection.ensures.value known.in-Some.is
+                (known.in-Client.is ∙ ap (λ n. Client n known.in-Client.field-1) (sym same_number)))
+              (subst (λ streams. HasAt streams at stream) known.streams.ensures.value has),
+            ap (λ u. record (ledger_of _ before text is_whole heard) { uses = u })
+              ((λ i. put number (some (Client (same_number i) (sym left i))) (uses_of before.table))
+                ∙ sym known.put.ensures.value),
+            (nothing_came stream.number [] it.call.result failed).1))) }
+
+pub hub-impl-Hub-W-offer-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-offer-returns-goal {𝓁}
+hub-impl-Hub-W-offer-returns generics known =
+    let (it, gave) = known.sendto.ensures.io in
+    let before = known.args.self.old in
+    let number = known.args.number in
+    let connection = known.in-Client.field-0 in
+    let stream = known.in-Some-find.field-0.now in
+    let (at, has, same_number) = known.find-stream.ensures.value _ known.in-Some-find.is in
+    let result : it.call.result ≡ pos known.in_ok-answer.field-0 =
+      sym gave.0 ∙ rw known.in_ok-answer.is at known.checked-answer.ensures.value in
+    let same_count : known.match-answer.count ≡ known.in_ok-answer.field-0 = elim known.match-answer.branch [
+        | inl way ↦ way.count-is ∙ grind_qf only (way.in-Ok.is, known.in_ok-answer.is)
+        | inr way ↦ cc only (way.in-Err.is, known.in_ok-answer.is)
+      ] in
+    let count : known.match-answer.count ≡ count_of it.call =
+      same_count ∙ ap (λ r. elim r [ pos n ↦ n | _ ↦ 0 ]) (sym result) in
+    let left : known.saturating_sub.result ≡ length stream.waiting - count_of it.call =
+      known.saturating_sub.ensures.value
+          ∙ λ i. (known.len-length.ensures.value ∙ ap length known.waiting.ensures.value) i - count i in
+    let owes = (by_giving before (record before { table = known.borrow-put.new }) it.call
+        (some (a_share connection known.match-answer.count)) it.is_next refl
+          (λ text is_whole heard. (_, _,
+            offers number known.in-Client.field-1 at stream
+              (it.is_call.0 ∙ to_nobody number known.waiting-2.ensures.value)
+              (use_is before.table number known.at-connection.ensures.value known.in-Some.is
+                (known.in-Client.is ∙ ap (λ n. Client n known.in-Client.field-1) (sym same_number)))
+              (subst (λ streams. HasAt streams at stream) known.streams.ensures.value has),
+            ap (λ u. record (ledger_of _ before text is_whole heard) { uses = u })
+              ((λ i. put number (some (Client (same_number i) (sym left i))) (uses_of before.table))
+                ∙ sym known.put.ensures.value),
+            ap (share_of stream.number) result
+              ∙ λ i. some (a_share (same_number i) (sym same_count i))))) in
+    record { plain = tt; io = λ path config told. hears_share
+        (record before { table = known.borrow-put.new }) connection
+        known.match-answer.count known.step.ensures.value path config _ (owes path config told) }
+
+pub hub-impl-Hub-W-write-sendto-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-write-sendto-always-goal {𝓁}
+hub-impl-Hub-W-write-sendto-always generics known =
+    own_steps λ _ it. trying known.args.self.old it.call it.is_next (λ _ _ _ _ _. (_,
+      writes known.args.number known.in-Line.field-0 known.in-Line.field-1
+        (it.is_call.0 ∙ to_nobody known.args.number
+          (known.deref.ensures.value ∙ ap (λ t. t.waiting) known.take-talk.ensures.talk))
+        (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some.is known.in-Line.is)))
+
+pub hub-impl-Hub-W-write-returns-in_err-answer {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-write-returns-in_err-answer-goal {𝓁}
+hub-impl-Hub-W-write-returns-in_err-answer generics known =
+    let (it, gave) = known.sendto.ensures.io in
+    let before = known.args.self.old in
+    let failed = ap is_success (sym gave.0) ∙ rw known.in_err-answer.is at known.checked-answer.ensures.value in
+    let waiting = (talks_of before.talks known.args.number).waiting in
+    let left : known.after-match-answer.talk-waiting ≡ drop (count_of it.call) waiting =
+      elim known.after-match-answer.branch [
+        | inl way ↦ cc only (way.in-Ok.is, known.in_err-answer.is)
+        | inr way ↦ way.talk-waiting-is ∙ ap (λ t. t.waiting) known.take-talk.ensures.talk
+          ∙ ap (λ n. drop n waiting) (sym (no_bytes_sent it.call it.call.result failed))
+      ] in
+    record { plain = tt; io = ended known.end-self
+        (line_written before known.borrow-set.new known.borrow-take.new known.args.number _ _ it.call _ it.is_next
+          (it.is_call.0 ∙ to_nobody known.args.number
+            (known.deref.ensures.value ∙ ap (λ t. t.waiting) known.take-talk.ensures.talk))
+          (use_is before.table known.args.number known.at.ensures.value known.in-Some.is known.in-Line.is)
+          (known.set.ensures.value ∙ ap (λ t. put known.args.number
+            (record { waiting = known.after-match-answer.talk-waiting; heard = t.heard })
+                (talks_of known.borrow-take.new))
+              known.take-talk.ensures.talk) known.take-talk.ensures.rest left) }
+
+pub hub-impl-Hub-W-write-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-write-returns-goal {𝓁}
+hub-impl-Hub-W-write-returns generics known =
+    let (it, gave) = known.sendto.ensures.io in
+    let before = known.args.self.old in
+    let waiting = (talks_of before.talks known.args.number).waiting in
+    let left : known.after-match-answer.talk-waiting ≡ drop (count_of it.call) waiting =
+      elim known.after-match-answer.branch [
+        | inl way ↦
+          let count : it.call.result ≡ pos way.in-Ok.field-0 =
+            sym gave.0 ∙ rw way.in-Ok.is at known.checked-answer.ensures.value in
+          way.talk-waiting-is ∙ way.split_off-waiting.ensures.rest
+            ∙ (λ i. drop ((way.min-count.ensures.value ∙ ap (min way.in-Ok.field-0) way.len.ensures.value) i)
+              known.take-talk.result.waiting)
+            ∙ drop_least way.in-Ok.field-0 known.take-talk.result.waiting
+            ∙ (λ i. drop (elim (sym count i) [ pos n ↦ n | _ ↦ 0 ]) (known.take-talk.ensures.talk i).waiting)
+        | inr way ↦ cc only (way.in-Err.is, known.in_ok-answer.is)
+      ] in
+    record { plain = tt; io = ended known.end-self
+        (line_written before known.borrow-set.new known.borrow-take.new known.args.number _ _ it.call _ it.is_next
+          (it.is_call.0 ∙ to_nobody known.args.number
+            (known.deref.ensures.value ∙ ap (λ t. t.waiting) known.take-talk.ensures.talk))
+          (use_is before.table known.args.number known.at.ensures.value known.in-Some.is known.in-Line.is)
+          (known.set.ensures.value ∙ ap (λ t. put known.args.number
+            (record { waiting = known.after-match-answer.talk-waiting; heard = t.heard })
+                (talks_of known.borrow-take.new))
+              known.take-talk.ensures.talk) known.take-talk.ensures.rest left) }
+
+pub hub-impl-Hub-W-read-read-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-read-read-always-goal {𝓁}
+hub-impl-Hub-W-read-read-always generics known =
+    own_steps λ _ it. trying known.args.self.old it.0.call it.0.is_next (λ _ _ _ _ _. (_,
+      reads known.args.number _ known.in-Line.field-0 known.in-Line.field-1 it.0.is_call.0
+        (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some.is known.in-Line.is)
+        (sym known.is_ready.ensures.value ∙ known.if-is_ready.is)))
+
+pub hub-impl-Hub-W-read-returns-in_err-count {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-read-returns-in_err-count-goal {𝓁}
+hub-impl-Hub-W-read-returns-in_err-count generics known =
+    let (it, gave) = known.read.ensures.io in
+    let before = known.args.self.old in
+    let number = known.args.number in
+    let failed = ap is_success (sym gave.0) ∙ rw known.in_err-count.is at known.checked-count.ensures.value in
+    record { plain = tt; io = ended known.end-self
+        (by_call before before it.call it.is_next refl (λ text is_whole heard _ _. (heard, _,
+          reads number _ known.in-Line.field-0 known.in-Line.field-1 it.is_call.0
+            (use_is before.table number known.at.ensures.value known.in-Some.is known.in-Line.is)
+            (sym known.is_ready.ensures.value ∙ known.if-is_ready.is),
+          ap (λ t. record (ledger_of _ before text is_whole heard) { talks = t })
+            (put_same number _ (talks_of before.talks)
+              (ap (λ h. record (talks_of before.talks number) { heard = h })
+                (ap ((talks_of before.talks number).heard ++◌) (nothing_read it.call failed) ∙ append-nil _)))))) }
+
+pub hub-impl-Hub-W-read-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-read-returns-goal {𝓁}
+hub-impl-Hub-W-read-returns generics known =
+    let (it, gave) = known.read.ensures.io in
+    let before = known.args.self.old in
+    let number = known.args.number in
+    let count : it.call.result ≡ pos known.in_ok-count.field-0 =
+      sym gave.0 ∙ rw known.in_ok-count.is at known.checked-count.ensures.value in
+    record { plain = tt; io = ended known.end-self
+        (line_read before known.borrow-set.new known.borrow-take.new number _ _ _ it.call _ it.is_next it.is_call.0
+          (use_is before.table number known.at.ensures.value known.in-Some.is known.in-Line.is)
+          (sym known.is_ready.ensures.value ∙ known.if-is_ready.is)
+          (known.set.ensures.value ∙ ap (λ t. put number
+            (record { waiting = t.waiting; heard = known.borrow-add.new }) (talks_of known.borrow-take.new))
+              known.take-talk.ensures.talk) known.take-talk.ensures.rest
+          (known.add.ensures.value ∙ λ i. (known.take-talk.ensures.talk i).heard
+            ++ (known.split_at.ensures.front
+                ∙ bytes_are it.call _ known.borrow-read.new count it.is_call.1 gave.1.0.1) i)) }

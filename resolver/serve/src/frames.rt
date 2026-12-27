@@ -53,6 +53,7 @@ impl Frames {
     /// Takes the first message, if it is there and has at most `most` bytes.
     pub fn next(&mut self, most: usize) -> Next
         ensures { specs.IsNext self.old self.new most result }
+        ensures short { result ≡ types.TooLong → most < 65535 }
     {
         let Some(size) = self.size() else {
             return Next::More;

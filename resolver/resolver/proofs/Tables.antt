@@ -4,12 +4,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod Tables ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.resolver.specs use put
 from native.Bool use eqb
 from native.List use drop, elements, get_elem?, get_or, length, lengths, set
-from std.Bool use cond
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some, some_inj
-from std.Path use ap, ◌≡◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {A : Type 0} where
   pub past_the_end : (list : List (Option A)) (n : ℕ) → length list ≤ n → get_or list n none ≡ none
@@ -30,3 +31,45 @@ mod _ {A : Type 0} where
   pub front_is : (list : List A) {it : A} → get_elem? list 0 ≡ some it → list ≡ it ∷ drop 1 list
   front_is [] is = cc only is
   front_is (_ ∷ list) is = ap (◌∷ list) (some_inj.0 is)
+
+  -- The same for a table without gaps.
+  pub at_set : (list : List A) (i n : ℕ) (what other : A) → i < length list
+      → get_or (set list i what) n other ≡ cond (eqb n i) what (get_or list n other)
+  at_set list i n what other in_it = grind (elements, lengths)
+
+  pub past_all : (list : List A) (n : ℕ) (other : A) → length list ≤ n → get_or list n other ≡ other
+  past_all list n other past = grind (elements, lengths)
+
+  pub one_other : (list : List A) (n : ℕ) (other : A) → get_or (list ++ [ other ]) n other ≡ get_or list n other
+  one_other list n other = grind (elements, lengths)
+
+  -- ---- What each number stands for
+
+  pub put_twice : (number : ℕ) (it was : A) (all : ℕ → A) → put number it (put number was all) ≡ put number it all
+  put_twice number it was all = fun_ext λ other. either (eqb other number) (all other)
+    where
+      either : (same : Bool) (old : A) → cond same it (cond same was old) ≡ cond same it old
+      either true _ = refl
+      either false _ = refl
+
+  pub put_same : (number : ℕ) (it : A) (all : ℕ → A) → it ≡ all number → put number it all ≡ all
+  put_same number it all is = fun_ext λ other. either other (eqb other number) refl
+    where
+      either : (other : ℕ) (same : Bool) → eqb other number ≡ same → cond same it (all other) ≡ all other
+      either other true same = is ∙ ap all (sym (grind only same))
+      either _ false _ = refl
+
+  -- ---- A list that is looked at from the front
+
+  pub the_next : (passed : List A) (it : A) (rest : List A) → get_elem? (passed ++ it ∷ rest) (length passed) ≡ some it
+  the_next [] _ _ = refl
+  the_next (_ ∷ passed) it rest = the_next passed it rest
+
+  pub each_more : (Holds : A → Type 0) (list : List A) (last : A)
+      → ((at : ℕ) (it : A) → get_elem? list at ≡ some it → Holds it) → Holds last
+      → (at : ℕ) (it : A) → get_elem? (list ++ [ last ]) at ≡ some it → Holds it
+  each_more Holds [] _ _ holds zero _ is = subst Holds (some_inj.0 is) holds
+  each_more _ [] _ _ _ (suc _) _ never = cc only never
+  each_more _ (_ ∷ _) _ all _ zero it is = all zero it is
+  each_more Holds (_ ∷ list) last all holds (suc at) it is =
+      each_more Holds list last (λ n x has. all (suc n) x has) holds at it is

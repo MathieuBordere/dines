@@ -4,13 +4,14 @@
 
 use crate::log;
 use crate::places::{address, anywhere, bytes, is_same, server, DNS, ROOM};
-use crate::system::{self, EINTR, PACKET};
+use crate::system::{self, EAGAIN, EINTR, PACKET};
 use crate::table::{checked, Table, Use, EBADF};
+use crate::talks::{Talk, Talks, MOST_MESSAGE};
 use lookup::{Moment, Origin, Query};
 use resolve::Address;
-use serve::{Datagram, Event, Outcome, Report, Server, Stream};
+use serve::{framed, Datagram, Event, Next, Outcome, Report, Server, Stream};
 use std::collections::VecDeque;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::linux;
 use trust::World;
 
@@ -23,8 +24,6 @@ const PORTS: u64 = 65_536 - FIRST_PORT;
 const TRIES: u64 = 10;
 /// Milliseconds. The calendar may jump, and it is only read after a wait.
 const LONGEST_WAIT: u64 = 1_000;
-/// Over TCP, the length has 2 bytes.
-const MOST_MESSAGE: usize = 65_535;
 const MOST_EVENTS: u32 = 64;
 /// The room for them.
 pub const EVENTS: usize = 768;
@@ -39,11 +38,12 @@ const IN_PROGRESS: isize = -115;
 #[derive(Drop)]
 pub struct Hub<W: World> {
     table: Table,
+    talks: Talks,
     /// Milliseconds of the monotonic clock, and seconds of the calendar.
     now: u64,
     calendar: u64,
-    /// Packets of clients. The kernel only keeps some hundred, and checking signatures takes milliseconds, so a burst of
-    /// questions could get lost meanwhile. That is why they wait here too.
+    /// Packets of clients. The kernel only keeps some hundred, and checking signatures takes milliseconds, so a burst
+    /// of questions could get lost meanwhile. That is why they wait here too.
     waiting: VecDeque<(SocketAddr, Vec<u8>)>,
     /// How many bytes wait.
     bytes: usize,
@@ -57,7 +57,7 @@ pub struct Hub<W: World> {
 
 /// What the server said to an event. What it wants to be done waits in the hub.
 #[derive(Clone, Copy)]
-pub enum Answer {
+enum Answer {
     NotDone,
     /// The number of the new connection.
     Opens(u64),
@@ -74,16 +74,19 @@ fn append<T: Drop>(queue: &mut VecDeque<T>, more: Vec<T>)
 }
 
 impl<W: World> Hub<W> {
+    /// No connection is open yet.
     pub fn new(table: Table, now: u64, calendar: u64, server: Server<W>) -> Hub<W>
         ensures holds {
             (result.table ≡ table) × (result.now ≡ now) × (result.calendar ≡ calendar) × (result.server ≡ server)
         }
+        ensures silent { specs.talks_of result.talks ≡ (λ _. specs.silent) }
         ensures empty {
             (result.waiting ≡ []) × (result.datagrams ≡ []) × (result.queries ≡ []) × (result.reports ≡ [])
         }
     {
         Hub {
             table,
+            talks: Talks::new(),
             now,
             calendar,
             waiting: VecDeque::new(),
@@ -146,14 +149,24 @@ impl<W: World> Hub<W> {
         Ok(true)
     }
 
-    /// Something that needs no random number. `event` has the time of the hub.
-    pub fn note(&mut self, event: Event) -> Answer
-        requires { specs.IsNote self.old.now event }
+    /// The connection with this number is gone.
+    pub fn hang_up(&mut self, connection: u64)
         ensures {
-            (calls : List specs.Exchange) → specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old calls self.new calls
+            (calls : List specs.Exchange)
+                → specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old calls self.new calls
         }
     {
-        self.step(event)
+        self.step(Event::Disconnected(connection));
+    }
+
+    /// Forgets connections whose time is over.
+    pub fn sweep(&mut self)
+        ensures {
+            (calls : List specs.Exchange)
+                → specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old calls self.new calls
+        }
+    {
+        self.step(Event::Sweep(self.now));
     }
 
     /// The query with this token failed, or couldn't be sent.
@@ -191,17 +204,39 @@ impl<W: World> Hub<W> {
         }
     }
 
-    /// A message that came over TCP from the name server that this query went to.
-    pub fn pass_message(&mut self, token: u64, address: Address, packet: &[u8]) -> Result<(), i32>
+    /// The next whole message that came over the connection of a query. `false` if there is none.
+    pub fn pass_message(&mut self, number: u32) -> Result<bool, i32>
         requires moments { (now : ℕ) → W-World.happens now }
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
         }
         ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
     {
+        let Some(Use::Line(token, address)) = self.table.at(number) else {
+            return Ok(false);
+        };
+        if !self.talks.is_ready(number) {
+            return Ok(false);
+        }
         let moment = self.moment()?;
-        self.step(Event::Arrived(moment, Origin { token, address, port: DNS, tcp: true }, packet));
-        Ok(())
+        let packet = self.pick(number);
+        self.step(Event::Arrived(moment, Origin { token, address, port: DNS, tcp: true }, &packet));
+        Ok(true)
+    }
+
+    /// Takes the next message of this connection, which has to be there.
+    fn pick(&mut self, number: u32) -> Vec<u8>
+        requires { specs.is_ready (specs.talks_of self.old.talks number).heard 65535 ≡ true }
+        ensures { specs.Picks W self.old number result self.new }
+    {
+        let mut talk = self.talks.take(number);
+        let next = talk.heard.next(MOST_MESSAGE);
+        self.talks.set(number, talk);
+        match next {
+            Next::Whole(packet) => packet,
+            // It is there, and none is too long for 2 bytes.
+            _ => Vec::new(),
+        }
     }
 
     pub fn open_datagrams(&mut self, is_four: bool) -> Result<u32, i32>
@@ -228,7 +263,10 @@ impl<W: World> Hub<W> {
         }
         ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
     {
-        self.table.close(number)
+        self.table.close(number);
+        if number > 2 {
+            self.talks.set(number, Talk::new(Vec::new()));
+        }
     }
 
     /// Tells epoll what to look for.
@@ -250,8 +288,8 @@ impl<W: World> Hub<W> {
         system::send_at_once(number)
     }
 
-    /// Tries one random port for a new socket, which makes forged replies harder (RFC 5452, section 9.2). Returns whether
-    /// that one was free.
+    /// Tries one random port for a new socket, which makes forged replies harder (RFC 5452, section 9.2). Returns
+    /// whether that one was free.
     pub fn take_port(&mut self, number: u32, is_four: bool) -> Result<bool, i32>
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
@@ -320,19 +358,17 @@ impl<W: World> Hub<W> {
         Ok(())
     }
 
-    /// Opens the connection for the first query, which is over TCP. That may take a while. The packet comes back, to be
-    /// written later.
-    pub fn dial(&mut self, number: u32) -> Result<Vec<u8>, i32>
+    /// Opens the connection for the first query, which is over TCP. That may take a while.
+    pub fn dial(&mut self, number: u32) -> Result<(), i32>
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
         }
         ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
-        ensures short { (packet : List ℕ) → result ≡ Ok packet → length packet ≤ 65535 }
     {
         let Some(query) = self.queries.front() else {
             return Err(EBADF);
         };
-        let (address, tcp, length) = (query.address, query.tcp, query.packet.len());
+        let (token, address, tcp, length) = (query.token, query.address, query.tcp, query.packet.len());
         let Some(Use::Stream) = self.table.at(number) else {
             return Err(EBADF);
         };
@@ -340,16 +376,63 @@ impl<W: World> Hub<W> {
         if !tcp || length > MOST_MESSAGE {
             return Err(EBADF);
         }
+        let talk = Talk::new(framed(&query.packet));
         let place = bytes(server(address));
         let answer = linux::connect(number, Some(&place), place.len() as u32);
         if answer < 0 && answer != IN_PROGRESS {
             return Err(checked(answer).err().unwrap_or(EBADF));
         }
-        self.table.put(number, Some(Use::Line));
-        match self.queries.pop_front() {
-            Some(query) => Ok(query.packet),
-            None => Err(EBADF),
+        self.table.put(number, Some(Use::Line(token, address)));
+        self.talks.set(number, talk);
+        self.queries.pop_front();
+        Ok(())
+    }
+
+    /// Whether the server took all of the query that goes over this connection.
+    pub fn is_sent(&self, number: u32) -> bool {
+        self.talks.is_sent(number)
+    }
+
+    /// Sends what is left of the query of this connection.
+    pub fn write(&mut self, number: u32) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
         }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(Use::Line(_, _)) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        let mut talk = self.talks.take(number);
+        let answer = checked(linux::sendto(number, &talk.waiting, QUIET, None, 0));
+        if let Ok(count) = answer {
+            let count = count.min(talk.waiting.len());
+            talk.waiting = talk.waiting.split_off(count);
+        }
+        self.talks.set(number, talk);
+        answer?;
+        Ok(())
+    }
+
+    /// Hears more from a name server. `false` if that was the end. As long as a whole message is left, this does
+    /// nothing.
+    pub fn read(&mut self, number: u32, buffer: &mut [u8; PACKET]) -> Result<bool, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(Use::Line(_, _)) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        if self.talks.is_ready(number) {
+            return Ok(true);
+        }
+        let count = checked(linux::read(number, buffer))?;
+        let mut talk = self.talks.take(number);
+        talk.heard.add(buffer.split_at(count).0);
+        self.talks.set(number, talk);
+        Ok(count > 0)
     }
 
     /// The next packet at the socket of a query over UDP. One from another address than was asked is thrown away.
@@ -429,12 +512,33 @@ impl<W: World> Hub<W> {
         true
     }
 
-    /// The next connection of a client, and where it comes from.
-    pub fn accept(&mut self, number: u32) -> Result<(u32, Option<SocketAddr>), i32>
+    /// The next connection of a client: its descriptor, and the number that the server gave it. `None` if it had to be
+    /// closed.
+    pub fn accept(&mut self, number: u32) -> Result<Option<(u32, u64)>, i32>
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
         }
         ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let (guest, from) = self.take_guest(number)?;
+        if let Some(from) = from {
+            if let Some(connection) = self.greet(guest, from) {
+                return Ok(Some((guest, connection)));
+            }
+        }
+        self.close(guest);
+        Ok(None)
+    }
+
+    /// The next connection, and where it comes from. The server has to hear of it at once.
+    fn take_guest(&mut self, number: u32) -> Result<(u32, Option<SocketAddr>), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io {
+            specs.Owes W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new
+                (specs.guest_in result) io.new
+        }
     {
         let Some(Use::Door) = self.table.at(number) else {
             return Err(EBADF);
@@ -446,29 +550,80 @@ impl<W: World> Hub<W> {
         Ok((guest, address(&place, (u32::from_le_bytes(size) as usize).min(ROOM))))
     }
 
-    /// From a connection. 0 is its end.
-    pub fn read(&self, number: u32, buffer: &mut [u8]) -> Result<usize, i32>
-        always io {
-            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.now io.old) io.log
+    /// Whether the server takes this connection, and then its number.
+    fn greet(&mut self, guest: u32, from: SocketAddr) -> Option<u64>
+        ensures {
+            specs.Settles W W-World.settings W-World.happens W-World.cache_size self.old
+                (Some (specs.a_guest guest from)) self.new
         }
-        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.now io.old self.now io.new }
     {
-        if !self.table.is_connection(number) {
-            return Err(EBADF);
-        }
-        checked(linux::read(number, buffer))
+        let Answer::Opens(connection) = self.step(Event::Connected(self.now, from.ip())) else {
+            return None;
+        };
+        self.table.put(guest, Some(Use::Client(connection, 0)));
+        Some(connection)
     }
 
-    pub fn write(&self, number: u32, packet: &[u8]) -> Result<usize, i32>
+    /// Passes on what a client sent over its connection, or that this ended. If the connection failed, it is gone.
+    pub fn listen(&mut self, number: u32, buffer: &mut [u8])
         always io {
-            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.now io.old) io.log
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
         }
-        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.now io.old self.now io.new }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
     {
-        if !self.table.is_connection(number) {
-            return Err(EBADF);
+        let Some(Use::Client(connection, _)) = self.table.at(number) else {
+            return;
+        };
+        match checked(linux::read(number, buffer)) {
+            Ok(0) => {
+                self.step(Event::Ended(connection));
+            }
+            Ok(count) => {
+                self.step(Event::Heard(connection, buffer.split_at(count).0));
+            }
+            Err(EAGAIN | EINTR) => {}
+            Err(_) => {
+                self.step(Event::Disconnected(connection));
+            }
         }
-        checked(linux::sendto(number, packet, QUIET, None, 0))
+    }
+
+    /// Sends all that waits for a client. Linux may take only a part.
+    pub fn offer(&mut self, number: u32) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(Use::Client(connection, _)) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        let Some(stream) = find(self.server.streams(), connection) else {
+            return Err(EBADF);
+        };
+        let length = stream.waiting().len();
+        let answer = checked(linux::sendto(number, stream.waiting(), QUIET, None, 0));
+        let count = match answer {
+            Ok(count) => count,
+            Err(_) => 0,
+        };
+        self.table.put(number, Some(Use::Client(connection, length.saturating_sub(count) as u64)));
+        answer?;
+        self.step(Event::Took(self.now, connection, count));
+        Ok(())
+    }
+
+    /// Whether Linux was offered all that waits for clients.
+    fn is_offered(&self) -> bool
+        ensures { result ≡ true → specs.AreOffered (specs.uses_of self.now.table) self.now.server.streams }
+    {
+        for stream in self.server.streams() {
+            let left = stream.waiting().len();
+            if left > 0 && !self.table.has_client(stream.number(), left as u64) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Looks at both clocks.
@@ -487,8 +642,8 @@ impl<W: World> Hub<W> {
         Ok(())
     }
 
-    /// Asks epoll what happened. If nothing is left to do, this waits for it, but not past the next timer. Returns how many
-    /// events the buffer holds.
+    /// Asks epoll what happened. If nothing is left to do, this waits for it, but not past the next timer. Returns how
+    /// many events the buffer holds.
     pub fn rest(&mut self, poll: u32, is_busy: bool, buffer: &mut [u8; EVENTS]) -> Result<usize, i32>
         requires moments { (now : ℕ) → W-World.happens now }
         always io {
@@ -496,8 +651,12 @@ impl<W: World> Hub<W> {
         }
         ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
     {
-        let is_empty = self.waiting.is_empty() && self.datagrams.is_empty() && self.queries.is_empty() && self.reports.is_empty();
-        if is_busy || !is_empty {
+        let is_empty = self.waiting.is_empty()
+            && self.datagrams.is_empty()
+            && self.queries.is_empty()
+            && self.reports.is_empty();
+        // The loop offers it all before it comes here. If something was missed, it gets another chance.
+        if is_busy || !is_empty || !self.is_offered() {
             return happened(linux::epoll_wait(poll, buffer, MOST_EVENTS, 0));
         }
         let moment = self.moment()?;
@@ -526,7 +685,8 @@ impl<W: World> Hub<W> {
     /// The next query whose socket has to be closed.
     pub fn next_close(&mut self) -> Option<u64>
         ensures {
-            (calls : List specs.Exchange) → specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old calls self.new calls
+            (calls : List specs.Exchange)
+                → specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old calls self.new calls
         }
     {
         self.closes.pop_front()
@@ -536,9 +696,23 @@ impl<W: World> Hub<W> {
         !self.waiting.is_empty()
     }
 
-    pub fn streams(&self) -> &[Stream] {
-        self.server.streams()
+    /// The connection with this number, if it may go on.
+    pub fn stream(&self, connection: u64) -> Option<&Stream> {
+        find(self.server.streams(), connection)
     }
+}
+
+fn find(streams: &[Stream], number: u64) -> Option<&Stream>
+    ensures {
+        (it : _) → result ≡ Some it → (at : ℕ) × specs.HasAt streams.now at it.now × (it.now.number ≡ number)
+    }
+{
+    for stream in streams {
+        if stream.number() == number {
+            return Some(stream);
+        }
+    }
+    None
 }
 
 /// How many events there are. A signal may interrupt the wait.

@@ -10,3 +10,5 @@ pub from Ledgers use *
 pub from Stories use *
 pub from Hubs use *
 pub from Rattle.serve.specs.Runs use Occurs
+pub from Rattle.serve.specs.Frames use is_ready
+pub from Rattle.core.specs.Sequences.Slice use HasAt

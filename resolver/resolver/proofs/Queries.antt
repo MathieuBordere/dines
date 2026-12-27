@@ -10,14 +10,12 @@ from Rattle.lookup.contracts use log-Log-read-Hidden
 from Rattle.serve.contracts use frames-Frames-read-Hidden
 from Rattle.resolver.crate.needs use
     hub-impl-Hub-W-broken-moment-moment-always-goal, hub-impl-Hub-W-broken-returns-goal,
-    hub-impl-Hub-W-broken-returns-in_err-moment-goal, hub-impl-Hub-W-close-close-always-goal,
-    hub-impl-Hub-W-close-returns-goal, hub-impl-Hub-W-join-connect-always-goal, hub-impl-Hub-W-join-returns-goal,
-    hub-impl-Hub-W-join-returns-in_err-checked-goal, hub-impl-Hub-W-next-moment-moment-always-goal,
-    hub-impl-Hub-W-next-returns-goal, hub-impl-Hub-W-next-returns-in_err-moment-goal, hub-impl-Hub-W-note-returns-goal,
-    hub-impl-Hub-W-open_datagrams-open_datagrams-always-goal, hub-impl-Hub-W-open_datagrams-returns-goal,
-    hub-impl-Hub-W-open_stream-open_stream-always-goal, hub-impl-Hub-W-open_stream-returns-goal,
-    hub-impl-Hub-W-pass_message-moment-moment-always-goal, hub-impl-Hub-W-pass_message-returns-goal,
-    hub-impl-Hub-W-pass_message-returns-in_err-moment-goal, hub-impl-Hub-W-send_at_once-returns-goal,
+    hub-impl-Hub-W-broken-returns-in_err-moment-goal, hub-impl-Hub-W-join-connect-always-goal,
+    hub-impl-Hub-W-join-returns-goal, hub-impl-Hub-W-join-returns-in_err-checked-goal,
+    hub-impl-Hub-W-next-moment-moment-always-goal, hub-impl-Hub-W-next-returns-goal,
+    hub-impl-Hub-W-next-returns-in_err-moment-goal, hub-impl-Hub-W-open_datagrams-open_datagrams-always-goal,
+    hub-impl-Hub-W-open_datagrams-returns-goal, hub-impl-Hub-W-open_stream-open_stream-always-goal,
+    hub-impl-Hub-W-open_stream-returns-goal, hub-impl-Hub-W-send_at_once-returns-goal,
     hub-impl-Hub-W-send_at_once-send_at_once-always-goal, hub-impl-Hub-W-take_port-bind-2-always-goal,
     hub-impl-Hub-W-take_port-bind-always-goal, hub-impl-Hub-W-take_port-returns-goal,
     hub-impl-Hub-W-take_port-returns-in_err-checked-goal, hub-impl-Hub-W-take_port-returns-in_err-roll-goal,
@@ -25,7 +23,7 @@ from Rattle.resolver.crate.needs use
     hub-impl-Hub-W-watch-returns-goal, hub-impl-Hub-W-watch-watch-always-goal
 from Rattle.resolver.crate.proofs.Calling use
     at_least_nothing, by_call, port_tried, to_place, trying, trying_port, turned, turning, use_is
-from Rattle.resolver.crate.proofs.Passing use broken_passed, gone, message_passed, next_passed, noted
+from Rattle.resolver.crate.proofs.Passing use broken_passed, gone, next_passed
 from Rattle.resolver.crate.proofs.Tables use front_is
 from Rattle.resolver.crate.proofs.Telling use drawing, ended, leaves, same
 from Rattle.resolver.specs use IsAnywhere, binds_any, is_success, joins, ledger_of, put, uses_of
@@ -37,16 +35,6 @@ from std.Bool use cond
 from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub hub-impl-Hub-W-note-returns {𝓁} :
-    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
-    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
-    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
-    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
-    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
-    → hub-impl-Hub-W-note-returns-goal {𝓁}
-hub-impl-Hub-W-note-returns generics known =
-    noted known.args.self.old known.args.event known.requires known.step.ensures.value
 
 pub hub-impl-Hub-W-broken-moment-moment-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -119,37 +107,6 @@ hub-impl-Hub-W-next-returns generics known =
     record { plain = tt; io = next_passed known.args.self.old _
         (rw known.in_ok-moment.is at known.moment-moment.ensures.io) known.step.ensures.value }
 
-pub hub-impl-Hub-W-pass_message-moment-moment-always {𝓁} :
-    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
-    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
-    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
-    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
-    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
-    → hub-impl-Hub-W-pass_message-moment-moment-always-goal {𝓁}
-hub-impl-Hub-W-pass_message-moment-moment-always generics known = own_steps λ _ it. drawing it
-
-pub hub-impl-Hub-W-pass_message-returns-in_err-moment {𝓁} :
-    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
-    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
-    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
-    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
-    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
-    → hub-impl-Hub-W-pass_message-returns-in_err-moment-goal {𝓁}
-hub-impl-Hub-W-pass_message-returns-in_err-moment generics known =
-    record { plain = tt; io = ended known.end-self
-        (same (rw known.in_err-moment.is at known.moment-moment.ensures.io)) }
-
-pub hub-impl-Hub-W-pass_message-returns {𝓁} :
-    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
-    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
-    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
-    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
-    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
-    → hub-impl-Hub-W-pass_message-returns-goal {𝓁}
-hub-impl-Hub-W-pass_message-returns generics known =
-    record { plain = tt; io = message_passed known.args.self.old _ _ _ refl
-        (rw known.in_ok-moment.is at known.moment-moment.ensures.io) known.step.ensures.value }
-
 pub hub-impl-Hub-W-open_datagrams-open_datagrams-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
     → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
@@ -187,25 +144,6 @@ pub hub-impl-Hub-W-open_stream-returns {𝓁} :
     → hub-impl-Hub-W-open_stream-returns-goal {𝓁}
 hub-impl-Hub-W-open_stream-returns generics known =
     record { plain = tt; io = ended known.end-self (turned known.args.self.old _ known.open_stream.ensures.io) }
-
-pub hub-impl-Hub-W-close-close-always {𝓁} :
-    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
-    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
-    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
-    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
-    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
-    → hub-impl-Hub-W-close-close-always-goal {𝓁}
-hub-impl-Hub-W-close-close-always generics known = own_steps λ _ it. turning known.args.self.old it
-
-pub hub-impl-Hub-W-close-returns {𝓁} :
-    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
-    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
-    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
-    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
-    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
-    → hub-impl-Hub-W-close-returns-goal {𝓁}
-hub-impl-Hub-W-close-returns generics known =
-    record { plain = tt; io = ended known.end-self (turned known.args.self.old _ known.close.ensures.io) }
 
 pub hub-impl-Hub-W-watch-watch-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -275,7 +213,8 @@ hub-impl-Hub-W-take_port-bind-always generics known = own_steps λ _ it.
     trying_port known.args.self.old known.args.number _ _ _ _ it.call
         (rw known.in_ok-roll.is at known.roll.ensures.io) it.is_next
       (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len.ensures.value known.deref.ensures.value)
-      (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is known.in-Datagram.is) known.bytes-place.ensures.place
+      (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+          known.in-Datagram.is) known.bytes-place.ensures.place
       (subst (λ p. IsAnywhere p known.anywhere.result) known.port.is known.anywhere.ensures.value)
 
 pub hub-impl-Hub-W-take_port-returns-then-refused-lt10 {𝓁} :
@@ -301,8 +240,10 @@ hub-impl-Hub-W-take_port-returns-then-refused-lt10 generics known =
         (port_tried known.args.self.old _ known.args.number _ _ _ _ _ it.call
         (rw known.in_ok-roll.is at known.roll.ensures.io) it.is_next
       (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len.ensures.value known.deref.ensures.value)
-      (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is known.in-Datagram.is) known.bytes-place.ensures.place
-      (subst (λ p. IsAnywhere p known.anywhere.result) known.port.is known.anywhere.ensures.value) what known.put.ensures.value) }
+      (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+          known.in-Datagram.is) known.bytes-place.ensures.place
+      (subst (λ p. IsAnywhere p known.anywhere.result) known.port.is
+          known.anywhere.ensures.value) what known.put.ensures.value) }
 
 pub hub-impl-Hub-W-take_port-bind-2-always {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -315,7 +256,9 @@ hub-impl-Hub-W-take_port-bind-2-always generics known =
     own_steps λ _ it. trying known.args.self.old it.call it.is_next (λ _ _ _ _ _. (_,
       binds_any known.args.number known.in-Datagram.field-0 known.bytes-place-2.result known.anywhere-2.result
         (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len-2.ensures.value known.deref-2.ensures.value)
-        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place known.anywhere-2.ensures.value))
+        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+            known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place
+            known.anywhere-2.ensures.value))
 
 pub hub-impl-Hub-W-take_port-returns-in_err-checked {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -334,7 +277,9 @@ hub-impl-Hub-W-take_port-returns-in_err-checked generics known =
           (λ text is_whole heard _ _. (heard, _,
         binds_any known.args.number known.in-Datagram.field-0 known.bytes-place-2.result known.anywhere-2.result
         (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len-2.ensures.value known.deref-2.ensures.value)
-        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place known.anywhere-2.ensures.value,
+        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+            known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place
+            known.anywhere-2.ensures.value,
         ap (λ b. record (ledger_of _ known.args.self.old text is_whole heard)
             { uses = cond b (put known.args.number (some Bound) (uses_of known.args.self.old.table))
             (uses_of known.args.self.old.table) }) failed)));
@@ -358,7 +303,9 @@ hub-impl-Hub-W-take_port-returns generics known =
         (λ text is_whole heard _ _. (heard, _,
           binds_any known.args.number known.in-Datagram.field-0 known.bytes-place-2.result known.anywhere-2.result
         (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len-2.ensures.value known.deref-2.ensures.value)
-        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place known.anywhere-2.ensures.value,
+        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+            known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place
+            known.anywhere-2.ensures.value,
           ap (λ b. record (ledger_of _ known.args.self.old text is_whole heard)
               { uses = cond b (put known.args.number (some Bound) (uses_of known.args.self.old.table))
               (uses_of known.args.self.old.table) }) worked
@@ -378,7 +325,8 @@ hub-impl-Hub-W-join-connect-always generics known =
           joins known.args.number known.bytes-place.result known.in-Some.field-0.now
               (drop 1 known.args.self.old.queries)
           (it.is_call.0 ∙ to_place "connect" known.args.number _ _ _ known.len.ensures.value known.deref.ensures.value)
-          (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some-at.is known.in-Bound.is) (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-tcp.is
+          (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some-at.is
+              known.in-Bound.is) (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-tcp.is
           (known.bytes-place.ensures.place ∙ ap some known.server.ensures.value)))
 
 pub hub-impl-Hub-W-join-returns-in_err-checked {𝓁} :
@@ -398,7 +346,8 @@ hub-impl-Hub-W-join-returns-in_err-checked generics known =
           (λ text is_whole heard _ _. (heard, _,
         joins known.args.number known.bytes-place.result known.in-Some.field-0.now (drop 1 known.args.self.old.queries)
           (it.is_call.0 ∙ to_place "connect" known.args.number _ _ _ known.len.ensures.value known.deref.ensures.value)
-          (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some-at.is known.in-Bound.is) (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-tcp.is
+          (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some-at.is
+              known.in-Bound.is) (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-tcp.is
           (known.bytes-place.ensures.place ∙ ap some known.server.ensures.value),
         ap (λ b. record (ledger_of _ known.args.self.old text is_whole heard)
             { uses = cond b (put known.args.number
@@ -425,7 +374,8 @@ hub-impl-Hub-W-join-returns generics known =
           joins known.args.number known.bytes-place.result known.in-Some.field-0.now
               (drop 1 known.args.self.old.queries)
           (it.is_call.0 ∙ to_place "connect" known.args.number _ _ _ known.len.ensures.value known.deref.ensures.value)
-          (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some-at.is known.in-Bound.is) (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-tcp.is
+          (use_is known.args.self.old.table known.args.number known.at.ensures.value known.in-Some-at.is
+              known.in-Bound.is) (front_is _ (rw known.in-Some.is at known.front-query.ensures.value).1) known.if-tcp.is
           (known.bytes-place.ensures.place ∙ ap some known.server.ensures.value),
           ap (λ b. record (ledger_of _ known.args.self.old text is_whole heard)
               { uses = cond b (put known.args.number

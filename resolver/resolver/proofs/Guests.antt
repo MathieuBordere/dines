@@ -1,0 +1,60 @@
+-- A connection that just came in has its descriptor for itself.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Guests ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.config.types use collected-Config as Config
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolver.specs use
+    Brings, Exchange, Given, Ledger, Place, Story, Uses, a_guest, accepts, brings, caller, does, goes, guest_if,
+    listens, new_number, offers, opens, picks, piece_of, put, share_of, waits
+from Rattle.resolver.types use Guest
+from Rattle.serve.specs.Runs use History
+from Rattle.serve.specs.States use State
+from Rattle.serve.specs.Streams use Stream as Connection
+from Rattle.std.specs.System.Io use bytes_read
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use eqb
+from std.Bool use cond, true
+from std.List use List, []
+from std.Option use Option, none, some
+from std.Path use ap, ◌≡◌
+
+abbrev pub IsGuest : Option Given → Uses → Type 0
+IsGuest (some (a_guest number _)) uses = uses number ≡ some Guest
+IsGuest _ _ = Unit
+
+pub here : {A : Type 0} (number : ℕ) (it : A) (all : ℕ → A) → put number it all number ≡ it
+here number it all = ap (λ b. cond b it (all number)) (let is : eqb number number ≡ true = grind in is)
+
+new_guest : (free : Option ℕ) (from : Option Place) (uses : Uses)
+    → IsGuest (guest_if free from) (elim free [ some number ↦ put number (some Guest) uses | none ↦ uses ])
+new_guest none _ _ = tt
+new_guest (some _) none _ = tt
+new_guest (some number) (some _) uses = here number (some Guest) uses
+
+no_guest : (connection : ℕ) (bytes : List ℕ) (result : ℤ) (uses : Uses)
+    → IsGuest (piece_of connection bytes result) uses × IsGuest (share_of connection result) uses
+no_guest _ _ (pos zero) _ = (tt, tt)
+no_guest _ _ (pos (suc _)) _ = (tt, tt)
+no_guest _ _ (negsuc _) _ = (tt, tt)
+
+brought_guest : {connections : List Connection} {before : Ledger} {one : Exchange} {after : Ledger}
+    {given : Option Given} → Brings connections before one after given → IsGuest given after.uses
+brought_guest {before} {one} (accepts _ _ _ _) =
+    new_guest (new_number one.result before.uses) (caller one) before.uses
+brought_guest {one} {after} (listens _ _ connection _ _ _) =
+    (no_guest connection (bytes_read one) one.result after.uses).0
+brought_guest {one} {after} (offers _ _ _ it _ _ _) = (no_guest it.number [] one.result after.uses).1
+
+pub story_guest : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} {path : List ℕ}
+    {config : Config} {calls : List Exchange} {history : History} {now : State W} {ledger : Ledger}
+    {given : Option Given} → Story W settings Happens size path config calls history now ledger given
+    → IsGuest given ledger.uses
+story_guest (opens _ _ _ _ _ _ _ _ _ _ _ _) = tt
+story_guest (does _ _ _) = tt
+story_guest (brings _ _ it) = brought_guest it
+story_guest (waits _ _ _ _ _ _ _) = tt
+story_guest (picks _ _ _ _ _ _ _ _) = tt
+story_guest (goes _ _ _ _ _ _ _) = tt

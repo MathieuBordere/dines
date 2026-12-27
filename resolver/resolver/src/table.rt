@@ -14,10 +14,12 @@ pub enum Use {
     /// The file with the settings.
     Settings,
     Poll,
-    /// The sockets for clients, for UDP and TCP, and the connections that came in.
+    /// The sockets for clients, for UDP and TCP, and a connection that just came in.
     Desk,
     Door,
     Guest,
+    /// A connection that the server took, with its number, and how many bytes were left after it was last written to.
+    Client(u64, u64),
     /// New ones for UDP, for which so many ports were refused, and for TCP.
     Datagram(u64),
     Stream,
@@ -25,8 +27,8 @@ pub enum Use {
     Bound,
     Joined(u64, Address),
     Asked(u64, Address),
-    /// A connection for one query over TCP.
-    Line,
+    /// A connection for one query over TCP, with the same.
+    Line(u64, Address),
 }
 
 #[derive(Drop)]
@@ -54,14 +56,20 @@ impl Table {
         self.uses[number as usize]
     }
 
-    pub fn is_connection(&self, number: u32) -> bool
-        ensures { result ≡ true → specs.IsConnection (specs.uses_of self.now number) }
-    {
-        match self.at(number) {
-            Some(Use::Guest) => true,
-            Some(Use::Line) => true,
-            _ => false,
+    /// Whether a descriptor has exactly this use.
+    pub fn has_client(&self, connection: u64, left: u64) -> bool
+        ensures {
+            result ≡ true → (number : ℕ) × (specs.uses_of self.now number ≡ Some (types.Client connection left))
         }
+    {
+        for i in 0..self.uses.len() {
+            if let Some(Use::Client(other, bytes)) = self.uses[i] {
+                if other == connection && bytes == left {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn put(&mut self, number: u32, what: Option<Use>)
@@ -79,6 +87,12 @@ impl Table {
     pub fn add(&mut self, answer: isize, what: Use) -> Result<u32, i32>
         ensures uses { specs.uses_of self.new ≡ specs.opened answer what (specs.uses_of self.old) }
         ensures added { (number : ℕ) → result ≡ Ok number → specs.uses_of self.new number ≡ Some what }
+        ensures number {
+            elim result [
+              | Ok number ↦ specs.new_number answer (specs.uses_of self.old) ≡ Some number
+              | Err _ ↦ specs.new_number answer (specs.uses_of self.old) ≡ None
+            ]
+        }
     {
         let number = checked(answer)?;
         if number >= MOST_NUMBERS {

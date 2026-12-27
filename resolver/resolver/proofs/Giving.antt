@@ -1,0 +1,267 @@
+-- The calls for clients over TCP, each with what it gave, and how the server gets that.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Giving ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.config.types use collected-Config as Config
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.lookup.types use question-Moment as Moment
+from Rattle.resolve.types use address-Address as Address
+from Rattle.resolver.crate.proofs.Passing use arrived_seen, untouched
+from Rattle.resolver.crate.proofs.Telling use IsBefore, afterwards, carry, on_ledger
+from Rattle.resolver.specs use
+    Brings, Drawn, Exchange, Fits, Given, Hub, Ledger, Needs, Owes, Passes, Picks, Settles, Story, Tells, Told,
+    Wanders, a_guest, a_piece, a_share, an_end, answer_of, as_came, brings, does, draws, goes, has_number, ledger_of,
+    picks, piece_of, share_of, talks_of, uses_of, welcomed
+use Rattle.resolver.specs as specs
+from Rattle.resolver.types use Client, Line, Opens, hub-Answer as Answer, table-Table as Table
+from Rattle.serve.specs.Runs use Happening, Seen, Step, connected, other, read, wrote
+from Rattle.serve.specs.Frames use IsNext as IsNextFrame
+from Rattle.serve.specs.States use State, state
+from Rattle.serve.types use
+    Arrived, Connected, Do, Ended, Heard, Nothing, Opened, Took, Whole, server-Event as Event, server-Outcome as Outcome
+from Rattle.std.specs.System.NetRanges use ip_of
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from Rattle.std.specs.System.Linux use request
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} where
+  pub wandering : {before : Hub W} {first now : List Exchange} → Wanders first now
+      → Tells W settings Happens size before first now
+  wandering it path config before =
+      record { history = _; now = _; ledger = _; given = none; story = carry before.story (it _ path config.listen).1 }
+
+  -- One call, and what it gave.
+  pub by_giving : (before after : Hub W) {first now : List Exchange} (call : Exchange) (given : Option Given)
+      → first ++ [ call ] ≡ now → after.server ≡ before.server
+      → ((text : List ℕ) (is_whole : Bool) (heard : Option specs.Heard) → (ledger : Ledger) × (raw : Option Given)
+          × Brings before.server.streams (ledger_of W before text is_whole heard) call ledger raw
+          × (ledger ≡ ledger_of W after text is_whole heard) × (raw ≡ given))
+      → Owes W settings Happens size before first after given now
+  by_giving before after {now} call given is_next server gives path config it =
+      let (ledger, raw, one, same, is_given) = gives it.text it.is_whole it.heard in
+      record {
+        text = it.text; is_whole = it.is_whole; heard = it.heard; history = it.history;
+        story = subst (λ s. Story W settings Happens size path config now it.history (state W s)
+            (ledger_of W after it.text it.is_whole it.heard) given) (sym server)
+          (on_ledger same (subst (Story W settings Happens size path config now it.history
+              (state W before.server) ledger)
+            is_given (subst (λ calls. Story W settings Happens size path config calls it.history
+                (state W before.server) ledger raw)
+              is_next (brings call it.story one))));
+      }
+
+  pub trying_to_give : (before : Hub W) {first now : List Exchange} (call : Exchange) → first ++ [ call ] ≡ now
+      → ((text : List ℕ) (is_whole : Bool) (heard : Option specs.Heard) → (ledger : Ledger) × (raw : Option Given)
+          × Brings before.server.streams (ledger_of W before text is_whole heard) call ledger raw)
+      → Tells W settings Happens size before first now
+  trying_to_give before call is_next gives path config it =
+      let (ledger, raw, one) = gives it.text it.is_whole it.heard in
+      record {
+        history = it.history; now = _; ledger = ledger; given = raw;
+        story = subst (λ calls. Story W settings Happens size path config calls it.history
+            (state W before.server) ledger raw)
+          is_next (brings call it.story one);
+      }
+
+  pub owed_to : {before one two : Hub W} {given : Option Given} {first now : List Exchange} → two ≡ one
+      → Owes W settings Happens size before first one given now
+      → Owes W settings Happens size before first two given now
+  owed_to {before} {given} {first} {now} is =
+      subst (λ hub. Owes W settings Happens size before first hub given now) (sym is)
+
+  pub settled : {before one two : Hub W} {given : Option Given} → two ≡ one
+      → Settles W settings Happens size before given one → Settles W settings Happens size before given two
+  settled {before} {given} is = subst (Settles W settings Happens size before given) (sym is)
+
+  -- What has to be true of an event, for the server to get it now.
+  abbrev Suits : Hub W → (table : Table) → Option Given → (text : List ℕ) (is_whole : Bool) → Option specs.Heard
+      → Happening → Type 0
+  Suits before table given text is_whole heard what =
+      IsBefore before before what × Fits (ledger_of W before text is_whole heard) what
+      × (welcomed given what (uses_of before.table) ≡ uses_of table)
+
+  no_number : (test : Bool) → cond test none none ≡ (let nothing_ : Option ℕ = none in nothing_)
+  no_number true = refl
+  no_number false = refl
+
+  -- The server gets what a call gave. `table` is what the hub writes down after that.
+  pub handed : (before : Hub W) (table : Table) {between : Hub W} {given : Option Given} (event : Event)
+      {answer : Answer}
+      {calls : List Exchange} {path : List ℕ} {config : Config}
+      → (it : Told W settings Happens size path config before given calls)
+      → (step : Passes W settings Happens size before event between answer) → Needs given event
+      → Suits before table given it.text it.is_whole it.heard step.seen.what
+      → Told W settings Happens size path config (record between { table = table }) none calls
+  handed before table {between} {given} event it step needs (kept, fits, uses) = record {
+      text = it.text; is_whole = it.is_whole; heard = none; history = _;
+      story = on_ledger (λ i. record {
+          uses = uses i; talks = (sym (ap talks_of step.same.1)) i; has_standard = true;
+          text = it.text; is_whole = it.is_whole;
+          now = some (sym step.same.2 i); calendar = some (sym step.same.3 i);
+          left = (sym (ap (map as_came) step.same.4 ∙ kept.waiting)) i;
+          owed = sym step.owed i;
+          unsent = (sym (step.unsent ∙ ap (◌++ step.seen.actions.queries) kept.queries)) i;
+          unsaid = sym step.unsaid i; heard = none; drawn = no_number (has_number event) i;
+        })
+        (goes event step.outcome it.story step.is_step step.within needs fits);
+    }
+
+  -- ---- What the events of a connection stand for
+
+  opens_what : {before after : State W} {now number : ℕ} {from : _} (outcome : Outcome) {seen : Seen}
+      → Opens number ≡ answer_of outcome → Step W settings Happens before after (Connected now from) outcome seen
+      → seen.what ≡ connected now number from
+  opens_what Nothing never _ = cc only never
+  opens_what {now} {from} (Opened _) same it = ap (λ s. s.what) it.0 ∙ grind_qf only (same)
+  opens_what (Do _) never _ = cc only never
+
+  refuses_what : {before after : State W} {now : ℕ} {from : _} (answer : Answer) (outcome : Outcome) {seen : Seen}
+      → ((number : ℕ) → answer ≡ Opens number → ⊥) → answer ≡ answer_of outcome
+      → Step W settings Happens before after (Connected now from) outcome seen → seen.what ≡ other
+  refuses_what _ Nothing _ _ it = ap (λ s. s.what) it.0
+  refuses_what _ (Opened number) never same _ = absurd (never number same)
+  refuses_what _ (Do _) _ _ never = absurd never
+
+  heard_what : {before after : State W} {number : ℕ} {bytes : _} (outcome : Outcome) {seen : Seen}
+      → Step W settings Happens before after (Heard number bytes) outcome seen → seen.what ≡ read number bytes.now
+  heard_what Nothing it = ap (λ s. s.what) it.0
+  heard_what (Opened _) never = absurd never
+  heard_what (Do _) never = absurd never
+
+  ended_what : {before after : State W} {number : ℕ} (outcome : Outcome) {seen : Seen}
+      → Step W settings Happens before after (Ended number) outcome seen → seen.what ≡ other
+  ended_what Nothing it = ap (λ s. s.what) it.0
+  ended_what (Opened _) never = absurd never
+  ended_what (Do _) never = absurd never
+
+  took_what : {before after : State W} {now number count : ℕ} (outcome : Outcome) {seen : Seen}
+      → Step W settings Happens before after (Took now number count) outcome seen
+      → (bytes : List ℕ) × (seen.what ≡ wrote now number bytes)
+  took_what Nothing (bytes, is, _, _, _) = (bytes, ap (λ s. s.what) is)
+  took_what (Opened _) never = absurd never
+  took_what (Do _) never = absurd never
+
+  -- ---- The server gets it
+
+  pub welcomes : (before : Hub W) (table : Table) (guest : ℕ) (from : _) {connection : ℕ} {between : Hub W}
+      {address : _}
+      → (step : Passes W settings Happens size before (Connected before.now address) between (Opens connection))
+      → address ≡ ip_of from
+      → uses_of table ≡ specs.put guest (some (Client connection 0)) (uses_of between.table)
+      → Settles W settings Happens size before (some (a_guest guest from)) (record between { table = table })
+  welcomes before table guest from step is_from uses path config calls it =
+      handed before table _ it step is_from
+        (subst (Suits before table (some (a_guest guest from)) it.text it.is_whole it.heard)
+          (sym (opens_what step.outcome step.is_answer step.is_step))
+          (untouched refl refl, refl,
+            ap (λ t. specs.put guest (some (Client _ 0)) (uses_of t)) (sym step.same.0) ∙ sym uses))
+
+  pub refuses : (before : Hub W) (guest : ℕ) (from : _) {answer : Answer} {after : Hub W} {address : _}
+      → (step : Passes W settings Happens size before (Connected before.now address) after answer)
+      → address ≡ ip_of from → ((number : ℕ) → answer ≡ Opens number → ⊥)
+      → Settles W settings Happens size before (some (a_guest guest from)) after
+  refuses before guest from {answer} {after} step is_from never path config calls it =
+      handed before after.table _ it step is_from
+        (subst (Suits before after.table (some (a_guest guest from)) it.text it.is_whole it.heard)
+          (sym (refuses_what answer step.outcome never step.is_answer step.is_step))
+          (untouched refl refl, tt, ap uses_of (sym step.same.0)))
+
+  pub hears_piece : (before : Hub W) (connection : ℕ) (bytes : _) {answer : Answer} {after : Hub W}
+      → Passes W settings Happens size before (Heard connection bytes) after answer
+      → Settles W settings Happens size before (some (a_piece connection bytes.now)) after
+  hears_piece before connection bytes {after} step path config calls it =
+      handed before after.table _ it step (refl, refl)
+        (subst (Suits before after.table (some (a_piece connection bytes.now)) it.text it.is_whole it.heard)
+          (sym (heard_what step.outcome step.is_step))
+          (untouched refl refl, tt, ap uses_of (sym step.same.0)))
+
+  pub hears_end : (before : Hub W) (connection : ℕ) {answer : Answer} {after : Hub W}
+      → Passes W settings Happens size before (Ended connection) after answer
+      → Settles W settings Happens size before (some (an_end connection)) after
+  hears_end before connection {after} step path config calls it =
+      handed before after.table _ it step refl
+        (subst (Suits before after.table (some (an_end connection)) it.text it.is_whole it.heard)
+          (sym (ended_what step.outcome step.is_step))
+          (untouched refl refl, tt, ap uses_of (sym step.same.0)))
+
+  pub hears_share : (before : Hub W) (connection count : ℕ) {answer : Answer} {after : Hub W}
+      → Passes W settings Happens size before (Took before.now connection count) after answer
+      → Settles W settings Happens size before (some (a_share connection count)) after
+  hears_share before connection count {after} step path config calls it =
+      let (bytes, what) = took_what step.outcome step.is_step in
+      handed before after.table _ it step (refl, refl)
+        (subst (Suits before after.table (some (a_share connection count)) it.text it.is_whole it.heard) (sym what)
+          (untouched refl refl, refl, ap uses_of (sym step.same.0)))
+
+  -- ---- The messages of name servers
+
+  -- First the random number, then the message, and then the event.
+  picked_with : (before : Hub W) (talks : _) (number token : ℕ) (address : Address) (packet : _) (rest : List ℕ)
+      (moment : Moment) {after : Hub W} {answer : Answer} {first now : List Exchange}
+      → uses_of before.table number ≡ some (Line token address)
+      → (moment.now ≡ before.now) × (moment.calendar ≡ before.calendar) × Drawn moment.random first now
+      → IsNextFrame (talks_of before.talks number).heard rest 65535 (Whole packet.now)
+      → talks_of talks ≡ specs.put number (record (talks_of before.talks number) { heard = rest })
+      (talks_of before.talks)
+      → Passes W settings Happens size (record before { talks = talks })
+          (Arrived moment (record { token = token; address = address; port = 53; tcp = true }) packet) after answer
+      → specs.Keeps W settings Happens size before first after now
+  picked_with before talks number token address packet rest moment {after} {now} uses (at_now, calendar, drawn) next
+      picked step path config it =
+      let between : Hub W = record before { talks = talks } in
+      let ledger = record (ledger_of W between it.text it.is_whole it.heard) { drawn = some moment.random } in
+      let what = arrived_seen step.is_step in
+      let drawn_story = subst (λ calls. Story W settings Happens size path config calls it.history
+          (state W before.server)
+          (record (ledger_of W before it.text it.is_whole it.heard) { drawn = some moment.random }) none) drawn.is_next
+        (does drawn.call (carry it.story (drawn.before _ path config.listen))
+            (draws moment.random drawn.is_draw refl)) in
+      let picked_story = on_ledger {other = ledger} (λ i. record ledger { talks = sym picked i })
+        (picks number token address packet.now rest drawn_story uses next) in
+      let suits = subst (λ w. IsBefore between between w × Fits ledger w) (sym what)
+        (untouched refl refl, ((ap some (sym at_now), ap some (sym calendar), refl), inl refl)) in
+      record {
+        text = it.text; is_whole = it.is_whole; heard = none; history = _;
+        story = on_ledger (afterwards it.text it.is_whole it.heard (some moment.random) refl step suits.0)
+          (goes (Arrived moment (record { token = token; address = address; port = 53; tcp = true }) packet)
+              step.outcome picked_story step.is_step step.within (refl, refl) suits.1);
+      }
+
+  pub message_picked : (before between : Hub W) (number token : ℕ) (address : Address) (packet : _) (taken : List ℕ)
+      (moment : Moment) {after : Hub W} {answer : Answer} {first now : List Exchange}
+      → uses_of before.table number ≡ some (Line token address)
+      → (moment.now ≡ before.now) × (moment.calendar ≡ before.calendar) × Drawn moment.random first now
+      → Picks W before number taken between → packet.now ≡ taken
+      → Passes W settings Happens size between
+          (Arrived moment (record { token = token; address = address; port = 53; tcp = true }) packet) after answer
+      → specs.Keeps W settings Happens size before first after now
+  message_picked before between number token address packet taken moment {after} {answer} uses drawn
+      (rest, next, picked, is) same step =
+      picked_with before between.talks number token address packet rest moment uses drawn
+        (subst (λ p. IsNextFrame (talks_of before.talks number).heard rest 65535 (Whole p)) (sym same) next)
+        picked
+        (subst (λ hub. Passes W settings Happens size hub (Arrived moment _ packet) after answer) is step)
+
+-- ---- What `read` and `sendto` gave
+
+pub to_nobody : (number : ℕ) {sent waiting : List ℕ} → sent ≡ waiting
+    → request "sendto" [ number, length sent, 0x4000, 0, 0 ] [ sent ]
+      ≡ request "sendto" [ number, length waiting, 0x4000, 0, 0 ] [ waiting ]
+to_nobody number = ap (λ w. request "sendto" [ number, length w, 0x4000, 0, 0 ] [ w ])
+
+pub a_piece_came : (connection : ℕ) (bytes : List ℕ) (count : ℕ) → (count ≡ 0 → ⊥)
+    → piece_of connection bytes (pos count) ≡ some (a_piece connection bytes)
+a_piece_came _ _ zero never = absurd (never refl)
+a_piece_came _ _ (suc _) _ = refl
+
+pub nothing_came : (connection : ℕ) (bytes : List ℕ) (result : ℤ) → specs.is_success result ≡ false
+    → (piece_of connection bytes result ≡ none) × (share_of connection result ≡ none)
+nothing_came _ _ (pos _) never = cc only never
+nothing_came _ _ (negsuc _) _ = (refl, refl)

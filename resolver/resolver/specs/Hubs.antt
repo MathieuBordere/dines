@@ -3,15 +3,17 @@
 from Prim.Native.Nat use ℕ
 from Rattle.config.types use collected-Config as Config
 from Rattle.dnssec.types use settings-Settings as Settings
-from Rattle.resolver.specs.Ledgers use Came, Exchange, Heard as WasHeard, Ledger, at_first, uses_of
+from Rattle.resolver.specs.Ledgers use
+    Came, Exchange, Given, Heard as WasHeard, Ledger, at_first, guest_if, put, talks_of, uses_of
 from Rattle.resolver.specs.Places use Place
 from Rattle.resolver.specs.Stories use IsReadFrom, Starting, Story
 from Rattle.resolver.types use Did, NotDone, Opens, hub-Answer as Answer, hub-Hub, table-Table
+from Rattle.serve.specs.Frames use IsNext
 from Rattle.serve.specs.Runs use History, IsWithin, Seen, Step
 from Rattle.serve.specs.States use State, state
-from Rattle.serve.types use
-    Connected, Disconnected, Do, Ended, Heard, Nothing, Opened, Sweep, Took, server-Event as Event,
-        server-Outcome as Outcome
+from Rattle.serve.types use Disconnected, Do, Nothing, Opened, Sweep, Whole, server-Event as Event,
+    server-Outcome as Outcome
+from RattleGenerated.Prelude use Err, Ok, Result, ℤ
 from std.Bool use Bool, true
 from std.List use List, map, ◌++◌
 from std.Logic use ◌⊎◌
@@ -26,15 +28,11 @@ answer_of Nothing = NotDone
 answer_of (Opened number) = Opens number
 answer_of (Do _) = Did
 
--- An event that needs no random number, and has the right time.
-abbrev pub IsNote : (now : ℕ) → Event → Type 0
-IsNote now (Connected time _) = time ≡ now
-IsNote now (Took time _ _) = time ≡ now
-IsNote _ (Heard _ _) = Unit
-IsNote _ (Ended _) = Unit
-IsNote _ (Disconnected _) = Unit
-IsNote _ (Sweep _) = Unit
-IsNote _ _ = ⊥
+-- An event that needs no random number, and that may come at any time.
+abbrev pub IsNote : Event → Type 0
+IsNote (Disconnected _) = Unit
+IsNote (Sweep _) = Unit
+IsNote _ = ⊥
 
 mod _ (W : Type 0) where
   abbrev pub Hub : Type 0
@@ -44,34 +42,64 @@ mod _ (W : Type 0) where
   -- sent.
   abbrev pub ledger_of : Hub → (text : List ℕ) → (is_whole : Bool) → Option WasHeard → Ledger
   ledger_of hub text is_whole heard = record {
-      uses = uses_of hub.table; text = text; is_whole = is_whole; now = some hub.now; calendar = some hub.calendar;
+      uses = uses_of hub.table; talks = talks_of hub.talks; has_standard = true; text = text; is_whole = is_whole;
+          now = some hub.now; calendar = some hub.calendar;
       left = map as_came hub.waiting; owed = hub.datagrams; unsent = hub.queries; unsaid = hub.reports; heard = heard;
       drawn = none;
     }
 
+  -- A message left the bytes of a connection to a name server, and nothing else changed.
+  abbrev pub Picks : (before : Hub) (number : ℕ) (packet : List ℕ) (after : Hub) → Type 0
+  Picks before number packet after =
+      (rest : List ℕ) × IsNext (talks_of before.talks number).heard rest 65535 (Whole packet)
+      × (talks_of after.talks
+        ≡ put number (record (talks_of before.talks number) { heard = rest }) (talks_of before.talks))
+      × (after ≡ record before { talks = after.talks })
+
+-- What the server has to get after `Hub::take_guest`.
+abbrev pub guest_in : Result (ℕ × Option Place) ℤ → Option Given
+guest_in (Ok (number, from)) = guest_if (some number) from
+guest_in (Err _) = none
+
 mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ) where
-  pub record Told (path : List ℕ) (config : Config) (hub : Hub W) (calls : List Exchange) : Type 0 where
+  -- `given` is what the server has to get next.
+  pub record Told (path : List ℕ) (config : Config) (hub : Hub W) (given : Option Given) (calls : List Exchange)
+      : Type 0 where
     pub text : List ℕ
     pub is_whole : Bool
     pub heard : Option WasHeard
     pub history : History
     pub story : Story W settings Happens size path config calls history (state W hub.server)
-      (ledger_of W hub text is_whole heard)
+      (ledger_of W hub text is_whole heard) given
 
   -- The same, in the middle of a method.
   pub record Telling (path : List ℕ) (config : Config) (calls : List Exchange) : Type 0 where
     pub history : History
     pub now : State W
     pub ledger : Ledger
-    pub story : Story W settings Happens size path config calls history now ledger
+    pub given : Option Given
+    pub story : Story W settings Happens size path config calls history now ledger given
 
   abbrev pub Keeps : (before : Hub W) (first : List Exchange) (after : Hub W) (now : List Exchange) → Type 0
   Keeps before first after now =
-      (path : List ℕ) (config : Config) → Told path config before first → Told path config after now
+      (path : List ℕ) (config : Config) → Told path config before none first → Told path config after none now
+
+  -- The same, up to a call for a client: `given` is what that gave, and the server doesn't have it yet.
+  abbrev pub Owes : (before : Hub W) (first : List Exchange) (after : Hub W) (given : Option Given)
+      (now : List Exchange)
+      → Type 0
+  Owes before first after given now =
+      (path : List ℕ) (config : Config) → Told path config before none first → Told path config after given now
+
+  -- Without a call, the server gets it.
+  abbrev pub Settles : (before : Hub W) (given : Option Given) (after : Hub W) → Type 0
+  Settles before given after =
+      (path : List ℕ) (config : Config) (calls : List Exchange)
+      → Told path config before given calls → Told path config after none calls
 
   abbrev pub Tells : (before : Hub W) (first now : List Exchange) → Type 0
   Tells before first now =
-      (path : List ℕ) (config : Config) → Told path config before first → Telling path config now
+      (path : List ℕ) (config : Config) → Told path config before none first → Telling path config now
 
   -- What `Hub::step` does.
   pub record Passes (before : Hub W) (event : Event) (after : Hub W) (answer : Answer) : Type 0 where
@@ -83,7 +111,8 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ)
     pub owed : after.datagrams ≡ before.datagrams ++ seen.actions.datagrams
     pub unsent : after.queries ≡ before.queries ++ seen.actions.queries
     pub unsaid : after.reports ≡ before.reports ++ seen.actions.reports
-    pub same : (after.table ≡ before.table) × (after.now ≡ before.now) × (after.calendar ≡ before.calendar)
+    pub same : (after.table ≡ before.table) × (after.talks ≡ before.talks) × (after.now ≡ before.now)
+        × (after.calendar ≡ before.calendar)
       × (after.waiting ≡ before.waiting)
 
 -- ---- Before the server is there
@@ -103,3 +132,12 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ)
   -- What a function promises that starts with a table and gets as far as it can.
   abbrev pub Runs : Config → (table : table-Table) (first now : List Exchange) → Type 0
   Runs config table first now = (path : List ℕ) → IsReady path config table first → GoesOn path config now
+
+  -- The same at the end, when the server has all that the calls gave.
+  abbrev pub Ends : (path : List ℕ) → Config → List Exchange → Type 0
+  Ends path config calls =
+      ((ledger : Ledger) × Starting path config.listen calls ledger)
+      ⊎ ((it : Telling W settings Happens size path config calls) × (it.given ≡ none))
+
+  abbrev pub Returns : Config → (table : table-Table) (first now : List Exchange) → Type 0
+  Returns config table first now = (path : List ℕ) → IsReady path config table first → Ends path config now

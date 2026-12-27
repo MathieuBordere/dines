@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Stepping ⦃this_target : ThisTarget⦄ where
 
 from Rattle.resolver.specs use 
-    Allowed, Exchange, Leaves, Ledger, Place, Steps, Turns, Uses, is_quiet, is_quietly, is_warning, says, stays, then
+    Allowed, Exchange, Leaves, Ledger, Place, Steps, Turns, Uses, Wanders, is_quiet, is_quietly, is_warning, says,
+        stays, then
 from Rattle.std.specs.System.Linux use Appends, request
 from Prim.Native.Nat use ℕ
 from RattleDenotation.Platform use SystemRequest
@@ -49,17 +50,21 @@ quietly it quiet ledger path listen =
 
 pub turns : {first now : List Exchange} {asked : SystemRequest} {uses : Uses} (change : Uses → Uses)
     (it : Appends asked first now)
-    → ((path : List ℕ) (listen : Place) (ledger : Ledger)
+    → ((path : List ℕ) (listen : Place) (ledger : Ledger) → ledger.has_standard ≡ true
       → Allowed path listen ledger it.call (record ledger { uses = change ledger.uses }))
     → Turns uses first (change uses) now
-turns {first} {now} change it allowed ledger same path listen =
+turns {first} {now} change it allowed ledger same has path listen =
     subst (λ u. Steps path listen first ledger now (record ledger { uses = change u })) same
-        (once it (allowed path listen ledger))
+        (once it (allowed path listen ledger has))
 
 pub still : {first now : List Exchange} {uses : Uses} → Leaves first now → Turns uses first uses now
-still {first} {now} leaves ledger same path listen =
+still {first} {now} leaves ledger same _ path listen =
     subst (λ u. Steps path listen first ledger now (record ledger { uses = u })) same (leaves ledger path listen)
 
 pub still_then : {first middle last : List Exchange} {before after : Uses} → Leaves first middle
     → Turns before middle after last → Turns before first after last
-still_then leaves later ledger same path listen = in_turn (leaves ledger path listen) (later ledger same path listen)
+still_then leaves later ledger same has path listen =
+    in_turn (leaves ledger path listen) (later ledger same has path listen)
+
+pub wanders : {first now : List Exchange} → Leaves first now → Wanders first now
+wanders leaves ledger path listen = (ledger, leaves ledger path listen)

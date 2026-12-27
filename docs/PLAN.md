@@ -63,7 +63,7 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 2. **Rules:** write what each component guarantees, in plain language next to the formal version, with the RFC sections. This also settles unclear cases, such as Ed25519's edge cases. *Result: rules that the owner approved; proofs rely on nothing else.*
 3. **Resolver with its proofs:** packets, cache, resolving, DNSSEC, network, then operation. Each is proven as it is written, because code that was only written to pass tests is hard to prove later. Crypto gets its first group of proofs. *Result: all frozen tests pass, and the main rules hold if the crypto is right.*
 4. **The rest of the crypto proofs:** RSA, ECDSA, Ed25519. *Result: that condition is gone.*
-5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes. See its [design](THEOREM.md). *Done but for what the loop does with TCP connections, on 27 December 2026.*
+5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes. See its [design](THEOREM.md). *Done on 27 December 2026.*
 6. **Use:** a comparison with Unbound on real domains, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
 
 From step 3 on, the frozen tests of the finished parts run after every change. If one looks wrong, work stops until the owner decides.
@@ -97,7 +97,8 @@ About **26 hours** of Claude's working time, and between 12 and 46. That include
 - **Crypto, measured:** about 65 minutes with two reviews, for 1,851 lines of code and 5,349 of specifications and proofs. That includes most of step 4: a signature is accepted exactly when the standards' formulas accept it. That those formulas add points is taken from the literature.
 - **Network and operation, measured:** about 80 minutes with four reviews, for about 3,400 lines of code and 2,800 of specifications and proofs. That includes passing the frozen tests, of which only two failed at first. The loop around the sockets was only tested then.
 - **The first theorem of step 5, measured:** about 2 hours and 15 minutes with two reviews, for about 4,700 lines of specifications and proofs. That includes new promises in four crates.
-- **The second theorem of step 5, measured:** about 1 hour and 15 minutes with two reviews, for about 5,000 lines of specifications and proofs, and a new loop around the sockets. The design came before that. What goes over TCP is left.
+- **The second theorem of step 5, measured:** about 1 hour and 15 minutes with two reviews, for about 5,000 lines of specifications and proofs, and a new loop around the sockets. The design came before that.
+- **The same for TCP, measured:** about half an hour before the review, for about 1,700 more lines of specifications and proofs.
 - **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
 ## Limits and risks

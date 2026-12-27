@@ -126,8 +126,9 @@ impl Table {
 
     /// Epoll forgets it then.
     pub fn close(&mut self, number: u32)
-        always io { specs.Own (specs.Turning (specs.uses_of self.old) io.old) io.log }
-        ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
+        always io { specs.Own (specs.Wanders io.old) io.log }
+        ensures uses { specs.uses_of self.new ≡ specs.closed number (specs.uses_of self.old) }
+        ensures io { specs.Shuts number io.old io.new }
     {
         // The standard ones stay open, because Linux could give their numbers to a socket.
         if number <= 2 {
@@ -142,13 +143,8 @@ impl Table {
 /// From here on SIGTERM waits, and epoll can tell of it through this descriptor. It isn't in the table, because the
 /// library doesn't promise that it is the one of its calls.
 pub fn subscribe() -> Result<u32, i32>
-    always io { specs.Own (λ calls. (uses : specs.Uses) → specs.Turning uses io.old calls) io.log }
-    ensures io {
-        elim result [
-          | Ok _ ↦ specs.Leaves io.old io.new
-          | Err _ ↦ (uses : specs.Uses) → specs.Turning uses io.old io.new
-        ]
-    }
+    always io { specs.Own (specs.Wanders io.old) io.log }
+    ensures io { elim result [ Ok _ ↦ specs.Leaves io.old io.new | Err _ ↦ specs.Wanders io.old io.new ] }
 {
     match Signals::new(&[Signal::Terminate]) {
         Ok(signals) => {

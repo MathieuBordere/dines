@@ -1,6 +1,6 @@
 # Design: the theorem about the whole program
 
-Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below. **The theorem is proven** up to the sockets: [`Promises.antt`](../resolver/serve/specs/Promises.antt) states it, and [`Runs.antt`](../resolver/serve/specs/Runs.antt) says what a run is. The second theorem, about `main`, is proven for UDP: see its [design](../resolver/resolver/DESIGN.md).
+Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below. **The theorem is proven** up to the sockets: [`Promises.antt`](../resolver/serve/specs/Promises.antt) states it, and [`Runs.antt`](../resolver/serve/specs/Runs.antt) says what a run is. The second theorem, about `main`, is proven too: see its [design](../resolver/resolver/DESIGN.md).
 
 That each part is proven doesn't say that they fit together. For example, `serve` proves that a reply is what `lookup` found, and `lookup` that each question ends in time. That each *client* gets a reply in time follows from neither alone.
 
@@ -41,13 +41,12 @@ Only the last changes what a user could notice. A million numbers a second would
 
 ## The sockets
 
-The theorem above ends at `Server`. A second one is about `main`: **after each system call of the program, the calls so far fit a run of `Server`**, for which the seven points hold. Rattle carries this down to the executable. Its [design](../resolver/resolver/DESIGN.md) has the eleven points that it says, and what it leaves out. In short, for UDP:
+The theorem above ends at `Server`. A second one is about `main`: **after each system call of the program, the calls so far fit a run of `Server`**, for which the seven points hold. Rattle carries this down to the executable. Its [design](../resolver/resolver/DESIGN.md) has the sixteen points that it says, and what it leaves out. In short:
 
-- The run got exactly the packets that came in, and all that it wanted to send went out once, unchanged and to the right address.
+- Over UDP, the run got exactly the packets that came in, and all that it wanted to send went out once, unchanged and to the right address.
+- Over TCP, each connection of the run is one that Linux accepted. The run got its bytes as they came, and what went out is what it wrote to that connection. The same holds for queries and what servers reply to them. The program may hang up at any time.
 - Its clocks and random numbers are those of the kernel.
 - The program never panics, and only waits when nothing is left to do.
-
-What goes over TCP is only tested, apart from the addresses that the program connects to.
 
 ## What stays assumed
 
@@ -57,7 +56,6 @@ What goes over TCP is only tested, apart from the addresses that the program con
 - **The clocks** are right.
 - **Rattle:** AnTT's kernel, the step from source to its intermediate form, the contracts of the standard library, the models of Linux and the processor, and the known holes that its `docs/THREAT_MODEL.md` lists.
 - **Linux and the hardware** do what those models say.
-- **The loop, for what goes over TCP:** it passes on the bytes as they came, for the right connection, and writes what `Server` returns to that connection.
 
 ## What it doesn't say
 
@@ -97,4 +95,4 @@ The [main README](../README.md#what-isnt-proven) has the whole list, with why an
 |---|---|---|---|
 | First theorem | 1,700 to 2,700 | 1 to 1.5 | 4,700 lines, 2.25 hours |
 | Second theorem, first stage, with new code for the sockets | 3,500 to 6,000 | 2 to 3 | 5,000 lines, 1.25 hours |
-| Second theorem, TCP | 1,500 to 2,500 | 0.75 to 1.25 | |
+| Second theorem, TCP | 1,500 to 2,500 | 0.75 to 1.25 | 1,700 lines, 0.5 hours before the review |

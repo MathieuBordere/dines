@@ -7,15 +7,16 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤�
 from Rattle.config.types use collected-Config as Config
 from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.lookup.types use query-Origin as Origin, query-Query as Query, question-Moment as Moment
-from Rattle.resolver.crate.proofs.Telling use IsBefore, afterwards, with_random
+from Rattle.resolver.crate.proofs.Telling use IsBefore, afterwards, on_ledger, with_random
 from Rattle.resolver.specs use
-    Exchange, Fits, Hub, IsNote, IsNow, Keeps, Passes, Drawn, Story, Told, as_came, goes, has_number, answer_of,
+    AreOffered, Exchange, Fits, Hub, IsNote, IsNow, Keeps, Needs, Passes, Drawn, Story, Told, as_came, goes,
+        has_number, answer_of,
         ledger_of,
     origin_of, uses_of, waits, without, without_broken, without_first
 use Rattle.resolver.specs as specs
 from Rattle.resolver.types use Asked, NotDone, hub-Answer as Answer
 from Rattle.serve.specs.Runs use
-    Happening, Seen, Step, arrived, broke, checked, connected, other, read, rested, took, woke, wrote
+    Happening, Seen, Step, arrived, broke, checked, other, rested, took, woke
 from Rattle.serve.specs.Servers use no_actions
 from Rattle.std.specs.System.Linux use request
 from Rattle.core.specs.Sequences.Slice use HasAt
@@ -68,6 +69,17 @@ pub is_nothing : {A : Type 0} (list : List A) → eqb (length list) 0 ≡ true �
 is_nothing [] _ = refl
 is_nothing (_ ∷ _) never = grind
 
+mod _ {W : Type 0} where
+  -- An event that takes nothing from the queues.
+  pub untouched : {before : Hub W} {what : Happening}
+      → map as_came before.waiting ≡ without_first what (map as_came before.waiting)
+      → before.queries ≡ without_broken what before.queries → IsBefore before before what
+  untouched waiting queries = record {
+      table = refl; talks = refl; now = refl; calendar = refl; datagrams = refl; reports = refl; waiting = waiting;
+      queries = queries;
+      server = refl;
+    }
+
 mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
   -- What an event stands for in the history.
   pub broken_seen : {before after : State W} {moment : Moment} {token : ℕ} {outcome : Outcome} {seen : Seen}
@@ -99,37 +111,37 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
       subst Holds (sym (ap (λ s. s.what) is)) nothing_
   next_seen _ _ {outcome = Opened _} _ _ _ _ _ never = absurd never
 
-  -- An event without a random number.
-  pub note_seen : (Holds : Happening → Type 0) (now : ℕ) {before after : State W} (event : Event) (outcome : Outcome)
-      {seen : Seen} → IsNote now event → ((number : ℕ) (from : ℕ ⊎ ℕ) → Holds (connected now number from))
-      → ((number : ℕ) (bytes : List ℕ) → Holds (read number bytes))
-      → ((number : ℕ) (bytes : List ℕ) → Holds (wrote now number bytes)) → Holds other
-      → Step W settings Happens before after event outcome seen → Holds seen.what
-  note_seen Holds _ (Connected _ from) (Opened number) time opens _ _ _ it =
-      subst Holds (sym (ap (λ s. s.what) it.0 ∙ ap (λ t. connected t number from) time)) (opens number from)
-  note_seen Holds _ (Connected _ _) Nothing _ _ _ _ nothing_ it = subst Holds (sym (ap (λ s. s.what) it.0)) nothing_
-  note_seen Holds _ (Connected _ _) (Do _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Heard number bytes) Nothing _ _ reads_ _ _ it =
-      subst Holds (sym (ap (λ s. s.what) it.0)) (reads_ number bytes.now)
-  note_seen Holds _ (Heard _ _) (Opened _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Heard _ _) (Do _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Ended _) Nothing _ _ _ _ nothing_ it = subst Holds (sym (ap (λ s. s.what) it.0)) nothing_
-  note_seen Holds _ (Ended _) (Opened _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Ended _) (Do _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Disconnected _) Nothing _ _ _ _ nothing_ it = subst Holds (sym (ap (λ s. s.what) it.0)) nothing_
-  note_seen Holds _ (Disconnected _) (Opened _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Disconnected _) (Do _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Sweep _) Nothing _ _ _ _ nothing_ it = subst Holds (sym (ap (λ s. s.what) it.0)) nothing_
-  note_seen Holds _ (Sweep _) (Opened _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Sweep _) (Do _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Took _ number _) Nothing time _ _ writes_ _ (bytes, is, _, _, _) =
-      subst Holds (sym (ap (λ s. s.what) is ∙ ap (λ t. wrote t number bytes) time)) (writes_ number bytes)
-  note_seen Holds _ (Took _ _ _) (Opened _) _ _ _ _ _ never = absurd never
-  note_seen Holds _ (Took _ _ _) (Do _) _ _ _ _ _ never = absurd never
-  note_seen _ _ (Packet _ _ _) _ never _ _ _ _ _ = absurd never
-  note_seen _ _ (Arrived _ _ _) _ never _ _ _ _ _ = absurd never
-  note_seen _ _ (Broken _ _) _ never _ _ _ _ _ = absurd never
-  note_seen _ _ (Next _) _ never _ _ _ _ _ = absurd never
+  -- An event that may come at any time.
+  pub note_seen : (Holds : Happening → Type 0) {before after : State W} (event : Event) (outcome : Outcome)
+      {seen : Seen} → IsNote event → Holds other → Step W settings Happens before after event outcome seen
+      → Holds seen.what
+  note_seen Holds (Disconnected _) Nothing _ nothing_ it = subst Holds (sym (ap (λ s. s.what) it.0)) nothing_
+  note_seen _ (Disconnected _) (Opened _) _ _ never = absurd never
+  note_seen _ (Disconnected _) (Do _) _ _ never = absurd never
+  note_seen Holds (Sweep _) Nothing _ nothing_ it = subst Holds (sym (ap (λ s. s.what) it.0)) nothing_
+  note_seen _ (Sweep _) (Opened _) _ _ never = absurd never
+  note_seen _ (Sweep _) (Do _) _ _ never = absurd never
+  note_seen _ (Connected _ _) _ never _ _ = absurd never
+  note_seen _ (Heard _ _) _ never _ _ = absurd never
+  note_seen _ (Ended _) _ never _ _ = absurd never
+  note_seen _ (Took _ _ _) _ never _ _ = absurd never
+  note_seen _ (Packet _ _ _) _ never _ _ = absurd never
+  note_seen _ (Arrived _ _ _) _ never _ _ = absurd never
+  note_seen _ (Broken _ _) _ never _ _ = absurd never
+  note_seen _ (Next _) _ never _ _ = absurd never
+
+  -- It has to be nothing that a call gave.
+  needs_none : (event : Event) → IsNote event → Needs none event
+  needs_none (Disconnected _) _ = tt
+  needs_none (Sweep _) _ = tt
+  needs_none (Connected _ _) never = absurd never
+  needs_none (Heard _ _) never = absurd never
+  needs_none (Ended _) never = absurd never
+  needs_none (Took _ _ _) never = absurd never
+  needs_none (Packet _ _ _) never = absurd never
+  needs_none (Arrived _ _ _) never = absurd never
+  needs_none (Broken _ _) never = absurd never
+  needs_none (Next _) never = absurd never
 
   mod _ {size : ℕ} where
     abbrev IsMoment : Hub W → Moment → (first now : List Exchange) → Type 0
@@ -142,27 +154,17 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
     Suits before text is_whole heard random what =
         IsBefore before before what × Fits (record (ledger_of W before text is_whole heard) { drawn = random }) what
 
-    untouched : {before : Hub W} {what : Happening}
-        → map as_came before.waiting ≡ without_first what (map as_came before.waiting)
-        → before.queries ≡ without_broken what before.queries → IsBefore before before what
-    untouched waiting queries = record {
-        table = refl; now = refl; calendar = refl; datagrams = refl; reports = refl; waiting = waiting;
-            queries = queries;
-        server = refl;
-      }
-
-    pub noted : (before : Hub W) (event : Event) {after : Hub W} {answer : Answer} → IsNote before.now event
+    pub noted : (before : Hub W) (event : Event) {after : Hub W} {answer : Answer} → IsNote event
         → Passes W settings Happens size before event after answer
         → (calls : List Exchange) → Keeps W settings Happens size before calls after calls
     noted before event {after} may step calls path config it =
-        let suits = note_seen (Suits before it.text it.is_whole it.heard none) before.now event step.outcome may
-          (λ _ _. (untouched refl refl, refl)) (λ _ _. (untouched refl refl, tt)) (λ _ _. (untouched refl refl, refl))
+        let suits = note_seen (Suits before it.text it.is_whole it.heard none) event step.outcome may
           (untouched refl refl, tt) step.is_step in
         record {
           text = it.text; is_whole = it.is_whole; heard = none; history = _;
-          story = subst (Story W settings Happens size path config calls _ (state W after.server))
+          story = on_ledger
             (afterwards it.text it.is_whole it.heard none (either_way (has_number event)) step suits.0)
-            (goes event step.outcome it.story step.is_step step.within suits.1);
+            (goes event step.outcome it.story step.is_step step.within (needs_none event may) suits.1);
         }
 
     pub next_passed : (before : Hub W) (moment : Moment) {after : Hub W} {answer : Answer} {first now : List Exchange}
@@ -175,18 +177,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
         let suits = next_seen (Suits before it.text it.is_whole it.heard (some moment.random)) moment
           (untouched refl refl, is_now) (untouched refl refl, is_now) (λ _ _. (untouched refl refl, is_now))
           (untouched refl refl, tt) (untouched refl refl, ap some (sym now)) step.is_step in
-        with_random it drawn refl step suits.0 suits.1
-
-    pub message_passed : (before : Hub W) (moment : Moment) (origin : Origin) (packet : _) {after : Hub W}
-        {answer : Answer}
-        {first now : List Exchange} → origin.tcp ≡ true → IsMoment before moment first now
-        → Passes W settings Happens size before (Arrived moment origin packet) after answer
-        → Keeps W settings Happens size before first after now
-    message_passed before moment origin packet tcp (now, calendar, drawn) step path config it =
-        let suits = subst (Suits before it.text it.is_whole it.heard (some moment.random))
-            (sym (arrived_seen step.is_step))
-          (untouched refl refl, ((ap some (sym now), ap some (sym calendar), refl), inl tcp)) in
-        with_random it drawn refl step suits.0 suits.1
+        with_random it drawn refl step suits.0 tt suits.1
 
     pub broken_passed : (before : Hub W) (queries : List Query) (token : ℕ) (moment : Moment) {after : Hub W}
         {answer : Answer} {first now : List Exchange} → IsMoment before moment first now
@@ -198,10 +189,10 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
             {outcome = step.outcome} step.is_step in
         with_random it drawn refl step
           (record {
-            table = refl; now = refl; calendar = refl; datagrams = refl; reports = refl; server = refl;
+            table = refl; talks = refl; now = refl; calendar = refl; datagrams = refl; reports = refl; server = refl;
             waiting = ap (λ w. without_first w (map as_came before.waiting)) (sym what);
             queries = less ∙ ap (λ w. without_broken w before.queries) (sym what);
-          })
+          }) tt
           (subst (Fits (record (ledger_of W before it.text it.is_whole it.heard) { drawn = some moment.random }))
               (sym what)
             (ap some (sym now), ap some (sym calendar), refl))
@@ -210,50 +201,53 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
     pub arrived_passed : (before : Hub W) (moment : Moment) (number token : ℕ) (address : _) (packet : _)
         {after : Hub W}
         {answer : Answer} {first now : List Exchange} {path : List ℕ} {config : Config}
-        → (it : Told W settings Happens size path config before first)
+        → (it : Told W settings Happens size path config before none first)
         → it.heard ≡ some (record { number = number; origin = origin_of token address; packet = packet.now })
         → uses_of before.table number ≡ some (Asked token address) → IsMoment before moment first now
         → Passes W settings Happens size before (Arrived moment (origin_of token address) packet) after answer
-        → Told W settings Happens size path config after now
+        → Told W settings Happens size path config after none now
     arrived_passed before moment number token address packet it heard asked (now, calendar, drawn) step =
         let suits = subst (Suits before it.text it.is_whole it.heard (some moment.random))
             (sym (arrived_seen step.is_step))
           (untouched refl refl,
             ((ap some (sym now), ap some (sym calendar), refl), inr (number, heard, asked))) in
-        with_random it drawn refl step suits.0 suits.1
+        with_random it drawn refl step suits.0 refl suits.1
 
     -- What the hub knows when it waits.
     pub rests_until : (before : Hub W) (moment : Moment) {after : Hub W} {answer : Answer}
         {first middle now : List Exchange}
         (call : Exchange) (poll patience : ℕ) (timer : Option ℕ) → IsMoment before moment first middle
         → Passes W settings Happens size before (Next moment) after answer → answer ≡ NotDone
-        → before.waiting ≡ [] → before.datagrams ≡ [] → before.queries ≡ [] → before.reports ≡ []
+        → AreOffered (uses_of before.table) before.server.streams → before.waiting ≡ [] → before.datagrams ≡ []
+        → before.queries ≡ [] → before.reports ≡ []
         → IsNext after.server.desk.table.questions timer
         → patience ≡ elim timer [ none ↦ 1000 | some time ↦ min (time - after.now) 1000 ]
         → middle ++ [ call ] ≡ now → call.request ≡ request "epoll_wait" [ poll, 64, patience ] []
         → Keeps W settings Happens size before first after now
     unfolding next_passed with_random
     rests_until before moment {after} {answer} {now} call poll patience timer
-        (at_now, calendar, drawn) step none_done no_packets
+        (at_now, calendar, drawn) step none_done offered no_packets
         no_replies no_queries no_reports first_timer is_patience is_next is path config it =
         let is_nothing_ = nothing_said step.outcome (sym none_done ∙ step.is_answer) in
         let is_step = rw is_nothing_ at step.is_step in
         let quiet_ : step.seen.actions ≡ no_actions = ap (λ s. s.actions) is_step.0 in
-        let time : after.now ≡ moment.now = step.same.1 ∙ sym at_now in
+        let time : after.now ≡ moment.now = step.same.2 ∙ sym at_now in
         let told = next_passed before moment (at_now, calendar, drawn) step path config it in
         record {
           text = told.text; is_whole = told.is_whole; heard = told.heard; history = told.history;
           story = subst (λ calls. Story W settings Happens size path config calls told.history (state W after.server)
-              (ledger_of W after told.text told.is_whole told.heard)) is_next
+              (ledger_of W after told.text told.is_whole told.heard) none) is_next
             (waits call poll 64 patience told.story is (record {
               time = after.now; is_now = refl;
               rests = (step.seen.actions, after.server.desk.table.memory.vault.cache, it.history,
                 λ i. record { what = (ap (λ s. s.what) is_step.0 ∙ ap rested (sym time)) i; actions = step.seen.actions;
                   memory = after.server.desk.table.memory.vault.cache; } ∷ it.history);
-              nothing_left = ap (map as_came) (step.same.3 ∙ no_packets);
+              nothing_left = ap (map as_came) (step.same.4 ∙ no_packets);
               nothing_owed = step.owed ∙ λ i. no_replies i ++ (quiet_ i).datagrams;
               nothing_unsent = step.unsent ∙ λ i. no_queries i ++ (quiet_ i).queries;
               nothing_unsaid = step.unsaid ∙ λ i. no_reports i ++ (quiet_ i).reports;
+              offered = let table_is = sym step.same.0 in let state_is = sym is_step.1 in
+                coe 0 1 (i. AreOffered (uses_of (table_is i)) ((state_is i).streams)) offered;
               short = short timer is_patience;
               in_time = λ at question has. in_time after.server.desk.table.questions timer first_timer is_patience at question has
                 (subst (λ t. t < question.timer) (sym time)

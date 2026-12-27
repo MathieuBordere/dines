@@ -6,7 +6,7 @@ The aim is a machine-checked proof that the program keeps its main rules. For ex
 
 The language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
 
-**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. The program is complete and serves clients. It passes all 304 frozen tests. Each part is proven, and so are two [theorems](docs/THEOREM.md) that join them, down to the system calls for UDP. What goes over TCP is only tested in the loop around the sockets. See [what isn't proven](#what-isnt-proven).
+**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. The program is complete and serves clients. It passes all 304 frozen tests. Each part is proven, and so are two [theorems](docs/THEOREM.md) that join them, down to the system calls. See [what isn't proven](#what-isnt-proven).
 
 ## Rules
 
@@ -18,11 +18,12 @@ The language is [Rattle](https://github.com/anthropics/rattle), which looks like
 
 What the two [theorems](docs/THEOREM.md) say is proven, without axioms: one about the server for any series of events, and one that ties its events and replies to the system calls of the program. This is the whole list of what they leave out or assume. Tests can find mistakes there, but never show that there are none.
 
-**What goes over TCP.** For UDP it is proven that each packet reaches the server as it came, that its replies go out once, whole and to the right client, and that queries go only where they should. For TCP only this is proven: which servers the program connects to, and that it never panics. Not proven, and only tested by the frozen tests and `resolvertest`, is that the loop in [`resolver/resolver`](resolver/resolver/src):
+**What the program does with connections.** For UDP and TCP it is proven that the server gets what came in as it came, that its replies go out once and to the right client, and that queries go only where they should. Not proven is:
 
-- passes on the bytes of a connection as they came, to the right client or query
-- writes each reply to the connection that the question came from, whole and once. A mistake there could give a reply to the wrong client over TCP.
-- only tells the server about connections that there are. Data that a server sent over TCP ends up in the cache, so a mistake would also reach clients over UDP. In signed zones the signatures would show it.
+- that it keeps a connection. It could hang up on any client or name server at any time, and then a reply over TCP is lost or cut off.
+- that it accepts each connection, and reads all that comes in. What it does read reaches the server in order, without gaps.
+
+The frozen tests and `resolvertest` test both.
 
 **What the program does with its time.** It is proven that it only waits when the server has nothing left to do, at most a second, and never past the time when the next question needs a reply. Not proven is:
 
@@ -45,7 +46,7 @@ These are tested too, by the same tests.
 | Trust anchors, names and other text of the configuration mean what we read | Only the type and class of an anchor is proven. Rattle's library promises little about text. | `configtest`, and the frozen tests |
 | The clocks are right | The program has no others | No. The frozen tests only cover jumps of the calendar. |
 | Rattle: its checker, compiler, library, and models of Linux and the processor, with the holes in its `docs/THREAT_MODEL.md` | It can't prove itself | The frozen tests run the real program |
-| Linux and the hardware do what those models say. That includes that a packet comes from the address that Linux names, and that `sendto` sends it. | | The same |
+| Linux and the hardware do what those models say. That includes that a packet or connection comes from the address that Linux names, that `sendto` sends what it takes, and that Linux keeps connections apart. | | The same |
 
 **What the theorem doesn't say.** The code should do this, but the proofs allow it not to:
 
@@ -60,7 +61,7 @@ These are tested too, by the same tests.
 | All parts of an answer from the cache are valid at the same moment (C6) | The same | No |
 | A question has one budget. The theorem says that it is at most 60 signatures. That it never grows is proven for each step, and that each check costs one in `Checker`. That there is no way around it, and the 300 hashes, can be read in the code. | The state that the theorem sees has only the 60 checks | Frozen tests, such as KeyTrap, and `dnssectest` |
 | A reply that fits is sent whole. TC, or SERVFAIL over TCP, is always allowed. | Would make the contract much longer | Frozen tests, `resolvertest` |
-| Each connection gets its turn, so a question over TCP may wait before its 13 seconds start | Belongs to TCP, see above | `resolvertest` |
+| Each connection gets its turn, so a question over TCP may wait before its 13 seconds start | Not tried | `resolvertest` |
 | The first check of the root keys begins soon, and the root itself sent the keys that a warning is about. It is proven that the cache of the server holds them as failed then. | Depends on the loop, and on servers | Frozen tests |
 | Data ends with the signatures of its zone's keys. It does end with its own. | No RFC asks for it | No |
 | Signatures that a client gets are valid | They are passed on, and the client checks them itself | No |

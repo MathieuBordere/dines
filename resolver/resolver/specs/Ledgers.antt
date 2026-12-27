@@ -4,15 +4,18 @@ from Prim.Native.Nat use max, min, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌
 from Prim.Native.String use String
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.lookup.types use query-Origin as Origin, query-Query as Query
 from Rattle.resolve.types use address-Address as Address
 from Rattle.resolver.specs.Places use IsAnywhere, Place, filled, is_same, place_in, place_of, server_at
 from Rattle.resolver.types use
-    Asked, Bound, Datagram, Desk, Door, Guest, Joined, Line, Poll, Settings, Standard, Stream, log-INVALID_KEYS,
-    log-OF_INVALID_KEYS, log-OF_UNKNOWN_KEY, log-UNKNOWN_KEY, table-Table, table-Use as Use
+    Asked, Bound, Client, Datagram, Desk, Door, Guest, Joined, Line, Poll, Settings, Standard, Stream, log-INVALID_KEYS,
+    log-OF_INVALID_KEYS, log-OF_UNKNOWN_KEY, log-UNKNOWN_KEY, table-Table, table-Use as Use, talks-Talk, talks-Talks
+from Rattle.serve.specs.Frames use framed, is_ready
+from Rattle.serve.specs.Streams use Stream as Connection
 from Rattle.serve.types use InvalidKeys, UnknownKey, server-Datagram, watch-Report as Report
 pub from Rattle.std.specs.System.Io use Exchange
-from Rattle.std.specs.System.Io use bytes_read
+from Rattle.std.specs.System.Io use bytes_read, count_of
 from Rattle.std.specs.System.Linux use request
 from RattleGuarantees.Calls use is_named
 from RattleIntegers.Integer use negsuc, pos, ℤ
@@ -30,15 +33,18 @@ from std.Path use ◌≡◌
 abbrev pub Uses : Type 0
 Uses = ℕ → Option Use
 
-abbrev pub put : ℕ → Option Use → Uses → Uses
-put number it uses other = cond (eqb other number) it (uses other)
+abbrev pub put : {A : Type 0} → (number : ℕ) → A → (ℕ → A) → ℕ → A
+put number it all other = cond (eqb other number) it (all other)
 
--- A new descriptor gets this use. If its number is still in use, or too high for the table, it gets none, and then the
--- program may do nothing with it.
+-- The descriptor that a call gave, unless its number is still in use, or too high for the table. The program may do
+-- nothing with such a one.
+abbrev pub new_number : ℤ → Uses → Option ℕ
+new_number (pos number) uses =
+    cond (ltb number 4096) (elim (uses number) [ some _ ↦ none | none ↦ some number ]) none
+new_number (negsuc _) _ = none
+
 abbrev pub opened : ℤ → Use → Uses → Uses
-opened (pos number) it uses =
-    cond (ltb number 4096) (elim (uses number) [ some _ ↦ uses | none ↦ put number (some it) uses ]) uses
-opened (negsuc _) _ uses = uses
+opened result it uses = elim (new_number result uses) [ some number ↦ put number (some it) uses | none ↦ uses ]
 
 abbrev pub closed : ℕ → Uses → Uses
 closed number uses = cond (ltb number 3) uses (put number none uses)
@@ -46,6 +52,23 @@ closed number uses = cond (ltb number 3) uses (put number none uses)
 -- The same, as the program keeps it.
 abbrev pub uses_of : table-Table → Uses
 uses_of table number = get_or table.uses number none
+
+-- For each connection to a name server: what is left to send of the query, and what came in, without the messages that
+-- the server got already.
+abbrev pub Talk : Type 0
+Talk = talks-Talk
+
+abbrev pub Talks : Type 0
+Talks = ℕ → Talk
+
+abbrev pub silent : Talk
+silent = record { waiting = []; heard = []; }
+
+abbrev pub hushed : ℕ → Talks → Talks
+hushed number talks = cond (ltb number 3) talks (put number silent talks)
+
+abbrev pub talks_of : talks-Talks → Talks
+talks_of it number = get_or it.talks number silent
 
 pub record Came : Type 0 where
   pub from : Place
@@ -58,6 +81,9 @@ pub record Heard : Type 0 where
 
 pub record Ledger : Type 0 where
   pub uses : Uses
+  pub talks : Talks
+  -- Whether 0, 1 and 2 are still open. Else a socket could get the number of standard output.
+  pub has_standard : Bool
   -- The file with the settings, as far as it was read.
   pub text : List ℕ
   pub is_whole : Bool
@@ -76,8 +102,8 @@ pub record Ledger : Type 0 where
 
 abbrev pub at_first : Ledger
 at_first = record {
-    uses = λ number. cond (ltb number 3) (some Standard) none; text = []; is_whole = false; now = none; calendar = none;
-    left = []; owed = []; unsent = []; unsaid = []; heard = none;
+    uses = λ number. cond (ltb number 3) (some Standard) none; talks = λ _. silent; has_standard = true; text = [];
+    is_whole = false; now = none; calendar = none; left = []; owed = []; unsent = []; unsaid = []; heard = none;
     drawn = none;
   }
 
@@ -175,9 +201,6 @@ is_quiet name =
     || is_named "prlimit64" name || is_named "rt_sigprocmask_block" name || is_named "setsockopt_nodelay" name
     || is_named "setsockopt_reuseaddr" name || is_named "signalfd4" name
 
-abbrev pub IsConnection : Option Use → Type 0
-IsConnection it = (it ≡ some Guest) ⊎ (it ≡ some Line)
-
 -- `path` is that of the file with the settings, and `listen` the address in it.
 pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchange) : Ledger → Type 0 where
   is_quietly : is_quiet one.request.name ≡ true → Allowed path listen now one now
@@ -192,16 +215,17 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
   -- Descriptors.
   opens_poll : one.request ≡ request "epoll_create1" [ 0x8_0000 ] []
       → Allowed path listen now one (record now { uses = opened one.result Poll now.uses })
-  opens_datagram : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0802, 0 ] []
+  opens_datagram : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0802, 0 ] [] → now.has_standard ≡ true
       → Allowed path listen now one (record now { uses = opened one.result (Datagram 0) now.uses })
-  opens_stream : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0801, 0 ] []
+  opens_stream : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0801, 0 ] [] → now.has_standard ≡ true
       → Allowed path listen now one (record now { uses = opened one.result Stream now.uses })
-  accepts : (number : ℕ) (sent : List (List ℕ)) → one.request ≡ request "accept4" [ number, 1, 0x8_0800 ] sent
-      → now.uses number ≡ some Door
-      → Allowed path listen now one (record now { uses = opened one.result Guest now.uses })
-  -- 0, 1 and 2 keep their use, so none of them can become a socket for UDP. `write` goes to 1.
+  -- 0, 1 and 2 keep their use, and once one of them is closed, there are no new sockets. `write` goes to 1.
   closes : (number : ℕ) → one.request ≡ request "close" [ number ] []
-      → Allowed path listen now one (record now { uses = closed number now.uses })
+      → Allowed path listen now one
+          (record now {
+            uses = closed number now.uses; talks = hushed number now.talks;
+            has_standard = cond (ltb number 3) false now.has_standard;
+          })
 
   -- The clocks: 1 is the monotonic one, and 0 the calendar.
   reads_clock : one.request ≡ request "clock_gettime" [ 1 ] [] → is_success one.result ≡ true
@@ -278,17 +302,33 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
       → now.uses number ≡ some (Asked token address)
       → Allowed path listen now one (record now { heard = heard_from number token address one one.result })
 
-  -- TCP, where nothing is said about the bytes.
+  -- A query over TCP: its connection only carries this query, with its length in front.
   dials : (number : ℕ) (place : List ℕ) (query : Query) (others : List Query)
       → one.request ≡ request "connect" [ number, 1, length place ] [ place ] → now.uses number ≡ some Stream
       → now.unsent ≡ query ∷ others → query.tcp ≡ true → place_of place ≡ some (server_at query.address)
       → Allowed path listen now one
-          (cond (is_started one.result) (record now { uses = put number (some Line) now.uses; unsent = others }) now)
-  reads : (number size : ℕ) → one.request ≡ request "read" [ number, size ] [] → IsConnection (now.uses number)
-      → Allowed path listen now one now
-  writes : (number : ℕ) (bytes : List ℕ)
-      → one.request ≡ request "sendto" [ number, length bytes, 0x4000, 0, 0 ] [ bytes ]
-      → IsConnection (now.uses number) → Allowed path listen now one now
+          (cond (is_started one.result)
+            (record now {
+              uses = put number (some (Line query.token query.address)) now.uses; unsent = others;
+              talks = put number (record { waiting = framed query.packet; heard = [] }) now.talks;
+            }) now)
+  writes : (number token : ℕ) (address : Address)
+      → one.request ≡ request "sendto"
+          [ number, length (now.talks number).waiting, 0x4000, 0, 0 ] [ (now.talks number).waiting ]
+      → now.uses number ≡ some (Line token address)
+      → Allowed path listen now one
+          (record now {
+            talks = put number
+              (record (now.talks number) { waiting = drop (count_of one) (now.talks number).waiting }) now.talks
+          })
+  -- Only if no whole message is left, so there are never more than one of 64 KB and one piece.
+  reads : (number size token : ℕ) (address : Address) → one.request ≡ request "read" [ number, size ] []
+      → now.uses number ≡ some (Line token address) → is_ready (now.talks number).heard 65535 ≡ false
+      → Allowed path listen now one
+          (record now {
+            talks = put number (record (now.talks number) { heard = (now.talks number).heard ++ bytes_read one })
+              now.talks
+          })
 
   -- The log.
   reports : (report : Report) (others : List Report)
@@ -296,6 +336,54 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
       → now.unsaid ≡ report ∷ others → Allowed path listen now one (record now { unsaid = others })
   says : (line : List ℕ) → one.request ≡ request "write" [ 1, length line ] [ line ]
       → is_warning line ≡ false → Allowed path listen now one now
+
+-- ---- The calls for clients over TCP
+
+-- What such a call just gave. The server has to get it before anything else happens. A message of a name server comes
+-- the same way.
+pub data Given : Type 0 where
+  -- A connection with this descriptor, and where it comes from.
+  a_guest : (number : ℕ) → Place → Given
+  -- A piece of what came in over the connection with this number, or its end.
+  a_piece : (connection : ℕ) (bytes : List ℕ) → Given
+  an_end : (connection : ℕ) → Given
+  -- How many bytes Linux took for this connection.
+  a_share : (connection count : ℕ) → Given
+  a_message : Origin → (packet : List ℕ) → Given
+
+abbrev pub caller : Exchange → Option Place
+caller call =
+    place_in (min (of_little_endian (received call 1 [ 128, 0, 0, 0 ])) 128) (received call 0 (replicate 128 0))
+
+abbrev pub guest_if : Option ℕ → Option Place → Option Given
+guest_if (some number) (some from) = some (a_guest number from)
+guest_if _ _ = none
+
+abbrev pub piece_of : (connection : ℕ) → List ℕ → ℤ → Option Given
+piece_of connection _ (pos zero) = some (an_end connection)
+piece_of connection bytes (pos _) = some (a_piece connection bytes)
+piece_of _ _ (negsuc _) = none
+
+abbrev pub share_of : (connection : ℕ) → ℤ → Option Given
+share_of connection (pos count) = some (a_share connection count)
+share_of _ (negsuc _) = none
+
+-- `connections` are those that the server has.
+pub data Brings (connections : List Connection) (now : Ledger) (one : Exchange) : Ledger → Option Given → Type 0 where
+  accepts : (number : ℕ) → one.request ≡ request "accept4" [ number, 1, 0x8_0800 ] [ [ 128, 0, 0, 0 ] ]
+      → now.uses number ≡ some Door → now.has_standard ≡ true
+      → Brings connections now one (record now { uses = opened one.result Guest now.uses })
+          (guest_if (new_number one.result now.uses) (caller one))
+  listens : (number size connection left : ℕ) → one.request ≡ request "read" [ number, size ] []
+      → now.uses number ≡ some (Client connection left)
+      → Brings connections now one now (piece_of connection (bytes_read one) one.result)
+  -- All that waits for this client. The use of the descriptor then says how many bytes Linux left.
+  offers : (number left at : ℕ) (it : Connection)
+      → one.request ≡ request "sendto" [ number, length it.waiting, 0x4000, 0, 0 ] [ it.waiting ]
+      → now.uses number ≡ some (Client it.number left) → HasAt connections at it
+      → Brings connections now one
+          (record now { uses = put number (some (Client it.number (length it.waiting - count_of one))) now.uses })
+          (share_of it.number one.result)
 
 -- Some calls, one after the other.
 pub data Steps (path : List ℕ) (listen : Place) (first : List Exchange) (start : Ledger)
@@ -327,10 +415,11 @@ pub record Drawn (number : ℕ) (first now : List Exchange) : Type 0 where
 abbrev pub Drawing : (first now : List Exchange) → Type 0
 Drawing first now = Leaves first now ⊎ ((number : ℕ) × Drawn number first now)
 
--- Only the uses of descriptors change.
+-- Only the uses of descriptors change, and 0, 1 and 2 stay open.
 abbrev pub Turns : (before : Uses) (first : List Exchange) (after : Uses) → List Exchange → Type 0
 Turns before first after now =
-    (ledger : Ledger) → ledger.uses ≡ before → Does ledger first (record ledger { uses = after }) now
+    (ledger : Ledger) → ledger.uses ≡ before → ledger.has_standard ≡ true
+    → Does ledger first (record ledger { uses = after }) now
 
 -- The same, in the middle of it.
 abbrev pub Turning : (before : Uses) (first now : List Exchange) → Type 0
@@ -339,11 +428,22 @@ Turning before first now = (after : Uses) × Turns before first after now
 -- The same as `Turns`, for a socket of clients: `listen` is its address.
 abbrev pub TurnsAt : (listen : Place) (before : Uses) (first : List Exchange) (after : Uses) → List Exchange → Type 0
 TurnsAt listen before first after now =
-    (ledger : Ledger) → ledger.uses ≡ before → (path : List ℕ)
+    (ledger : Ledger) → ledger.uses ≡ before → ledger.has_standard ≡ true → (path : List ℕ)
     → Steps path listen first ledger now (record ledger { uses = after })
 
 abbrev pub TurningAt : (listen : Place) (before : Uses) (first now : List Exchange) → Type 0
 TurningAt listen before first now = (after : Uses) × TurnsAt listen before first after now
+
+-- This descriptor was closed, if it isn't one of the first three.
+abbrev pub Shuts : (number : ℕ) (first now : List Exchange) → Type 0
+Shuts number first now =
+    (ledger : Ledger)
+    → Does ledger first (record ledger { uses = closed number ledger.uses; talks = hushed number ledger.talks }) now
+
+-- Allowed calls, whatever they change.
+abbrev pub Wanders : (first now : List Exchange) → Type 0
+Wanders first now =
+    (ledger : Ledger) (path : List ℕ) (listen : Place) → (after : Ledger) × Steps path listen first ledger now after
 
 -- For reading the file with the settings, all of it or a part.
 abbrev pub Loads : (path : List ℕ) (before : Uses) (text : List ℕ) (first : List Exchange) (after : Uses)
