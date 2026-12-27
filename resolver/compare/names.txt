@@ -1,0 +1,81 @@
+# Names whose zones do something unusual. A name without types gets the usual questions.
+
+# Signed, with most algorithms and both kinds of proofs that something is missing.
+. NS SOA DNSKEY DS
+com NS DNSKEY DS
+org NS DNSKEY
+nl DNSKEY
+ietf.org
+iana.org
+isc.org
+nlnetlabs.nl
+nic.cz
+internetsociety.org
+internet.nl
+verisign.com
+debian.org
+cloudflare.com
+ripe.net
+sidn.nl
+dnssec-tools.org
+sigok.verteiltesysteme.net A
+ed25519.nl
+
+# Signatures that nobody can or may accept. The answer has to be SERVFAIL.
+dnssec-failed.org A
+www.dnssec-failed.org A
+sigfail.verteiltesysteme.net A
+rhybar.cz A
+www.rhybar.cz A
+servfail.nl A
+brokendnssec.net A
+badsign-a.test.dnssec-tools.org A
+
+# One mistake each (https://extended-dns-errors.com).
+valid.extended-dns-errors.com A
+unsigned.extended-dns-errors.com A
+no-ds.extended-dns-errors.com A
+ds-bad-tag.extended-dns-errors.com A
+ds-bad-key-algo.extended-dns-errors.com A
+ds-unassigned-key-algo.extended-dns-errors.com A
+ds-unassigned-digest-algo.extended-dns-errors.com A
+ds-bogus-digest-value.extended-dns-errors.com A
+rrsig-exp-all.extended-dns-errors.com A
+rrsig-exp-a.extended-dns-errors.com A
+rrsig-not-yet-all.extended-dns-errors.com A
+rrsig-no-all.extended-dns-errors.com A
+rrsig-exp-before-all.extended-dns-errors.com A
+nsec3-missing.extended-dns-errors.com A
+nsec3-iter-1.extended-dns-errors.com A
+nsec3-iter-51.extended-dns-errors.com A
+nsec3-iter-151.extended-dns-errors.com A
+nsec3-iter-200.extended-dns-errors.com A
+rsamd5.extended-dns-errors.com A
+dsa.extended-dns-errors.com A
+ed448.extended-dns-errors.com A
+v4-private-1.extended-dns-errors.com A
+v4-loopback.extended-dns-errors.com A
+v6-localhost.extended-dns-errors.com A
+allow-query-none.extended-dns-errors.com A
+
+# Only a name server over IPv6, long aliases, large answers, and proofs that are made up for each question.
+ipv6.google.com A AAAA
+www.microsoft.com A AAAA HTTPS
+www.apple.com A AAAA
+www.amazon.com A AAAA
+www.facebook.com A AAAA
+www.netflix.com A AAAA
+www.wikipedia.org A AAAA
+www.ietf.org A AAAA
+google.com TXT
+microsoft.com TXT
+doesnotexist-4711.cloudflare.com A TXT
+
+# Names that don't exist, and the reverse tree.
+doesnotexist-4711 A
+doesnotexist-4711.com A
+doesnotexist-4711.org A
+doesnotexist-4711.nl A
+1.1.1.1.in-addr.arpa PTR
+8.8.8.8.in-addr.arpa PTR
+1.0.0.10.in-addr.arpa PTR

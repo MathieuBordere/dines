@@ -27,6 +27,7 @@ The router asks this resolver first and falls back to its encrypted resolvers.
 
 - That Proxmox runs such an image with a read-only root and without capabilities.
 - That its log ends up somewhere persistent and visible; the root key warning is useless otherwise.
+- That the resolver's questions reach the name servers. On 27 December 2026 this network caught all DNS and answered it as a recursive resolver, even for addresses nobody has. The resolver refuses such answers, so its lookups fail.
 - That the router falls back when the resolver is down, and when it answers SERVFAIL.
 
 If the first point fails, the alternative is a minimal Debian container with a hardened systemd service.

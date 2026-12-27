@@ -31,6 +31,7 @@ Written in Rattle, by [the plan](../docs/PLAN.md). Its proofs show that the code
 | `serve` | Decides everything between the sockets and `lookup`: who may ask, replies, TCP connections and the daily check of the root keys, by [this design](serve/DESIGN.md) |
 | `resolver` | The program: sockets, clocks, random numbers, signals and the log |
 | `resolvertest` | Go tests of the limits of the program, with real connections |
+| `compare` | Asks the program and Unbound the same questions on the real internet, and lists where they differ |
 
 ## Packets
 
@@ -283,4 +284,6 @@ go run ./configtest bazel-bin/configshow/configshow
 go test ./lookuptest -show $PWD/bazel-bin/lookupshow/lookupshow
 go test ./resolvertest -program $PWD/bazel-bin/resolver/resolver
 ../test.sh -resolver bazel-bin/resolver/resolver    # the frozen tests
+go test ./compare -program $PWD/bazel-bin/resolver/resolver
+go run ./compare bazel-bin/resolver/resolver    # asks public name servers; not where the network catches DNS
 ```
