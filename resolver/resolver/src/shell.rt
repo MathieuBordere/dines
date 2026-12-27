@@ -1,20 +1,14 @@
-//! The event loop: A12. It passes on what happens, and does what `serve` says. It decides nothing.
+//! The event loop: A12. It asks the hub for one call after the other, and decides nothing about questions.
 
-use crate::inbox::Inbox;
-use crate::log;
-use crate::system::{is_exhausted, random, Epoll, Event as Ready, GONE, IN, OUT};
-use crate::upstream::Upstream;
-use lookup::Moment;
-use serve::{Actions, Event, Outcome, Server};
-use std::io::{self, ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::os::fd::AsRawFd;
-use std::signal::Signals;
-use std::time::{Instant, SystemTime};
+use crate::hub::{Answer, Hub, EVENTS};
+use crate::system::{EAGAIN, EINTR, GONE, IN, OUT, PACKET};
+use crate::table::EBADF;
+use crate::upstream::{Connection, Upstream};
+use resolve::Address;
+use serve::Event;
+use std::net::SocketAddr;
 use trust::World;
 
-/// Milliseconds. The calendar may jump, and it is only read after a wait.
-const LONGEST_WAIT: u64 = 1_000;
 /// How often memory goes back to the system.
 const RELEASE: u64 = 5_000;
 /// How much one source may do before the others get their turn.
@@ -23,7 +17,8 @@ const TURNS: usize = 64;
 const ACCEPTS: usize = 32;
 /// More than there are connections, so that `Server::sweep` finds none that waited for its turn.
 const STEPS: usize = 256;
-const BUFFER: usize = 65_535;
+/// Packets of one server before others get their turn. An honest one sends one.
+const MOST_PACKETS: usize = 16;
 /// A connection keeps at most 64 KB that weren't looked at. This always fits beside a part of a question.
 const PIECE: usize = 32_768;
 
@@ -32,214 +27,216 @@ const PIECE: usize = 32_768;
 const CLIENT: u64 = 1 << 62;
 const UPSTREAM: u64 = 2 << 62;
 const NUMBER: u64 = CLIENT - 1;
-const SIGNALS: u64 = 0;
-const DATAGRAMS: u64 = 1;
-const LISTENER: u64 = 2;
+pub const SIGNALS: u64 = 0;
+pub const DATAGRAMS: u64 = 1;
+pub const LISTENER: u64 = 2;
 
 /// The socket of a connection in `Server::streams`.
+#[derive(Clone, Copy)]
 struct Client {
     number: u64,
-    stream: TcpStream,
+    socket: u32,
     /// What epoll looks for.
     flags: u32,
 }
 
-impl Drop for Client {
-    #[partial]
-    #[never_panics]
-    #[unconfined]
-    fn drop(&mut self);
-}
-
+#[derive(Drop)]
 #[keyed_by(World)]
 pub struct Shell<W: World> {
-    epoll: Epoll,
-    signals: Signals,
-    inbox: Inbox,
-    listener: TcpListener,
-    /// There were no files for a connection. Epoll would report it again and again, so it leaves the listener alone.
+    hub: Hub<W>,
+    poll: u32,
+    desk: u32,
+    door: u32,
+    /// There were no files for a connection. Epoll would report it again and again, so it leaves the door alone.
     is_full: bool,
-    server: Server<W>,
     clients: Vec<Client>,
     upstreams: Vec<Upstream>,
     most_upstreams: usize,
-    start: Instant,
-    /// Of the last wait: milliseconds since the start, and seconds of the calendar.
-    now: u64,
-    calendar: u64,
-}
-
-impl<W: World> Drop for Shell<W> {
-    #[partial]
-    #[never_panics]
-    #[unconfined]
-    fn drop(&mut self);
 }
 
 impl<W: World> Shell<W> {
-    #[unconfined]
-    #[partial]
-    pub fn new(
-        signals: Signals,
-        datagrams: UdpSocket,
-        listener: TcpListener,
-        server: Server<W>,
-        most_upstreams: usize,
-    ) -> io::Result<Shell<W>> {
-        let epoll = Epoll::new()?;
-        datagrams.set_nonblocking(true)?;
-        listener.set_nonblocking(true)?;
-        epoll.add(signals.as_raw_fd(), IN, SIGNALS)?;
-        epoll.add(datagrams.as_raw_fd(), IN, DATAGRAMS)?;
-        epoll.add(listener.as_raw_fd(), IN, LISTENER)?;
-        Ok(Shell {
-            epoll,
-            signals,
-            inbox: Inbox::new(datagrams),
-            listener,
-            is_full: false,
-            server,
-            clients: Vec::new(),
-            upstreams: Vec::new(),
-            most_upstreams,
-            start: Instant::now(),
-            now: 0,
-            calendar: calendar(),
-        })
+    /// `poll` already looks at `desk`, at `door` and for signals.
+    pub fn new(hub: Hub<W>, poll: u32, desk: u32, door: u32, most_upstreams: usize) -> Shell<W>
+        ensures { result.hub ≡ hub }
+    {
+        Shell { hub, poll, desk, door, is_full: false, clients: Vec::new(), upstreams: Vec::new(), most_upstreams }
     }
 
     /// Until SIGTERM.
-    #[unconfined]
-    #[partial]
-    pub fn run(&mut self) -> io::Result<()>
-        requires { (now : ℕ) → W-World.happens now }
+    pub fn run(&mut self) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
     {
-        let mut buffer = Vec::zeroed(BUFFER);
+        let mut events = [0; EVENTS];
+        let mut buffer = [0; PACKET];
         let mut released = 0;
         let mut is_busy = true;
-        loop {
-            let events = self.epoll.wait(if is_busy { 0 } else { self.patience() })?;
+        'running: loop {
+            let count = self.hub.rest(self.poll, is_busy, &mut events)?;
             let was_full = self.is_full;
-            self.now = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
-            self.calendar = calendar();
-            for event in events {
-                if event.token == SIGNALS {
+            self.hub.tick()?;
+            self.perform()?;
+            'events: for i in 0..count.min(EVENTS / EVENT_SIZE) {
+                let (flags, token) = event(&events, i);
+                if token == SIGNALS {
                     return Ok(());
                 }
-                self.handle(event, &mut buffer)?;
-                self.inbox.fill(&mut buffer);
+                self.handle(flags, token, &mut buffer)?;
+                self.fill(&mut buffer)?;
             }
             self.hear_datagrams(&mut buffer)?;
             is_busy = self.go_on(&mut buffer)?;
-            self.server.step(Event::Sweep(self.now));
-            is_busy |= self.settle() | !self.inbox.is_empty();
+            self.hub.note(Event::Sweep(self.hub.now()));
+            is_busy |= self.settle() | self.hub.has_packets();
             if was_full {
                 // Files may be free again by now.
-                self.epoll.change(self.listener.as_raw_fd(), IN, LISTENER)?;
+                self.hub.watch(self.poll, self.door, IN, LISTENER, false)?;
                 self.is_full = false;
             }
-            if self.now - released.min(self.now) >= RELEASE {
-                released = self.now;
+            let now = self.hub.now();
+            if now.saturating_sub(released) >= RELEASE {
+                released = now;
                 std::alloc::release_kept();
             }
         }
     }
 
-    /// Milliseconds until something has to be done.
-    fn patience(&self) -> u32 {
-        let wait = match self.server.next_timer() {
-            Some(timer) => timer.saturating_sub(self.now).min(LONGEST_WAIT),
-            None => LONGEST_WAIT,
-        };
-        wait as u32
-    }
-
-    /// With a new random number, for one event.
-    #[unconfined]
-    #[partial]
-    fn moment(&self) -> io::Result<Moment> {
-        Ok(Moment { now: self.now, calendar: self.calendar, random: random()? })
-    }
-
-    #[unconfined]
-    #[partial]
-    fn handle(&mut self, event: Ready, buffer: &mut [u8]) -> io::Result<()>
-        requires { (now : ℕ) → W-World.happens now }
-    {
-        if event.token >= UPSTREAM {
-            return self.hear_server(event.token & NUMBER, buffer);
+    fn handle(&mut self, flags: u32, token: u64, buffer: &mut [u8; PACKET]) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
         }
-        if event.token >= CLIENT {
-            self.hear_client(event.token & NUMBER, event.flags, buffer);
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        if token >= UPSTREAM {
+            return self.hear_server(token & NUMBER, buffer);
+        }
+        if token >= CLIENT {
+            self.hear_client(token & NUMBER, flags, buffer);
             return Ok(());
         }
-        if event.token == LISTENER {
+        if token == LISTENER {
             return self.accept();
         }
-        // `DATAGRAMS`: the inbox is filled after each event.
+        // `DATAGRAMS`: the packets are taken after each event.
         Ok(())
     }
 
-    #[unconfined]
-    #[partial]
-    fn hear_datagrams(&mut self, buffer: &mut [u8]) -> io::Result<()>
-        requires { (now : ℕ) → W-World.happens now }
+    /// Takes the packets of clients that the kernel has.
+    fn fill(&mut self, buffer: &mut [u8; PACKET]) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
     {
-        for _ in 0..TURNS {
-            let Some((from, packet)) = self.inbox.next() else {
+        'hearing: while self.hub.hear(self.desk, buffer)? {}
+        Ok(())
+    }
+
+    fn hear_datagrams(&mut self, buffer: &mut [u8; PACKET]) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        'turns: for _ in 0..TURNS {
+            if !self.hub.pass_packet()? {
                 return Ok(());
-            };
-            let moment = self.moment()?;
-            self.pass_on(Event::Packet(moment, from, &packet))?;
-            self.inbox.fill(buffer);
+            }
+            self.perform()?;
+            self.fill(buffer)?;
         }
         Ok(())
     }
 
-    #[unconfined]
-    #[partial]
-    fn accept(&mut self) -> io::Result<()> {
-        for _ in 0..ACCEPTS {
-            let (stream, from) = match self.listener.accept() {
-                Ok(it) => it,
+    fn accept(&mut self) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        'turns: for _ in 0..ACCEPTS {
+            match self.hub.accept(self.door) {
+                Ok((socket, from)) => {
+                    if !self.welcome(socket, from) {
+                        self.hub.close(socket);
+                    }
+                }
                 Err(error) => {
-                    if is_exhausted(&error) {
-                        self.epoll.change(self.listener.as_raw_fd(), 0, LISTENER)?;
+                    if is_exhausted(error) {
+                        self.hub.watch(self.poll, self.door, 0, LISTENER, false)?;
                         self.is_full = true;
                     }
                     return Ok(());
-                }
-            };
-            // Else the stream closes here.
-            if let Outcome::Opened(number) = self.server.step(Event::Connected(self.now, from.ip())) {
-                if self.prepare(&stream, number).is_ok() {
-                    self.clients.push(Client { number, stream, flags: IN });
-                } else {
-                    self.server.step(Event::Disconnected(number));
                 }
             }
         }
         Ok(())
     }
 
-    #[unconfined]
-    #[partial]
-    fn prepare(&self, stream: &TcpStream, number: u64) -> io::Result<()> {
-        stream.set_nonblocking(true)?;
-        // Replies are written whole, so waiting for more gains nothing.
-        stream.set_nodelay(true)?;
-        self.epoll.add(stream.as_raw_fd(), IN, CLIENT | number)
+    /// Whether this client may stay.
+    fn welcome(&mut self, socket: u32, from: Option<SocketAddr>) -> bool
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        let Some(from) = from else {
+            return false;
+        };
+        let Answer::Opens(number) = self.hub.note(Event::Connected(self.hub.now(), from.ip())) else {
+            return false;
+        };
+        if self.prepare(socket, number).is_err() {
+            self.hub.note(Event::Disconnected(number));
+            return false;
+        }
+        self.clients.push(Client { number, socket, flags: IN });
+        true
     }
 
-    #[unconfined]
-    #[partial]
-    fn hear_client(&mut self, number: u64, flags: u32, buffer: &mut [u8]) {
+    fn prepare(&self, socket: u32, number: u64) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.now.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.now.hub io.old self.now.hub io.new
+        }
+    {
+        self.hub.send_at_once(socket)?;
+        self.hub.watch(self.poll, socket, IN, CLIENT | number, true)
+    }
+
+    fn hear_client(&mut self, number: u64, flags: u32, buffer: &mut [u8; PACKET])
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
         if flags & GONE != 0 {
-            self.server.step(Event::Disconnected(number));
+            self.hub.note(Event::Disconnected(number));
             return;
         }
         // With a question left, there may be no room for more.
-        let is_heard = match self.server.streams().iter().find(|it| it.number() == number) {
+        let is_heard = match self.hub.streams().iter().find(|it| it.number() == number) {
             Some(it) => it.is_heard() && !it.has_question(),
             None => false,
         };
@@ -249,183 +246,332 @@ impl<W: World> Shell<W> {
         let Some(client) = self.clients.iter().find(|it| it.number == number) else {
             return;
         };
-        let Some(piece) = buffer.get_mut(..PIECE) else {
-            return;
-        };
-        match (&client.stream).read(piece) {
+        let piece = buffer.split_at_mut(PIECE).0;
+        match self.hub.read(client.socket, piece) {
             Ok(0) => {
-                self.server.step(Event::Ended(number));
+                self.hub.note(Event::Ended(number));
             }
             Ok(count) => {
                 if let Some(data) = piece.get(..count) {
-                    self.server.step(Event::Heard(number, data));
+                    self.hub.note(Event::Heard(number, data));
                 }
             }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(EAGAIN | EINTR) => {}
             Err(_) => {
-                self.server.step(Event::Disconnected(number));
+                self.hub.note(Event::Disconnected(number));
             }
         }
     }
 
-    #[unconfined]
-    #[partial]
-    fn hear_server(&mut self, token: u64, buffer: &mut [u8]) -> io::Result<()>
-        requires { (now : ℕ) → W-World.happens now }
+    fn hear_server(&mut self, token: u64, buffer: &mut [u8; PACKET]) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
     {
         // An earlier event may have closed it.
-        let Some(upstream) = self.upstreams.iter_mut().find(|it| it.token == token) else {
+        let Some(at) = self.place(token) else {
             return Ok(());
         };
-        let origin = upstream.origin();
-        let heard = upstream.work(self.epoll, UPSTREAM | token, buffer);
-        for packet in heard.packets {
-            // One reply may have been enough.
-            if self.place(token).is_none() {
-                return Ok(());
-            }
-            let moment = self.moment()?;
-            self.pass_on(Event::Arrived(moment, origin, &packet))?;
-        }
-        if heard.is_broken {
-            if let Some(at) = self.place(token) {
-                self.upstreams.swap_remove(at);
-                let moment = self.moment()?;
-                self.pass_on(Event::Broken(moment, token))?;
-            }
+        let Some(upstream) = self.upstreams.get(at) else {
+            return Ok(());
+        };
+        let (socket, address) = (upstream.socket, upstream.address);
+        let is_open = if upstream.connection.is_some() {
+            self.hear_messages(token, address, at, buffer)?
+        } else {
+            self.hear_packets(token, socket, buffer)?
+        };
+        if !is_open && self.place(token).is_some() {
+            self.forget(token);
+            self.hub.broken(token)?;
+            self.perform()?;
         }
         Ok(())
+    }
+
+    /// Over UDP. `false` if the kernel reports an error, such as one that a router sent.
+    fn hear_packets(&mut self, token: u64, socket: u32, buffer: &mut [u8; PACKET]) -> Result<bool, i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        'turns: for _ in 0..MOST_PACKETS {
+            match self.hub.get(socket, buffer) {
+                Ok(()) => {}
+                Err(EAGAIN | EINTR) => return Ok(true),
+                Err(_) => return Ok(false),
+            }
+            self.perform()?;
+            // One reply may have been enough.
+            if self.place(token).is_none() {
+                return Ok(true);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The same over TCP, for the upstream at this place.
+    fn hear_messages(
+        &mut self,
+        token: u64,
+        address: Address,
+        at: usize,
+        buffer: &mut [u8; PACKET],
+    ) -> Result<bool, i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        let Some(upstream) = self.upstreams.get_mut(at) else {
+            return Ok(true);
+        };
+        let socket = upstream.socket;
+        let Some(connection) = &mut upstream.connection else {
+            return Ok(true);
+        };
+        let (is_open, packets) = connection.work(&self.hub, self.poll, socket, UPSTREAM | token, buffer);
+        'messages: for packet in packets {
+            if self.place(token).is_none() {
+                return Ok(true);
+            }
+            self.hub.pass_message(token, address, &packet)?;
+            self.perform()?;
+        }
+        Ok(is_open)
     }
 
     fn place(&self, token: u64) -> Option<usize> {
         self.upstreams.iter().position(|it| it.token == token)
     }
 
-    /// Questions that came over connections, and timers. Returns whether there may be more.
-    #[unconfined]
-    #[partial]
-    fn go_on(&mut self, buffer: &mut [u8]) -> io::Result<bool>
-        requires { (now : ℕ) → W-World.happens now }
+    /// Closes the socket of this query, if it has one.
+    fn forget(&mut self, token: u64)
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
     {
-        for _ in 0..STEPS {
-            let moment = self.moment()?;
-            if !self.pass_on(Event::Next(moment))? {
+        let Some(at) = self.place(token) else {
+            return;
+        };
+        if at < self.upstreams.len() {
+            let upstream = self.upstreams.swap_remove(at);
+            self.hub.close(upstream.socket);
+        }
+    }
+
+    /// Questions that came over connections, and timers. Returns whether there may be more.
+    fn go_on(&mut self, buffer: &mut [u8; PACKET]) -> Result<bool, i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        'turns: for _ in 0..STEPS {
+            if !self.hub.next()? {
                 return Ok(false);
             }
-            self.inbox.fill(buffer);
+            self.perform()?;
+            self.fill(buffer)?;
         }
         Ok(true)
     }
 
-    /// Returns whether there was something to do.
-    #[unconfined]
-    #[partial]
-    fn pass_on(&mut self, event: Event) -> io::Result<bool>
-        requires { (now : ℕ) → W-World.happens now }
+    /// Does what the server wants. A query that can't be sent leads to more.
+    fn perform(&mut self) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
     {
-        let Outcome::Do(actions) = self.server.step(event) else {
-            return Ok(false);
-        };
-        self.perform(actions)?;
-        Ok(true)
-    }
-
-    #[unconfined]
-    #[partial]
-    fn perform(&mut self, actions: Actions) -> io::Result<()> {
-        // A query that can't be sent leads to others.
-        let mut todo = Vec::new();
-        todo.push(actions);
-        while let Some(actions) = todo.pop() {
-            for token in actions.closes {
-                if let Some(at) = self.place(token) {
-                    self.upstreams.swap_remove(at);
-                }
+        'performing: loop {
+            'closing: while let Some(token) = self.hub.next_close() {
+                self.forget(token);
             }
-            for datagram in actions.datagrams {
-                self.inbox.send(datagram.to, &datagram.packet);
-            }
-            for report in actions.reports {
-                log::report(report);
-            }
-            for query in actions.queries {
-                if self.upstreams.len() < self.most_upstreams {
-                    if let Ok(upstream) = Upstream::open(self.epoll, UPSTREAM | query.token, &query) {
-                        self.upstreams.push(upstream);
-                        continue;
-                    }
-                }
-                let moment = self.moment()?;
-                if let Outcome::Do(more) = self.server.step(Event::Broken(moment, query.token)) {
-                    todo.push(more);
-                }
+            'replies: while self.hub.reply(self.desk)? {}
+            'reports: while self.hub.report() {}
+            let Some((token, address, tcp)) = self.hub.query() else {
+                return Ok(());
+            };
+            if self.upstreams.len() >= self.most_upstreams || self.send(token, address, tcp).is_err() {
+                self.hub.broken(token)?;
             }
         }
-        Ok(())
+    }
+
+    /// Sends the first query, or starts to.
+    fn send(&mut self, token: u64, address: Address, tcp: bool) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        let is_four = address.is_four();
+        let socket = if tcp { self.hub.open_stream(is_four)? } else { self.hub.open_datagrams(is_four)? };
+        let sent = if tcp { self.dial(socket, token) } else { self.ask(socket, token, is_four) };
+        match sent {
+            Ok(connection) => {
+                self.upstreams.push(Upstream { token, socket, address, connection });
+                Ok(())
+            }
+            Err(error) => {
+                self.hub.close(socket);
+                Err(error)
+            }
+        }
+    }
+
+    /// Epoll has to know the socket first. If it refuses, the query wasn't sent, and counts as failed.
+    fn ask(&mut self, socket: u32, token: u64, is_four: bool) -> Result<Option<Connection>, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        'trying: while !self.hub.take_port(socket, is_four)? {}
+        self.hub.join(socket)?;
+        self.hub.watch(self.poll, socket, IN, UPSTREAM | token, true)?;
+        self.hub.ask(socket)?;
+        Ok(None)
+    }
+
+    fn dial(&mut self, socket: u32, token: u64) -> Result<Option<Connection>, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
+        self.hub.watch(self.poll, socket, OUT, UPSTREAM | token, true)?;
+        let packet = self.hub.dial(socket)?;
+        Ok(Some(Connection::new(&packet)))
     }
 
     /// Writes what waits for clients, and closes the sockets of connections that are gone. Returns whether a client took
     /// something, because then it may ask more.
-    #[unconfined]
-    #[partial]
-    fn settle(&mut self) -> bool {
+    fn settle(&mut self) -> bool
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
         let mut has_moved = false;
+        let mut clients = std::mem::replace(&mut self.clients, Vec::new());
         let mut at = 0;
-        while at < self.clients.len() {
-            match self.tend(at) {
-                Some(moved) => {
+        'clients: while at < clients.len() {
+            let mut client = clients[at];
+            match self.tend(&mut client) {
+                Ok(moved) => {
                     has_moved |= moved;
+                    clients[at] = client;
                     at += 1;
                 }
-                None => {
-                    self.clients.swap_remove(at);
+                Err(_) => {
+                    clients.swap_remove(at);
+                    self.hub.close(client.socket);
                 }
             }
         }
+        self.clients = clients;
         has_moved
     }
 
-    /// `None` if this client has to go.
-    #[unconfined]
-    #[partial]
-    fn tend(&mut self, at: usize) -> Option<bool> {
-        let client = self.clients.get_mut(at)?;
+    /// An error if this client has to go.
+    fn tend(&mut self, client: &mut Client) -> Result<bool, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
+        }
+        ensures io {
+            specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
+        }
+    {
         let number = client.number;
         let mut has_moved = false;
-        let stream = self.server.streams().iter().find(|it| it.number() == number)?;
+        let Some(stream) = self.hub.streams().iter().find(|it| it.number() == number) else {
+            return Err(EBADF);
+        };
         if !stream.waiting().is_empty() {
-            match (&client.stream).write(stream.waiting()) {
+            match self.hub.write(client.socket, stream.waiting()) {
                 Ok(count) => {
-                    self.server.step(Event::Took(self.now, number, count));
+                    self.hub.note(Event::Took(self.hub.now(), number, count));
                     has_moved = true;
                 }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
-                Err(_) => {
-                    self.server.step(Event::Disconnected(number));
-                    return None;
+                Err(EAGAIN | EINTR) => {}
+                Err(error) => {
+                    self.hub.note(Event::Disconnected(number));
+                    return Err(error);
                 }
             }
         }
-        let stream = self.server.streams().iter().find(|it| it.number() == number)?;
+        let Some(stream) = self.hub.streams().iter().find(|it| it.number() == number) else {
+            return Err(EBADF);
+        };
         let hears = if stream.is_heard() { IN } else { 0 };
         let writes = if stream.waiting().is_empty() { 0 } else { OUT };
-        if hears | writes != client.flags {
-            client.flags = hears | writes;
-            if self.epoll.change(client.stream.as_raw_fd(), client.flags, CLIENT | number).is_err() {
-                self.server.step(Event::Disconnected(number));
-                return None;
+        let flags = hears | writes;
+        if flags != client.flags {
+            client.flags = flags;
+            if let Err(error) = self.hub.watch(self.poll, client.socket, flags, CLIENT | number, false) {
+                self.hub.note(Event::Disconnected(number));
+                return Err(error);
             }
         }
-        Some(has_moved)
+        Ok(has_moved)
     }
 }
 
-/// Seconds since 1970.
-#[unconfined]
-#[partial]
-fn calendar() -> u64 {
-    match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(since) => since.as_secs(),
-        Err(_) => 0,
+const EVENT_SIZE: usize = 12;
+
+/// Its flags and its token.
+fn event(events: &[u8; EVENTS], i: usize) -> (u32, u64)
+    requires { i < 64 }
+{
+    let at = EVENT_SIZE * i;
+    let flags = [events[at], events[at + 1], events[at + 2], events[at + 3]];
+    let token = [
+        events[at + 4],
+        events[at + 5],
+        events[at + 6],
+        events[at + 7],
+        events[at + 8],
+        events[at + 9],
+        events[at + 10],
+        events[at + 11],
+    ];
+    (u32::from_le_bytes(flags), u64::from_le_bytes(token))
+}
+
+/// Whether there are no files or memory for another connection: ENOMEM, ENFILE, EMFILE and ENOBUFS.
+fn is_exhausted(error: i32) -> bool {
+    match error {
+        12 | 23 | 24 | 105 => true,
+        _ => false,
     }
 }

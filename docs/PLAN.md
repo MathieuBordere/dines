@@ -1,6 +1,6 @@
 # Plan
 
-Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: the drafts of the [trial](../trial/README.md) (step 1) and of the [rules](RULES.md) (step 2) are written, and all proofs of the trial are done. On 25 December 2026 the owner decided to continue with Rattle, with the [estimate](#effort) below. Step 3 is done, and most of step 4: the [resolver](../resolver/README.md) runs and passes all 304 frozen tests. Of step 5, the first theorem is proven.
+Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: the drafts of the [trial](../trial/README.md) (step 1) and of the [rules](RULES.md) (step 2) are written, and all proofs of the trial are done. On 25 December 2026 the owner decided to continue with Rattle, with the [estimate](#effort) below. Step 3 is done, and most of step 4: the [resolver](../resolver/README.md) runs and passes all 304 frozen tests. Of step 5, the first theorem is proven, and the second for UDP.
 
 ## Design
 - **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) is one function: a state and an event go in, a new state and a list of actions come out. Time, random numbers and packets, with their sender, are part of the event. That makes it provable without a model of the network. The access list, the root key warning and reading the configuration are in the core too.
@@ -63,7 +63,7 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 2. **Rules:** write what each component guarantees, in plain language next to the formal version, with the RFC sections. This also settles unclear cases, such as Ed25519's edge cases. *Result: rules that the owner approved; proofs rely on nothing else.*
 3. **Resolver with its proofs:** packets, cache, resolving, DNSSEC, network, then operation. Each is proven as it is written, because code that was only written to pass tests is hard to prove later. Crypto gets its first group of proofs. *Result: all frozen tests pass, and the main rules hold if the crypto is right.*
 4. **The rest of the crypto proofs:** RSA, ECDSA, Ed25519. *Result: that condition is gone.*
-5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes. See its [design](THEOREM.md). *Done up to the loop around the sockets, on 26 December 2026.*
+5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes. See its [design](THEOREM.md). *Done but for what the loop does with TCP connections, on 27 December 2026.*
 6. **Use:** a comparison with Unbound on real domains, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
 
 From step 3 on, the frozen tests of the finished parts run after every change. If one looks wrong, work stops until the owner decides.

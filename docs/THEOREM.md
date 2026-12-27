@@ -1,6 +1,6 @@
 # Design: the theorem about the whole program
 
-Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below. **The theorem is proven** up to the sockets: [`Promises.antt`](../resolver/serve/specs/Promises.antt) states it, and [`Runs.antt`](../resolver/serve/specs/Runs.antt) says what a run is. The second theorem, about `main`, has a [design](../resolver/resolver/DESIGN.md), but isn't started.
+Step 5 of the [plan](PLAN.md): one theorem that joins the parts, with a list of all it still assumes. The owner approved it on 26 December 2026, with the choices T1 to T8 below. **The theorem is proven** up to the sockets: [`Promises.antt`](../resolver/serve/specs/Promises.antt) states it, and [`Runs.antt`](../resolver/serve/specs/Runs.antt) says what a run is. The second theorem, about `main`, is proven for UDP: see its [design](../resolver/resolver/DESIGN.md).
 
 That each part is proven doesn't say that they fit together. For example, `serve` proves that a reply is what `lookup` found, and `lookup` that each question ends in time. That each *client* gets a reply in time follows from neither alone.
 
@@ -41,9 +41,13 @@ Only the last changes what a user could notice. A million numbers a second would
 
 ## The sockets
 
-The theorem above ends at `Server`. The loop around it, about 990 lines in `resolver`, is only tested: it could still send a reply to the wrong client, or panic.
+The theorem above ends at `Server`. A second one is about `main`: **after each system call of the program, the calls so far fit a run of `Server`**, for which the seven points hold. Rattle carries this down to the executable. Its [design](../resolver/resolver/DESIGN.md) has the eleven points that it says, and what it leaves out. In short, for UDP:
 
-**This can be proven too.** Rattle's contracts can speak of the list of all system calls that a program made, and it carries them down to the executable. So a second theorem is planned, about `main` itself. Its [design](../resolver/resolver/DESIGN.md) says what it would say, and what a trial showed.
+- The run got exactly the packets that came in, and all that it wanted to send went out once, unchanged and to the right address.
+- Its clocks and random numbers are those of the kernel.
+- The program never panics, and only waits when nothing is left to do.
+
+What goes over TCP is only tested, apart from the addresses that the program connects to.
 
 ## What stays assumed
 
@@ -53,7 +57,7 @@ The theorem above ends at `Server`. The loop around it, about 990 lines in `reso
 - **The clocks** are right.
 - **Rattle:** AnTT's kernel, the step from source to its intermediate form, the contracts of the standard library, the models of Linux and the processor, and the known holes that its `docs/THREAT_MODEL.md` lists.
 - **Linux and the hardware** do what those models say.
-- **Without the second theorem, also the loop:** it passes on each packet with its true sender and the time of the clocks, takes new random numbers from the kernel, gives each query its own socket and a random port, sends what `Server` returns to where it says, and calls `next` in time.
+- **The loop, for what goes over TCP:** it passes on the bytes as they came, for the right connection, and writes what `Server` returns to that connection.
 
 ## What it doesn't say
 
@@ -89,11 +93,8 @@ The [main README](../README.md#what-isnt-proven) has the whole list, with why an
 
 ## Effort
 
-Guesses, at the measured speed of 35 lines a minute with all checks:
-
-| | Lines of specifications and proofs | Hours |
-|---|---|---|
-| First theorem | 1,700 to 2,700 | 1 to 1.5 |
-| Second theorem, first stage, with new code for the sockets | 3,500 to 6,000, by its [design](../resolver/resolver/DESIGN.md) | 2 to 3 |
-| Second theorem, TCP | Unknown until the first stage is done | |
-| Reviews | | 0.5 |
+| | Guess: lines of specifications and proofs | Hours | Measured |
+|---|---|---|---|
+| First theorem | 1,700 to 2,700 | 1 to 1.5 | 4,700 lines, 2.25 hours |
+| Second theorem, first stage, with new code for the sockets | 3,500 to 6,000 | 2 to 3 | 4,750 lines, see the [plan](PLAN.md#effort) |
+| Second theorem, TCP | Not guessed yet | | |

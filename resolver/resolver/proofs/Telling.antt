@@ -1,0 +1,267 @@
+-- How the story goes on, and with it what a hub holds.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Telling ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.config.types use collected-Config as Config
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolver.crate.proofs.Tables use front_is
+from Rattle.resolver.specs use
+    Exchange, Fits, Hub, Keeps, Leaves, Ledger, Passes, Place, Rolled, Steps, Story, Telling, Tells, Told, after_event,
+    answer_of, as_came, does, goes_with, is_quietly, ledger_of, then, stays, uses_of, without_broken, without_first
+use Rattle.resolver.specs as specs
+from Rattle.resolver.types use hub-Answer as Answer
+from Rattle.lookup.types use query-Query as Query, question-Moment as Moment
+from Rattle.serve.specs.Runs use Happening, History, IsWithin, Seen, Step, came
+from Rattle.serve.specs.Servers use no_actions
+from Rattle.serve.specs.States use State, state
+from Rattle.serve.types use
+    Arrived, Broken, Connected, Disconnected, Do, Ended, Heard, Next, Nothing, Opened, Packet, Sweep, Took,
+    server-Actions as Actions, server-Datagram,
+    server-Server, watch-Report as Report, server-Event as Event, server-Outcome as Outcome
+from native.List use drop, get_elem?
+from std.Bool use Bool, true
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A random number is one more call that changes nothing.
+pub rolled_on : {number : ℕ} {first now : List Exchange} → Rolled number first now → Leaves first now
+rolled_on {number} {first} it ledger path listen =
+    subst (λ calls. Steps path listen first ledger calls ledger) it.is_next
+      (then it.call (it.before ledger path listen)
+        (is_quietly (subst (λ r. specs.is_quiet r.name ≡ true) (sym it.rolls.0) refl)))
+
+mod _ {W : Type 0} where
+  -- What the hub holds when the server gets an event, apart from what the event itself takes.
+  pub record IsBefore (before between : Hub W) (what : Happening) : Type 0 where
+    pub table : between.table ≡ before.table
+    pub now : between.now ≡ before.now
+    pub calendar : between.calendar ≡ before.calendar
+    pub datagrams : between.datagrams ≡ before.datagrams
+    pub reports : between.reports ≡ before.reports
+    pub waiting : map as_came between.waiting ≡ without_first what (map as_came before.waiting)
+    pub queries : between.queries ≡ without_broken what before.queries
+    pub server : between.server ≡ before.server
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} where
+  -- What an event without actions leads to.
+  pub nothing_done : (before after : State W) (event : Event) (seen : Seen)
+      → Step W settings Happens before after event Nothing seen
+      → seen.actions ≡ no_actions
+  nothing_done _ _ (Packet _ _ _) _ never = absurd never
+  nothing_done _ _ (Connected _ _) _ it = ap (λ s. s.actions) it.0
+  nothing_done _ _ (Heard _ _) _ it = ap (λ s. s.actions) it.0
+  nothing_done _ _ (Ended _) _ it = ap (λ s. s.actions) it.0
+  nothing_done _ _ (Disconnected _) _ it = ap (λ s. s.actions) it.0
+  nothing_done _ _ (Took _ _ _) _ (_, is, _, _, _) = ap (λ s. s.actions) is
+  nothing_done _ _ (Arrived _ _ _) _ never = absurd never
+  nothing_done _ _ (Broken _ _) _ never = absurd never
+  nothing_done _ _ (Next _) _ it = ap (λ s. s.actions) it.0
+  nothing_done _ _ (Sweep _) _ it = ap (λ s. s.actions) it.0
+
+  pub nothing_opened : (before after : State W) (event : Event) (number : ℕ) (seen : Seen)
+      → Step W settings Happens before after event (Opened number) seen → seen.actions ≡ no_actions
+  nothing_opened _ _ (Packet _ _ _) _ _ never = absurd never
+  nothing_opened _ _ (Connected _ _) _ _ it = ap (λ s. s.actions) it.0
+  nothing_opened _ _ (Heard _ _) _ _ never = absurd never
+  nothing_opened _ _ (Ended _) _ _ never = absurd never
+  nothing_opened _ _ (Disconnected _) _ _ never = absurd never
+  nothing_opened _ _ (Took _ _ _) _ _ never = absurd never
+  nothing_opened _ _ (Arrived _ _ _) _ _ never = absurd never
+  nothing_opened _ _ (Broken _ _) _ _ never = absurd never
+  nothing_opened _ _ (Next _) _ _ never = absurd never
+  nothing_opened _ _ (Sweep _) _ _ never = absurd never
+
+  pub what_is_done : (before after : State W) (event : Event) (actions : Actions) (seen : Seen)
+      → Step W settings Happens before after event (Do actions) seen → seen.actions ≡ actions
+  what_is_done _ _ (Packet _ _ _) _ _ it = ap (λ s. s.actions) it.0
+  what_is_done _ _ (Arrived _ _ _) _ _ it = ap (λ s. s.actions) it.0
+  what_is_done _ _ (Broken _ _) _ _ it = ap (λ s. s.actions) it.0
+  what_is_done _ _ (Next _) _ _ (inl it) = ap (λ s. s.actions) it.0
+  what_is_done _ _ (Next _) _ _ (inr (inl it)) = ap (λ s. s.actions) it.0
+  what_is_done _ _ (Next _) _ _ (inr (inr (inl (_, _, is, _)))) = ap (λ s. s.actions) is
+  what_is_done _ _ (Next _) _ _ (inr (inr (inr (_, is, turns)))) =
+      ap (λ s. s.actions) is ∙ sym turns.5.2
+  what_is_done _ _ (Connected _ _) _ _ never = absurd never
+  what_is_done _ _ (Heard _ _) _ _ never = absurd never
+  what_is_done _ _ (Ended _) _ _ never = absurd never
+  what_is_done _ _ (Disconnected _) _ _ never = absurd never
+  what_is_done _ _ (Took _ _ _) _ _ never = absurd never
+  what_is_done _ _ (Sweep _) _ _ never = absurd never
+
+  -- The first packet that waited.
+  pub packet_seen : {before after : State W} {moment : Moment} {from : Place} {packet : _} {outcome : Outcome}
+      {seen : Seen}
+      → Step W settings Happens before after (Packet moment from packet) outcome seen
+      → seen.what ≡ came moment from packet.now
+  packet_seen {outcome = Do _} it = ap (λ s. s.what) it.0
+  packet_seen {outcome = Nothing} never = absurd never
+  packet_seen {outcome = Opened _} never = absurd never
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} where
+  mod _ {path : List ℕ} {config : Config} where
+    pub carry : {first : List Exchange} {history : History} {now : State W} {before : Ledger} {last : List Exchange}
+        {after : Ledger}
+        → Story W settings Happens size path config first history now before
+        → Steps path config.listen first before last after
+        → Story W settings Happens size path config last history now after
+    carry story stays = story
+    carry story (then one later allowed) = does one (carry story later) allowed
+
+    pub passes_on : {first last : List Exchange} {history : History} {before after : State W} {ledger : Ledger}
+        {random : ℕ} {event : Event} {outcome : Outcome} {seen : Seen}
+        → Story W settings Happens size path config first history before ledger → Rolled random first last
+        → Step W settings Happens before after event outcome seen → IsWithin size after
+        → Fits ledger (some random) seen.what
+        → Story W settings Happens size path config last
+          (record { what = seen.what; actions = seen.actions; memory = after.office.memory } ∷ history) after
+          (after_event ledger seen.what seen.actions)
+    passes_on {history} {after} {ledger} {random} {event} {outcome} {seen} story rolled step within fits =
+        subst (λ calls. Story W settings Happens size path config calls
+            (record { what = seen.what; actions = seen.actions; memory = after.office.memory } ∷ history) after
+            (after_event ledger seen.what seen.actions)) rolled.is_next
+          (goes_with rolled.call random event outcome
+              (carry story (rolled.before ledger path config.listen)) rolled.rolls
+            step within fits)
+
+  -- ---- Whole methods
+
+  pub same : {hub : Hub W} {first now : List Exchange} → Leaves first now
+      → Keeps W settings Happens size hub first hub now
+  same leaves path config told = record {
+      text = told.text; is_whole = told.is_whole; heard = told.heard; history = told.history;
+      story = carry told.story (leaves _ path config.listen);
+    }
+
+  pub told : {hub : Hub W} {first : List Exchange} {path : List ℕ} {config : Config}
+      → Told W settings Happens size path config hub first → Telling W settings Happens size path config first
+  told it = record { history = it.history; now = _; ledger = _; story = it.story }
+
+  pub tells : {before after : Hub W} {first now : List Exchange} → Keeps W settings Happens size before first after now
+      → Tells W settings Happens size before first now
+  tells keeps path config it = told (keeps path config it)
+
+  pub leaves : {hub : Hub W} {first now : List Exchange} → Leaves first now
+      → Tells W settings Happens size hub first now
+  leaves it = tells (same it)
+
+  pub chain : {one two three : Hub W} {first middle last : List Exchange}
+      → Keeps W settings Happens size one first two middle → Keeps W settings Happens size two middle three last
+      → Keeps W settings Happens size one first three last
+  chain earlier later path config it = later path config (earlier path config it)
+
+  pub chained : {one two : Hub W} {first middle now : List Exchange}
+      → Keeps W settings Happens size one first two middle → Tells W settings Happens size two middle now
+      → Tells W settings Happens size one first now
+  chained earlier later path config it = later path config (earlier path config it)
+
+  pub ended : {before one two : Hub W} {first now : List Exchange} → two ≡ one
+      → Keeps W settings Happens size before first one now → Keeps W settings Happens size before first two now
+  ended {before} {first} {now} is = subst (λ hub. Keeps W settings Happens size before first hub now) (sym is)
+
+  -- ---- Events
+
+  pub afterwards : {before between after : Hub W} {event : Event} {answer : Answer} (text : List ℕ) (is_whole : Bool)
+      (heard : Option specs.Heard) (it : Passes W settings Happens size between event after answer)
+      → IsBefore before between it.seen.what
+      → after_event (ledger_of W before text is_whole heard) it.seen.what it.seen.actions ≡ ledger_of W after text is_whole none
+  afterwards {before} {between} {after} text is_whole heard it kept i = record {
+      uses = (sym (ap uses_of (it.same.0 ∙ kept.table))) i; text = text; is_whole = is_whole;
+      now = some ((sym (it.same.1 ∙ kept.now)) i); calendar = some ((sym (it.same.2 ∙ kept.calendar)) i);
+      left = (sym (ap (map as_came) it.same.3 ∙ kept.waiting)) i;
+      owed = (sym (it.owed ∙ ap (◌++ it.seen.actions.datagrams) kept.datagrams)) i;
+      unsent = (sym (it.unsent ∙ ap (◌++ it.seen.actions.queries) kept.queries)) i;
+      unsaid = (sym (it.unsaid ∙ ap (◌++ it.seen.actions.reports) kept.reports)) i;
+      heard = none;
+    }
+
+  -- `fits` may use that the hub's ledger is the one of the story.
+  unfoldable pub with_random : {before between after : Hub W} {first now : List Exchange} {random : ℕ} {event : Event}
+      {answer : Answer}
+      {path : List ℕ} {config : Config}
+      → (it : Told W settings Happens size path config before first) → Rolled random first now
+      → (step : Passes W settings Happens size between event after answer) → IsBefore before between step.seen.what
+      → Fits (ledger_of W before it.text it.is_whole it.heard) (some random) step.seen.what
+      → Told W settings Happens size path config after now
+  with_random {before} {after} {now} {event} {path} {config} it rolled step kept fits = record {
+      text = it.text; is_whole = it.is_whole; heard = none; history = _;
+      story = subst (Story W settings Happens size path config now _ (state W after.server))
+        (afterwards it.text it.is_whole it.heard step kept)
+        (passes_on it.story rolled
+          (subst (λ s. Step W settings Happens (state W s)
+              (state W after.server) event step.outcome step.seen) kept.server
+            step.is_step)
+          step.within fits);
+    }
+
+  same_queue : {A : Type 0} (old new more : List A) → more ≡ [] → new ≡ old → new ≡ old ++ more
+  same_queue old new more none_more is = is ∙ sym (append-nil old) ∙ ap (old ++◌) (sym none_more)
+
+  pub passed_with : {before after : Hub W} {event : Event} {answer : Answer} (datagrams : List server-Datagram)
+      (queries : List Query) (reports : List Report) (closes : List ℕ) (server : server-Server W (List ℕ))
+      (outcome : Outcome) (actions : Actions) (seen : Seen)
+      → after ≡ record before {
+          datagrams = datagrams; queries = queries; reports = reports; closes = closes; server = server;
+        }
+      → Step W settings Happens (state W before.server) (state W server) event outcome seen
+      → IsWithin size (state W server)
+      → answer ≡ answer_of outcome → seen.actions ≡ actions → datagrams ≡ before.datagrams ++ actions.datagrams
+      → queries ≡ before.queries ++ actions.queries → reports ≡ before.reports ++ actions.reports
+      → Passes W settings Happens size before event after answer
+  passed_with {before} {event}
+      {answer} datagrams queries reports closes server outcome actions seen after is_step within
+      is_answer is_done owed unsent unsaid =
+      subst (λ hub. Passes W settings Happens size before event hub answer) (sym after) (record {
+        outcome = outcome; seen = seen; is_step = is_step; within = within; is_answer = is_answer;
+        owed = owed ∙ ap (λ a. before.datagrams ++ a.datagrams) (sym is_done);
+        unsent = unsent ∙ ap (λ a. before.queries ++ a.queries) (sym is_done);
+        unsaid = unsaid ∙ ap (λ a. before.reports ++ a.reports) (sym is_done); same = (refl, refl, refl, refl);
+      })
+
+  pub passed_without : {before after : Hub W} {event : Event} {answer : Answer} (datagrams : List server-Datagram)
+      (queries : List Query) (reports : List Report) (closes : List ℕ) (server : server-Server W (List ℕ))
+      (outcome : Outcome) (seen : Seen)
+      → after ≡ record before {
+          datagrams = datagrams; queries = queries; reports = reports; closes = closes; server = server;
+        }
+      → Step W settings Happens (state W before.server) (state W server) event outcome seen
+      → IsWithin size (state W server)
+      → answer ≡ answer_of outcome → seen.actions ≡ no_actions → datagrams ≡ before.datagrams
+      → queries ≡ before.queries → reports ≡ before.reports → Passes W settings Happens size before event after answer
+  passed_without {before} datagrams queries reports closes server outcome seen after is_step within is_answer is_done
+      owed unsent unsaid =
+      passed_with datagrams queries reports closes server outcome no_actions seen after is_step within is_answer is_done
+        (same_queue before.datagrams datagrams [] refl owed) (same_queue before.queries queries [] refl unsent)
+        (same_queue before.reports reports [] refl unsaid)
+
+  pub packet_before : {before : Hub W} {what : Happening} {moment : Moment} {from : Place} {packet : List ℕ}
+      (others : List (Place × List ℕ)) (bytes : ℕ) → what ≡ came moment from packet → others ≡ drop 1 before.waiting
+      → IsBefore before (record before { waiting = others; bytes = bytes }) what
+  packet_before {before} others bytes is rest = record {
+      table = refl; now = refl; calendar = refl; datagrams = refl; reports = refl; server = refl;
+      waiting = subst (λ w. map as_came others ≡ without_first w (map as_came before.waiting)) (sym is)
+        (ap (map as_came) rest ∙ map_drop before.waiting);
+      queries = ap (λ w. without_broken w before.queries) (sym is);
+    }
+    where
+      map_drop : (list : List (Place × List ℕ)) → map as_came (drop 1 list) ≡ drop 1 (map as_came list)
+      map_drop [] = refl
+      map_drop (_ ∷ _) = refl
+
+  -- The first packet that waited.
+  pub packet_passed : (before : Hub W) (from : Place) (packet : _) (others : List (Place × List ℕ)) (bytes : ℕ)
+      {after : Hub W} {answer : Answer} {first now : List Exchange} (moment : Moment)
+      → (moment.now ≡ before.now) × (moment.calendar ≡ before.calendar) × Rolled moment.random first now
+      → get_elem? before.waiting 0 ≡ some (from, packet.now) → others ≡ drop 1 before.waiting
+      → Passes W settings Happens size (record before { waiting = others; bytes = bytes })
+      (Packet moment from packet) after
+        answer
+      → Keeps W settings Happens size before first after now
+  packet_passed before from packet others bytes moment (now, calendar, rolled) first rest step path config it =
+      let what = packet_seen step.is_step in
+      with_random it rolled step (packet_before others bytes what rest)
+        (subst (Fits (ledger_of W before it.text it.is_whole it.heard) (some moment.random)) (sym what)
+          ((ap some (sym now), ap some (sym calendar), refl), _, ap (map as_came) (front_is before.waiting first)))

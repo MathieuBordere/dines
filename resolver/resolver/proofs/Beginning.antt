@@ -1,0 +1,268 @@
+-- The start of the program, and from the story of a server to the claim about `main`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Beginning ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.config.types use collected-Config as Config, network-Network as Network
+from Rattle.core.specs.Sequences.Search use HasAny
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolve.types use address-Reach as Reach
+from Rattle.resolver.crate.proofs.Stepping use in_turn, nothing, once
+from Rattle.resolver.specs use
+    Allowed, Claim, Exchange, Fits, GoesOn, Hub, IsReadFrom, Leaves, Ledger, Place, Starting, Steps, Story, Told,
+    Turns, TurnsAt, Uses, accepts, asks, at_first, binds_any, binds_desk, binds_door, closes, dials, does, gets, goes,
+    goes_with, hears, is_quietly, is_started, is_success, joins, later, ledger_of, looks, milliseconds, opens,
+    opens_datagram, opens_poll, opens_settings, opens_stream, reads, reads_calendar, reads_clock, reads_no_clock,
+    reads_settings, received, replies, reports, says, server_at, takes_port, then, stays, uses_of, waits, writes
+from Rattle.serve.specs.Promises use InOrder, Promise, time_of
+use Rattle.serve.specs.Runs as runs
+from Rattle.serve.specs.Runs use
+    Happening, History, IsNew, IsWithin, Run, arrived, broke, came, checked, connected, other, read, rested, took, woke,
+    wrote
+from Rattle.serve.specs.States use State, state
+from Rattle.std.specs.System.Linux use Appends, ends_at_first_zero, is_string
+from RattleDenotation.Platform use SystemRequest
+from native.Bool use eqb, leb
+from native.List use get_or, length, lengths, replicate, take
+from Rattle.resolver.types use table-Table
+from Rattle.std.specs.System.Io use bytes_read
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The sockets for clients, and the file
+
+pub anywhere : {listen : Place} {first now : List Exchange} {before after : Uses} → Turns before first after now
+    → TurnsAt listen before first after now
+anywhere {listen} it ledger same path = it ledger same path listen
+
+pub still_at : {listen : Place} {first middle now : List Exchange} {before after : Uses}
+    → TurnsAt listen before first after middle → Leaves middle now → TurnsAt listen before first after now
+still_at {listen} it leaves ledger same path = in_turn (it ledger same path) (leaves _ path listen)
+
+pub turns_once : {listen : Place} {first middle now : List Exchange} {before between : Uses} {asked : SystemRequest}
+    (change : Uses → Uses) → TurnsAt listen before first between middle → (it : Appends asked middle now)
+    → ((path : List ℕ) (ledger : Ledger) → ledger.uses ≡ between
+      → Allowed path listen ledger it.call (record ledger { uses = change ledger.uses }))
+    → TurnsAt listen before first (change between) now
+turns_once change earlier it allowed ledger same path =
+    in_turn (earlier ledger same path) (once it (allowed path _ refl))
+
+pub plain_path : (path : List ℕ) → (HasAny (λ x. eqb x 0) path → ⊥) → ends_at_first_zero (path ++ [ 0 ]) ≡ true
+plain_path [] _ = refl
+plain_path (zero ∷ _) never = absurd (never (zero, 0, refl, refl))
+plain_path (suc _ ∷ path) never = plain_path path (λ (i, x, has, is). never (suc i, x, has, is))
+
+pub is_path : (path : List ℕ) → (HasAny (λ x. eqb x 0) path → ⊥) → length path < 4096 → is_string (path ++ [ 0 ]) ≡ true
+is_path path never short =
+    ap (λ b. b && leb (length (path ++ [ 0 ])) 4096) (plain_path path never) ∙ grind (lengths, short)
+
+pub at_the_end : {listen : Place} {first now : List Exchange} {before : Uses} {one other : table-Table} → one ≡ other
+    → TurnsAt listen before first (uses_of other) now → TurnsAt listen before first (uses_of one) now
+at_the_end {listen} {first} {now} {before} is = subst (λ t. TurnsAt listen before first (uses_of t) now) (sym is)
+
+pub ends_with : {listen : Place} {first now : List Exchange} {before after other : Uses} → after ≡ other
+    → TurnsAt listen before first after now → TurnsAt listen before first other now
+ends_with {listen} {first} {now} {before} is = subst (λ u. TurnsAt listen before first u now) is
+
+pub no_bytes : (call : Exchange) → call.result ≡ pos 0 → bytes_read call ≡ []
+no_bytes call is = ap (λ r. take (elim r [ pos count ↦ count | _ ↦ 0 ]) (get_or call.received 0 [])) is
+
+pub nothing_read : (call : Exchange) → is_success call.result ≡ false → bytes_read call ≡ []
+nothing_read call = go call.result
+  where
+    go : (result : ℤ) → is_success result ≡ false
+        → take (elim result [ pos count ↦ count | _ ↦ 0 ]) (get_or call.received 0 []) ≡ []
+    go (pos _) never = cc only never
+    go (negsuc _) _ = refl
+
+-- A line of the log that isn't always there.
+pub perhaps : {first now : List Exchange}
+    → ((middle : List Exchange) × Leaves first middle × (now ≡ middle)) ⊎ (now ≡ first) → Leaves first now
+perhaps {first} (inl (_, leaves, is)) = subst (Leaves first) (sym is) leaves
+perhaps {first} (inr is) = subst (Leaves first) (sym is) nothing
+
+-- ---- From the story to a run of the server
+
+in_both : (test : Bool) {one other : Ledger} → one.now ≡ other.now → (cond test one other).now ≡ other.now
+in_both true same = same
+in_both false _ = refl
+
+later_on : (history : History) {time now : ℕ} → time ≤ now → InOrder history time → InOrder history now
+unfolding InOrder
+later_on [] _ _ = tt
+later_on (last ∷ before) {time} {now} less it = go (time_of last.what) (λ it. later_on before less it) it
+  where
+    go : (at : Option ℕ) → (InOrder before time → InOrder before now)
+        → elim at [ none ↦ InOrder before time | some at ↦ (at ≤ time) × InOrder before at ]
+        → elim at [ none ↦ InOrder before now | some at ↦ (at ≤ now) × InOrder before at ]
+    go none same it = same it
+    go (some _) _ (early, it) = (omega (early, less), it)
+
+-- The clock shows the time of an event when it happens.
+timely : (ledger : Ledger) {random : Option ℕ} (last : runs.Entry) {time : ℕ} (history : History)
+    → Fits ledger random last.what → ledger.now ≡ some time → InOrder history time → InOrder (last ∷ history) time
+unfolding InOrder
+timely ledger {random} last {time} history fits now it = go last.what fits
+  where
+    then_now : {ledger : Ledger} {at : ℕ} → ledger.now ≡ some at → ledger.now ≡ some time → (at ≤ time)
+        × InOrder history at
+    then_now at_is now_is =
+        let same = some_inj.0 (sym at_is ∙ now_is) in
+        (omega same, subst (InOrder history) (sym same) it)
+    go : (what : Happening) → Fits ledger random what
+        → elim (time_of what) [ none ↦ InOrder history time | some at ↦ (at ≤ time) × InOrder history at ]
+    go (came _ _ _) fits = then_now {ledger = ledger} fits.0.0 now
+    go (arrived _ _ _) fits = then_now {ledger = ledger} fits.0.0 now
+    go (broke _ _) fits = then_now {ledger = ledger} fits.0 now
+    go (took _ _ _) fits = then_now {ledger = ledger} fits.0 now
+    go (checked _) fits = then_now {ledger = ledger} fits.0 now
+    go (woke _) fits = then_now {ledger = ledger} fits.0 now
+    go (connected _ _ _) fits = then_now {ledger = ledger} fits now
+    go (wrote _ _ _) fits = then_now {ledger = ledger} fits now
+    go (rested _) fits = then_now {ledger = ledger} fits now
+    go (read _ _) _ = it
+    go other _ = it
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} {path : List ℕ} {config : Config} where
+  pub run_of : {calls : List Exchange} {history : History} {now : State W} {ledger : Ledger}
+      → Story W settings Happens size path config calls history now ledger
+      → Run W settings Happens config.allow config.reach size history now
+  run_of (opens _ _ _ _ _ _ _ _ _ new within) = runs.begins new within
+  run_of (does _ earlier _) = run_of earlier
+  run_of (waits _ _ _ _ earlier _ _) = run_of earlier
+  run_of (takes_port _ _ _ _ _ _ _ earlier _ _ _ _ _) = run_of earlier
+  run_of (goes event outcome earlier step within _) = runs.goes event outcome (run_of earlier) step within
+  run_of (goes_with _ _ event outcome earlier _ step within _) = runs.goes event outcome (run_of earlier) step within
+
+  -- ---- Time
+
+  abbrev Clock : Ledger → ℕ → Type 0
+  Clock ledger least = (time : ℕ) × (ledger.now ≡ some time) × (least ≤ time)
+
+  clock_goes_on : {before : Ledger} {listen : Place} {one : Exchange} {after : Ledger} (time : ℕ)
+      → before.now ≡ some time
+      → Allowed path listen before one after → Clock after time
+  clock_goes_on time is (is_quietly _) = (time, is, omega)
+  clock_goes_on time is (opens_settings _) = (time, is, omega)
+  clock_goes_on time is (reads_settings _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (opens_poll _) = (time, is, omega)
+  clock_goes_on time is (opens_datagram _ _) = (time, is, omega)
+  clock_goes_on time is (opens_stream _ _) = (time, is, omega)
+  clock_goes_on time is (accepts _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (closes _ _) = (time, is, omega)
+  clock_goes_on {one} time is (reads_clock _ _) =
+      let new = milliseconds (received one 0 (replicate 16 0)) in
+      (max time new, ap (λ t. later t new) is, omega)
+  clock_goes_on time is (reads_calendar _ _) = (time, is, omega)
+  clock_goes_on time is (reads_no_clock _ _ _) = (time, is, omega)
+  clock_goes_on time is (looks _ _ _) = (time, is, omega)
+  clock_goes_on time is (binds_desk _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (binds_door _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (hears _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (replies _ _ _ _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (binds_any _ _ _ _ _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (joins _ _ _ _ _ _ _ _ _) = (time, is, omega)
+  clock_goes_on {before} {one} time is (asks _ _ _ _ _ _ _ _) =
+      (time, in_both (is_success one.result) refl ∙ is, omega)
+  clock_goes_on time is (gets _ _ _ _ _) = (time, is, omega)
+  clock_goes_on {before} {one} time is (dials _ _ _ _ _ _ _ _ _) =
+      (time, in_both (is_started one.result) refl ∙ is, omega)
+  clock_goes_on time is (reads _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (writes _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (reports _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (says _ _ _) = (time, is, omega)
+
+  pub ordered : {calls : List Exchange} {history : History} {now : State W} {ledger : Ledger}
+      → Story W settings Happens size path config calls history now ledger
+      → (time : ℕ) × (ledger.now ≡ some time) × InOrder history time
+  unfolding InOrder
+  ordered (opens _ time _ is _ _ _ _ _ _ _) = (time, is, tt)
+  ordered {history} (does _ earlier allowed) =
+      let (time, is, it) = ordered earlier in
+      let (now, now_is, less) = clock_goes_on time is allowed in
+      (now, now_is, later_on history less it)
+  ordered (waits _ _ _ _ earlier _ _) = ordered earlier
+  ordered (takes_port _ _ _ _ _ _ _ earlier _ _ _ _ _) = ordered earlier
+  ordered (goes {history} {after} {ledger} {seen} _ _ earlier _ _ fits) =
+      let (time, is, it) = ordered earlier in
+      (time, is, timely ledger
+          (record { what = seen.what; actions = seen.actions; memory = after.office.memory }) history fits is it)
+  ordered (goes_with {history} {after} {ledger} {seen} _ _ _ _ earlier _ _ _ fits) =
+      let (time, is, it) = ordered earlier in
+      (time, is, timely ledger
+          (record { what = seen.what; actions = seen.actions; memory = after.office.memory }) history fits is it)
+
+  -- ---- The first story of a server
+
+  pub told_first : {text : List ℕ} {calls : List Exchange} (hub : Hub W) (time day : ℕ) (ledger : Ledger)
+      {server : State W}
+      → Starting path config.listen calls ledger → ledger_of W hub text true none ≡ ledger → ledger.now ≡ some time
+      → ledger.calendar ≡ some day → IsReadFrom text config → config.validation ≡ settings
+      → config.cache_bytes ≡ size → state W hub.server ≡ server → IsNew config.allow config.reach server
+      → IsWithin size server → Told W settings Happens size path config hub calls
+  told_first {text} hub time day ledger starts same now calendar from_file settings_are size_is server_is new within =
+      record {
+      text = text; is_whole = true; heard = none; history = [];
+      story = subst (Story W settings Happens size path config _ [] (state W hub.server)) (sym same)
+        (opens starts time day now calendar (ap (λ l. l.is_whole) (sym same))
+          (subst (λ t. IsReadFrom t config) (ap (λ l. l.text) same) from_file) (sym settings_are) (sym size_is)
+          (subst (IsNew config.allow config.reach) (sym server_is) new) (subst (IsWithin size) (sym server_is) within));
+    }
+
+  pub goes_on : {hub : Hub W} {calls : List Exchange} → Told W settings Happens size path config hub calls
+      → GoesOn W settings Happens size path config calls
+  goes_on it = inr (record { history = it.history; now = _; ledger = _; story = it.story })
+
+-- ---- The claim
+
+-- What `Server::keeps_promises` says.
+abbrev pub Kept : (W : Type 0) → Settings → (ℕ → Type 0) → Type 0
+Kept W settings Happens =
+    (allow : List Network) (reach : Reach) (size : ℕ) (history : History) (now : State W)
+    → Run W settings Happens allow reach size history now → Promise W settings Happens allow reach size history now
+
+pub claimed : {W : Type 0} {Happens : ℕ → Type 0} {path : List ℕ} {config : Config} {calls : List Exchange}
+    → Kept W config.validation Happens → GoesOn W config.validation Happens config.cache_bytes path config calls
+    → Claim path calls
+claimed {config} _ (inl (ledger, starts)) = inl (record { lower = (config.listen, ledger, starts) })
+claimed {config} keeps (inr it) =
+    let (time, is_now, in_order) = ordered it.story in
+    inr (record {
+      W = _; Happens = _; config = config; history = it.history; now = it.now; ledger = it.ledger; story = it.story;
+      promise = keeps _ _ _ _ _ (run_of it.story); time = time; is_now = is_now; in_order = in_order;
+    })
+
+-- Before the settings are known, any address will do.
+pub nothing_yet : {path : List ℕ} {calls : List Exchange}
+    → ((listen : Place) → (ledger : Ledger) × Starting path listen calls ledger) → Claim path calls
+nothing_yet starts = 
+    let some_place = server_at (record { number = 0 }) in
+    let (ledger, it) = starts some_place in
+    inl (record { lower = (some_place, ledger, it) })
+
+story_and : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} {path : List ℕ} {config : Config}
+    {first : List Exchange} {history : History} {server : State W} {before : Ledger} {now : List Exchange}
+        {after : Ledger}
+    → Story W settings Happens size path config first history server before
+    → Steps path config.listen first before now after
+    → Story W settings Happens size path config now history server after
+story_and story stays = story
+story_and story (then one earlier allowed) = does one (story_and story earlier) allowed
+
+pub claim_and : {path : List ℕ} {first now : List Exchange} → Leaves first now → Claim path first → Claim path now
+claim_and {path} leaves (inl it) =
+    let (listen, ledger, starts) = it.lower in
+    inl (record { lower = (listen, ledger, in_turn starts (leaves ledger path listen)) })
+claim_and {path} leaves (inr it) = inr (record {
+      W = it.W; Happens = it.Happens; config = it.config; history = it.history; now = it.now; ledger = it.ledger;
+      story = story_and it.story (leaves it.ledger path it.config.listen); promise = it.promise; time = it.time;
+      is_now = it.is_now; in_order = it.in_order;
+    })
+
+pub from_nothing : {path : List ℕ} {calls : List Exchange} → Leaves [] calls → Claim path calls
+from_nothing {path} leaves = nothing_yet (λ listen. (_, leaves at_first path listen))

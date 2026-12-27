@@ -1,0 +1,65 @@
+-- Calls, one after the other.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stepping ⦃this_target : ThisTarget⦄ where
+
+from Rattle.resolver.specs use 
+    Allowed, Exchange, Leaves, Ledger, Place, Steps, Turns, Uses, is_quiet, is_quietly, is_warning, says, stays, then
+from Rattle.std.specs.System.Linux use Appends, request
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Platform use SystemRequest
+from native.List use length
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use subst, sym, ◌≡◌
+
+mod _ {path : List ℕ} {listen : Place} where
+  pub one_more : {first now : List Exchange} {before after : Ledger} (call : Exchange) → first ++ [ call ] ≡ now
+      → Allowed path listen before call after → Steps path listen first before now after
+  one_more {first} {before} {after} call is_next allowed =
+      subst (λ calls. Steps path listen first before calls after) is_next (then call stays allowed)
+
+  -- One call after these.
+  pub once : {first now : List Exchange} {before after : Ledger} {asked : SystemRequest} (it : Appends asked first now)
+      → Allowed path listen before it.call after → Steps path listen first before now after
+  once {first} {before} {after} it allowed =
+      subst (λ calls. Steps path listen first before calls after) it.is_next (then it.call stays allowed)
+
+  pub in_turn : {first middle : List Exchange} {start between : Ledger} {last : List Exchange} {after : Ledger}
+      → Steps path listen first start middle between → Steps path listen middle between last after
+      → Steps path listen first start last after
+  in_turn earlier stays = earlier
+  in_turn earlier (then one later allowed) = then one (in_turn earlier later) allowed
+
+pub nothing : {first : List Exchange} → Leaves first first
+nothing _ _ _ = stays
+
+pub both : {first middle last : List Exchange} → Leaves first middle → Leaves middle last → Leaves first last
+both one other ledger path listen = in_turn (one ledger path listen) (other ledger path listen)
+
+pub speaks : {first now : List Exchange} {line : List ℕ}
+    → Appends (request "write" [ 1, length line ] [ line ]) first now
+    → is_warning line ≡ false → Leaves first now
+speaks {line} it plain ledger path listen = once it (says line it.is_call.0 plain)
+
+pub quietly : {first now : List Exchange} {asked : SystemRequest} → Appends asked first now → is_quiet asked.name ≡ true
+    → Leaves first now
+quietly it quiet ledger path listen =
+    once it (is_quietly (subst (λ r. is_quiet r.name ≡ true) (sym it.is_call.0) quiet))
+
+pub turns : {first now : List Exchange} {asked : SystemRequest} {uses : Uses} (change : Uses → Uses)
+    (it : Appends asked first now)
+    → ((path : List ℕ) (listen : Place) (ledger : Ledger)
+      → Allowed path listen ledger it.call (record ledger { uses = change ledger.uses }))
+    → Turns uses first (change uses) now
+turns {first} {now} change it allowed ledger same path listen =
+    subst (λ u. Steps path listen first ledger now (record ledger { uses = change u })) same
+        (once it (allowed path listen ledger))
+
+pub still : {first now : List Exchange} {uses : Uses} → Leaves first now → Turns uses first uses now
+still {first} {now} leaves ledger same path listen =
+    subst (λ u. Steps path listen first ledger now (record ledger { uses = u })) same (leaves ledger path listen)
+
+pub still_then : {first middle last : List Exchange} {before after : Uses} → Leaves first middle
+    → Turns before middle after last → Turns before first after last
+still_then leaves later ledger same path listen = in_turn (leaves ledger path listen) (later ledger same path listen)

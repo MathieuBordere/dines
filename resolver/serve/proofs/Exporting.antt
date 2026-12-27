@@ -1,0 +1,10 @@
+-- The theorem about whole runs, for other crates.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Exporting ⦃this_target : ThisTarget⦄ where
+
+from Rattle.serve.crate.needs use server-impl-Server-W-keeps_promises-returns-goal
+from Rattle.serve.crate.proofs.Runs.Keeping use keeps_promises
+
+pub server-impl-Server-W-keeps_promises-returns {𝓁} : server-impl-Server-W-keeps_promises-returns-goal {𝓁}
+server-impl-Server-W-keeps_promises-returns _ _ allow reach _ _ _ run = keeps_promises run

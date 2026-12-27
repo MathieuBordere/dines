@@ -1,0 +1,336 @@
+-- Which system calls the program may make, and what each of them changes. `Stories` ties them to the server.
+
+from Prim.Native.Nat use max, min, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.String use String
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.lookup.types use query-Origin as Origin, query-Query as Query
+from Rattle.resolve.types use address-Address as Address
+from Rattle.resolver.specs.Places use IsAnywhere, Place, filled, is_same, place_in, place_of, server_at
+from Rattle.resolver.types use
+    Asked, Bound, Datagram, Desk, Door, Guest, Joined, Line, Poll, Settings, Standard, Stream, log-INVALID_KEYS,
+    log-OF_INVALID_KEYS, log-OF_UNKNOWN_KEY, log-UNKNOWN_KEY, table-Table, table-Use as Use
+from Rattle.serve.types use InvalidKeys, UnknownKey, server-Datagram, watch-Report as Report
+pub from Rattle.std.specs.System.Io use Exchange
+from Rattle.std.specs.System.Io use bytes_read
+from Rattle.std.specs.System.Linux use request
+from RattleGuarantees.Calls use is_named
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- What is known after some calls
+
+-- What each open descriptor is for. The program keeps the same table.
+abbrev pub Uses : Type 0
+Uses = ℕ → Option Use
+
+abbrev pub put : ℕ → Option Use → Uses → Uses
+put number it uses other = cond (eqb other number) it (uses other)
+
+-- A new descriptor gets this use. If its number is still in use, or too high for the table, it gets none, and then the
+-- program may do nothing with it.
+abbrev pub opened : ℤ → Use → Uses → Uses
+opened (pos number) it uses =
+    cond (ltb number 4096) (elim (uses number) [ some _ ↦ uses | none ↦ put number (some it) uses ]) uses
+opened (negsuc _) _ uses = uses
+
+-- The same, as the program keeps it.
+abbrev pub uses_of : table-Table → Uses
+uses_of table number = get_or table.uses number none
+
+pub record Came : Type 0 where
+  pub from : Place
+  pub packet : List ℕ
+
+pub record Heard : Type 0 where
+  pub number : ℕ
+  pub origin : Origin
+  pub packet : List ℕ
+
+pub record Ledger : Type 0 where
+  pub uses : Uses
+  -- The file with the settings, as far as it was read.
+  pub text : List ℕ
+  pub is_whole : Bool
+  -- The highest time of the monotonic clock in milliseconds, and the last one of the calendar in seconds.
+  pub now : Option ℕ
+  pub calendar : Option ℕ
+  -- The packets of clients that the server didn't get yet, and what it wants to be sent and logged.
+  pub left : List Came
+  pub owed : List server-Datagram
+  pub unsent : List Query
+  pub unsaid : List Report
+  -- What a name server just sent, and to which descriptor.
+  pub heard : Option Heard
+
+abbrev pub at_first : Ledger
+at_first = record {
+    uses = λ number. cond (ltb number 3) (some Standard) none; text = []; is_whole = false; now = none; calendar = none;
+    left = []; owed = []; unsent = []; unsaid = []; heard = none;
+  }
+
+-- ---- What the calls bring
+
+abbrev pub is_success : ℤ → Bool
+is_success (pos _) = true
+is_success (negsuc _) = false
+
+-- A connection may take a while: EINPROGRESS.
+abbrev pub is_started : ℤ → Bool
+is_started (pos _) = true
+is_started (negsuc n) = eqb n 114
+
+abbrev pub is_end : ℤ → Bool
+is_end (pos zero) = true
+is_end _ = false
+
+abbrev pub received : Exchange → (index : ℕ) → (buffer : List ℕ) → List ℕ
+received call index buffer = filled buffer (get_or call.received index [])
+
+-- The clocks give seconds and nanoseconds, in 8 bytes each. What is before 1970 counts as 1970.
+abbrev pub milliseconds : List ℕ → ℕ
+milliseconds bytes = min (2 ^ 64 - 1)
+    (of_little_endian (take 8 bytes) * 1000 + of_little_endian (drop 8 bytes) / 1000000)
+
+abbrev pub seconds : List ℕ → ℕ
+seconds bytes = let it = of_little_endian (take 8 bytes) in cond (ltb it (2 ^ 63)) it 0
+
+abbrev pub later : Option ℕ → ℕ → Option ℕ
+later none time = some time
+later (some other) time = some (max other time)
+
+-- Who sent a packet, unless Linux gives no address of an internet protocol.
+abbrev pub sender : Exchange → Option Place
+sender call =
+    place_in (min (of_little_endian (received call 2 [ 128, 0, 0, 0 ])) 128) (received call 1 (replicate 128 0))
+
+abbrev pub came_if : Option Place → List ℕ → List Came
+came_if (some from) packet = [ record { from = from; packet = packet } ]
+came_if none _ = []
+
+abbrev pub came_in : Exchange → ℤ → List Came
+came_in call (pos _) = came_if (sender call) (bytes_read call)
+came_in _ (negsuc _) = []
+
+abbrev pub origin_of : (token : ℕ) → Address → Origin
+origin_of token address = record { token = token; address = address; port = 53; tcp = false }
+
+abbrev pub heard_if : (number token : ℕ) → Address → Option Place → List ℕ → Option Heard
+heard_if number token address (some from) packet =
+    cond (is_same from (server_at address))
+        (some (record { number = number; origin = origin_of token address; packet = packet })) none
+heard_if _ _ _ none _ = none
+
+abbrev pub heard_from : (number token : ℕ) → Address → Exchange → ℤ → Option Heard
+heard_from number token address call (pos _) = heard_if number token address (sender call) (bytes_read call)
+heard_from _ _ _ _ (negsuc _) = none
+
+-- ---- The log
+
+abbrev pub starts_with : (part text : List ℕ) → Bool
+starts_with [] _ = true
+starts_with _ [] = false
+starts_with (a ∷ part) (b ∷ text) = eqb a b && starts_with part text
+
+unfoldable pub contains : (part text : List ℕ) → Bool
+contains part [] = starts_with part []
+contains part (first ∷ rest) = starts_with part (first ∷ rest) || contains part rest
+
+abbrev pub is_warning : (line : List ℕ) → Bool
+is_warning line = contains log-OF_UNKNOWN_KEY line || contains log-OF_INVALID_KEYS line
+
+abbrev pub line_of : Report → List ℕ
+line_of (UnknownKey tag) = log-UNKNOWN_KEY ++ of_natural tag ++ [ 10 ]
+line_of InvalidKeys = log-INVALID_KEYS ++ [ 10 ]
+
+-- ---- The calls
+
+-- They bring nothing in and send nothing out.
+abbrev pub is_quiet : String → Bool
+is_quiet name =
+    is_named "epoll_ctl_add" name || is_named "epoll_ctl_mod" name || is_named "getrandom" name || is_named "listen" name
+    || is_named "prlimit64" name || is_named "rt_sigprocmask_block" name || is_named "setsockopt_nodelay" name
+    || is_named "setsockopt_reuseaddr" name || is_named "signalfd4" name
+
+abbrev pub IsConnection : Option Use → Type 0
+IsConnection it = (it ≡ some Guest) ⊎ (it ≡ some Line)
+
+-- `path` is that of the file with the settings, and `listen` the address in it.
+pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchange) : Ledger → Type 0 where
+  is_quietly : is_quiet one.request.name ≡ true → Allowed path listen now one now
+
+  -- The file with the settings.
+  opens_settings : one.request ≡ request "openat" [ 0xffff_ff9c, 0x8_0100, 0 ] [ path ++ [ 0 ] ]
+      → Allowed path listen now one
+          (record now { uses = opened one.result Settings now.uses; text = []; is_whole = false })
+  reads_settings : (number size : ℕ) → one.request ≡ request "read" [ number, size ] []
+      → now.uses number ≡ some Settings
+      → Allowed path listen now one (record now { text = now.text ++ bytes_read one; is_whole = is_end one.result })
+
+  -- Descriptors.
+  opens_poll : one.request ≡ request "epoll_create1" [ 0x8_0000 ] []
+      → Allowed path listen now one (record now { uses = opened one.result Poll now.uses })
+  opens_datagram : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0802, 0 ] []
+      → Allowed path listen now one (record now { uses = opened one.result (Datagram 0) now.uses })
+  opens_stream : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0801, 0 ] []
+      → Allowed path listen now one (record now { uses = opened one.result Stream now.uses })
+  accepts : (number : ℕ) (sent : List (List ℕ)) → one.request ≡ request "accept4" [ number, 1, 0x8_0800 ] sent
+      → now.uses number ≡ some Door
+      → Allowed path listen now one (record now { uses = opened one.result Guest now.uses })
+  closes : (number : ℕ) → one.request ≡ request "close" [ number ] []
+      → Allowed path listen now one (record now { uses = put number none now.uses })
+
+  -- The clocks: 1 is the monotonic one, and 0 the calendar.
+  reads_clock : one.request ≡ request "clock_gettime" [ 1 ] [] → is_success one.result ≡ true
+      → Allowed path listen now one
+          (record now { now = later now.now (milliseconds (received one 0 (replicate 16 0))) })
+  reads_calendar : one.request ≡ request "clock_gettime" [ 0 ] [] → is_success one.result ≡ true
+      → Allowed path listen now one (record now { calendar = some (seconds (received one 0 (replicate 16 0))) })
+  reads_no_clock : (clock : ℕ) → one.request ≡ request "clock_gettime" [ clock ] [] → is_success one.result ≡ false
+      → Allowed path listen now one now
+
+  -- Whether something happened, without waiting. `Stories` says when the program may wait.
+  looks : (number most : ℕ) → one.request ≡ request "epoll_wait" [ number, most, 0 ] []
+      → Allowed path listen now one now
+
+  -- The sockets for clients.
+  binds_desk : (number : ℕ) (place : List ℕ)
+      → one.request ≡ request "bind" [ number, 1, length place ] [ place ] → now.uses number ≡ some (Datagram 0)
+      → place_of place ≡ some listen
+      → Allowed path listen now one
+          (record now { uses = cond (is_success one.result) (put number (some Desk) now.uses) now.uses })
+  binds_door : (number : ℕ) (place : List ℕ)
+      → one.request ≡ request "bind" [ number, 1, length place ] [ place ] → now.uses number ≡ some Stream
+      → place_of place ≡ some listen
+      → Allowed path listen now one
+          (record now { uses = cond (is_success one.result) (put number (some Door) now.uses) now.uses })
+  -- At most 1,024 packets wait for the server.
+  hears : (number : ℕ) → one.request ≡ request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ]
+      → now.uses number ≡ some Desk → length now.left < 1024
+      → Allowed path listen now one (record now { left = now.left ++ came_in one one.result })
+  replies : (number : ℕ) (place : List ℕ) (reply : server-Datagram) (others : List server-Datagram)
+      → one.request ≡ request "sendto"
+          [ number, length reply.packet, 0x4000, 1, length place ] [ reply.packet, place ]
+      → now.uses number ≡ some Desk → now.owed ≡ reply ∷ others → place_of place ≡ some reply.to
+      → Allowed path listen now one (record now { owed = others })
+
+  -- A query over UDP. `Stories` says how its socket gets a random port, and any port will do after ten of them.
+  binds_any : (number refused : ℕ) (place : List ℕ) (it : Place)
+      → one.request ≡ request "bind" [ number, 1, length place ] [ place ]
+      → now.uses number ≡ some (Datagram refused) → 10 ≤ refused → place_of place ≡ some it → IsAnywhere 0 it
+      → Allowed path listen now one
+          (record now { uses = cond (is_success one.result) (put number (some Bound) now.uses) now.uses })
+  joins : (number : ℕ) (place : List ℕ) (query : Query) (others : List Query)
+      → one.request ≡ request "connect" [ number, 1, length place ] [ place ] → now.uses number ≡ some Bound
+      → now.unsent ≡ query ∷ others → query.tcp ≡ false → place_of place ≡ some (server_at query.address)
+      → Allowed path listen now one
+          (record now {
+            uses = cond (is_success one.result) (put number (some (Joined query.token query.address)) now.uses) now.uses
+          })
+  asks : (number : ℕ) (place : List ℕ) (query : Query) (others : List Query)
+      → one.request ≡ request "sendto"
+          [ number, length query.packet, 0x4000, 1, length place ] [ query.packet, place ]
+      → now.uses number ≡ some (Joined query.token query.address) → now.unsent ≡ query ∷ others
+      → place_of place ≡ some (server_at query.address)
+      → Allowed path listen now one
+          (cond (is_success one.result)
+            (record now { uses = put number (some (Asked query.token query.address)) now.uses; unsent = others }) now)
+  gets : (number token : ℕ) (address : Address)
+      → one.request ≡ request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ]
+      → now.uses number ≡ some (Asked token address)
+      → Allowed path listen now one (record now { heard = heard_from number token address one one.result })
+
+  -- TCP, where nothing is said about the bytes.
+  dials : (number : ℕ) (place : List ℕ) (query : Query) (others : List Query)
+      → one.request ≡ request "connect" [ number, 1, length place ] [ place ] → now.uses number ≡ some Stream
+      → now.unsent ≡ query ∷ others → query.tcp ≡ true → place_of place ≡ some (server_at query.address)
+      → Allowed path listen now one
+          (cond (is_started one.result) (record now { uses = put number (some Line) now.uses; unsent = others }) now)
+  reads : (number size : ℕ) → one.request ≡ request "read" [ number, size ] [] → IsConnection (now.uses number)
+      → Allowed path listen now one now
+  writes : (number : ℕ) (bytes : List ℕ)
+      → one.request ≡ request "sendto" [ number, length bytes, 0x4000, 0, 0 ] [ bytes ]
+      → IsConnection (now.uses number) → Allowed path listen now one now
+
+  -- The log.
+  reports : (report : Report) (others : List Report)
+      → one.request ≡ request "write" [ 1, length (line_of report) ] [ line_of report ]
+      → now.unsaid ≡ report ∷ others → Allowed path listen now one (record now { unsaid = others })
+  says : (line : List ℕ) → one.request ≡ request "write" [ 1, length line ] [ line ]
+      → is_warning line ≡ false → Allowed path listen now one now
+
+-- Some calls, one after the other.
+pub data Steps (path : List ℕ) (listen : Place) (first : List Exchange) (start : Ledger)
+    : List Exchange → Ledger → Type 0 where
+  stays : Steps path listen first start first start
+  then : {earlier : List Exchange} {before after : Ledger} (one : Exchange)
+      → Steps path listen first start earlier before
+      → Allowed path listen before one after → Steps path listen first start (earlier ++ [ one ]) after
+
+-- What a function does that changes this ledger so.
+abbrev pub Does : (start : Ledger) (first : List Exchange) (after : Ledger) → List Exchange → Type 0
+Does start first after now = (path : List ℕ) (listen : Place) → Steps path listen first start now after
+
+-- The same, for one that leaves the ledger as it is, whatever is in it.
+abbrev pub Leaves : (first now : List Exchange) → Type 0
+Leaves first now = (ledger : Ledger) → Does ledger first ledger now
+
+-- ---- What the functions that make one of these calls promise
+
+-- Only the uses of descriptors change.
+abbrev pub Turns : (before : Uses) (first : List Exchange) (after : Uses) → List Exchange → Type 0
+Turns before first after now =
+    (ledger : Ledger) → ledger.uses ≡ before → Does ledger first (record ledger { uses = after }) now
+
+-- The same, in the middle of it.
+abbrev pub Turning : (before : Uses) (first now : List Exchange) → Type 0
+Turning before first now = (after : Uses) × Turns before first after now
+
+-- The same as `Turns`, for a socket of clients: `listen` is its address.
+abbrev pub TurnsAt : (listen : Place) (before : Uses) (first : List Exchange) (after : Uses) → List Exchange → Type 0
+TurnsAt listen before first after now =
+    (ledger : Ledger) → ledger.uses ≡ before → (path : List ℕ)
+    → Steps path listen first ledger now (record ledger { uses = after })
+
+abbrev pub TurningAt : (listen : Place) (before : Uses) (first now : List Exchange) → Type 0
+TurningAt listen before first now = (after : Uses) × TurnsAt listen before first after now
+
+-- For reading the file with the settings, all of it or a part.
+abbrev pub Loads : (path : List ℕ) (before : Uses) (text : List ℕ) (first : List Exchange) (after : Uses)
+    → List Exchange → Type 0
+Loads path before text first after now =
+    (ledger : Ledger) → ledger.uses ≡ before → ledger.text ≡ [] → (listen : Place)
+    → Steps path listen first ledger now (record ledger { uses = after; text = text; is_whole = true })
+
+abbrev pub Loading : (path : List ℕ) (before : Uses) (first now : List Exchange) → Type 0
+Loading path before first now =
+    (ledger : Ledger) → ledger.uses ≡ before → ledger.text ≡ [] → (listen : Place)
+    → (after : Ledger) × Steps path listen first ledger now after
+
+-- The monotonic clock showed this time, or the calendar.
+abbrev pub ShowsTime : (time : ℕ) (first now : List Exchange) → Type 0
+ShowsTime time first now = (ledger : Ledger) → Does ledger first (record ledger { now = later ledger.now time }) now
+
+abbrev pub ShowsDay : (time : ℕ) (first now : List Exchange) → Type 0
+ShowsDay time first now = (ledger : Ledger) → Does ledger first (record ledger { calendar = some time }) now
+
+pub record Receives (number : ℕ) (from : Option Place) (packet : List ℕ) (first now : List Exchange) : Type 0 where
+  pub call : Exchange
+  pub is_call : call.request ≡ request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ]
+  pub is_next : first ++ [ call ] ≡ now
+  pub count : ℕ
+  pub is_count : call.result ≡ pos count
+  pub from_is : from ≡ sender call
+  pub packet_is : packet ≡ bytes_read call
+
+pub record Fails (number : ℕ) (first now : List Exchange) : Type 0 where
+  pub call : Exchange
+  pub is_call : call.request ≡ request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ]
+  pub is_next : first ++ [ call ] ≡ now
+  pub is_failure : is_success call.result ≡ false

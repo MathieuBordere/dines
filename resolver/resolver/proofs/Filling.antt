@@ -1,0 +1,44 @@
+-- What a buffer holds after a call.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Filling ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.resolver.specs use filled
+from Rattle.resolver.specs use Exchange
+from RattleIntegers.Integer use pos
+from RattleLinuxSignatures.Signatures use named
+from RattleSpecs.SystemCalls use IsAnswer
+from native.List use drop, get_or, length, take, take-append-drop, take-take
+from native.Nat use min-eq_left
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub whole : (old new got : List ℕ) → take (length got) new ≡ got → drop (length got) new ≡ drop (length got) old
+    → new ≡ filled old got
+whole old new got front back =
+    sym (take-append-drop (length got) new) ∙ ap (◌++ drop (length got) new) front ∙ ap (got ++◌) back
+
+pub front_of : (n : ℕ) (new got : List ℕ) → n ≤ length got → take (length got) new ≡ got → take n new ≡ take n got
+front_of n new got few front =
+    ap (λ k. take k new) (sym (min-eq_left few)) ∙ sym (take-take n (length got) new) ∙ ap (take n) front
+
+pub second : (all : List (List ℕ)) → get_or (drop 1 all) 0 [] ≡ get_or all 1 []
+second [] = refl
+second (_ ∷ []) = refl
+second (_ ∷ _ ∷ _) = refl
+
+pub third : (all : List (List ℕ)) → get_or (drop 1 (drop 1 all)) 0 [] ≡ get_or all 2 []
+third [] = refl
+third (_ ∷ []) = refl
+third (_ ∷ _ ∷ []) = refl
+third (_ ∷ _ ∷ _ ∷ _) = refl
+
+-- Linux tells how many bytes it wrote, and at least that many came.
+pub fills : (one : Exchange) (n : ℕ) → one.result ≡ pos n → {name : _} → one.request.name ≡ name
+    → IsAnswer (named "recvfrom") one one.result → n ≤ length (get_or one.received 0 [])
+fills one n is _ answer = (subst (IsAnswer (named "recvfrom") one) is answer).0
+
+pub fills_read : (one : Exchange) (n : ℕ) → one.result ≡ pos n → IsAnswer (named "read") one one.result
+    → n ≤ length (get_or one.received 0 [])
+fills_read one n is answer = (subst (IsAnswer (named "read") one) is answer).0

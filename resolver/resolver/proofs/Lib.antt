@@ -1,4 +1,28 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Basics
+pub mod Beginning
+pub mod Calling
+pub mod Calls
+pub mod Filling
+mod Guarantee
+pub mod Hubs
+pub mod Others
+pub mod Passing
+pub mod Queries
+pub mod Singles
+pub mod Starts
+pub mod Stepping
+pub mod Tables
+pub mod Telling
+pub mod Texts
+
+pub from Rattle.resolver.crate.proofs.Basics use *
+pub from Rattle.resolver.crate.proofs.Calls use *
+pub from Rattle.resolver.crate.proofs.Hubs use *
+pub from Rattle.resolver.crate.proofs.Others use *
+pub from Rattle.resolver.crate.proofs.Queries use *
+pub from Rattle.resolver.crate.proofs.Singles use *
+pub from Rattle.resolver.crate.proofs.Starts use *
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

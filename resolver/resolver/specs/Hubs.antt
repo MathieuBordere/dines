@@ -1,0 +1,104 @@
+-- What the methods of `src/hub.rt` promise: after their calls, the story still goes with what the hub holds.
+
+from Prim.Native.Nat use ℕ
+from Rattle.config.types use collected-Config as Config
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolver.specs.Ledgers use Came, Exchange, Heard as WasHeard, Ledger, at_first, uses_of
+from Rattle.resolver.specs.Places use Place
+from Rattle.resolver.specs.Stories use IsReadFrom, Starting, Story
+from Rattle.resolver.types use Did, NotDone, Opens, hub-Answer as Answer, hub-Hub, table-Table
+from Rattle.serve.specs.Runs use History, IsWithin, Seen, Step
+from Rattle.serve.specs.States use State, state
+from Rattle.serve.types use
+    Connected, Disconnected, Do, Ended, Heard, Nothing, Opened, Sweep, Took, server-Event as Event,
+        server-Outcome as Outcome
+from std.Bool use Bool, true
+from std.List use List, map, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+abbrev pub as_came : Place × List ℕ → Came
+as_came it = record { from = it.0; packet = it.1 }
+
+abbrev pub answer_of : Outcome → Answer
+answer_of Nothing = NotDone
+answer_of (Opened number) = Opens number
+answer_of (Do _) = Did
+
+-- An event that needs no random number, and has the right time.
+abbrev pub IsNote : (now : ℕ) → Event → Type 0
+IsNote now (Connected time _) = time ≡ now
+IsNote now (Took time _ _) = time ≡ now
+IsNote _ (Heard _ _) = Unit
+IsNote _ (Ended _) = Unit
+IsNote _ (Disconnected _) = Unit
+IsNote _ (Sweep _) = Unit
+IsNote _ _ = ⊥
+
+mod _ (W : Type 0) where
+  abbrev pub Hub : Type 0
+  Hub = hub-Hub W
+
+  -- The ledger that goes with a hub, which holds all of it but the file with the settings and what a name server just
+  -- sent.
+  abbrev pub ledger_of : Hub → (text : List ℕ) → (is_whole : Bool) → Option WasHeard → Ledger
+  ledger_of hub text is_whole heard = record {
+      uses = uses_of hub.table; text = text; is_whole = is_whole; now = some hub.now; calendar = some hub.calendar;
+      left = map as_came hub.waiting; owed = hub.datagrams; unsent = hub.queries; unsaid = hub.reports; heard = heard;
+    }
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ) where
+  pub record Told (path : List ℕ) (config : Config) (hub : Hub W) (calls : List Exchange) : Type 0 where
+    pub text : List ℕ
+    pub is_whole : Bool
+    pub heard : Option WasHeard
+    pub history : History
+    pub story : Story W settings Happens size path config calls history (state W hub.server)
+      (ledger_of W hub text is_whole heard)
+
+  -- The same, in the middle of a method.
+  pub record Telling (path : List ℕ) (config : Config) (calls : List Exchange) : Type 0 where
+    pub history : History
+    pub now : State W
+    pub ledger : Ledger
+    pub story : Story W settings Happens size path config calls history now ledger
+
+  abbrev pub Keeps : (before : Hub W) (first : List Exchange) (after : Hub W) (now : List Exchange) → Type 0
+  Keeps before first after now =
+      (path : List ℕ) (config : Config) → Told path config before first → Told path config after now
+
+  abbrev pub Tells : (before : Hub W) (first now : List Exchange) → Type 0
+  Tells before first now =
+      (path : List ℕ) (config : Config) → Told path config before first → Telling path config now
+
+  -- What `Hub::step` does.
+  pub record Passes (before : Hub W) (event : Event) (after : Hub W) (answer : Answer) : Type 0 where
+    pub outcome : Outcome
+    pub seen : Seen
+    pub is_step : Step W settings Happens (state W before.server) (state W after.server) event outcome seen
+    pub within : IsWithin size (state W after.server)
+    pub is_answer : answer ≡ answer_of outcome
+    pub owed : after.datagrams ≡ before.datagrams ++ seen.actions.datagrams
+    pub unsent : after.queries ≡ before.queries ++ seen.actions.queries
+    pub unsaid : after.reports ≡ before.reports ++ seen.actions.reports
+    pub same : (after.table ≡ before.table) × (after.now ≡ before.now) × (after.calendar ≡ before.calendar)
+      × (after.waiting ≡ before.waiting)
+
+-- ---- Before the server is there
+
+-- Only the settings were read, and these are the ones.
+abbrev pub IsReady : (path : List ℕ) → Config → table-Table → List Exchange → Type 0
+IsReady path config table calls =
+    (text : List ℕ) × IsReadFrom text config
+    × Starting path config.listen calls (record at_first { uses = uses_of table; text = text; is_whole = true })
+
+mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ) where
+  -- From the start of the server on, or before it.
+  abbrev pub GoesOn : (path : List ℕ) → Config → List Exchange → Type 0
+  GoesOn path config calls =
+      ((ledger : Ledger) × Starting path config.listen calls ledger) ⊎ Telling W settings Happens size path config calls
+
+  -- What a function promises that starts with a table and gets as far as it can.
+  abbrev pub Runs : Config → (table : table-Table) (first now : List Exchange) → Type 0
+  Runs config table first now = (path : List ℕ) → IsReady path config table first → GoesOn path config now

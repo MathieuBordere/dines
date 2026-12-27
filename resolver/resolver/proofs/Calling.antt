@@ -1,0 +1,239 @@
+-- What a call of the hub does to its ledger.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Calling ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌
+from Prim.Native.String use String
+from Rattle.config.types use collected-Config as Config
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolver.crate.proofs.Stepping use one_more
+from Rattle.resolver.crate.proofs.Telling use carry
+from Rattle.resolver.specs use
+    Allowed, Exchange, Fails, Hub, IsAnywhere, Keeps, Ledger, Place, Receives, Rolled, ShowsDay, ShowsTime, Steps,
+    Story, Tells, Told, Turning, Turns, as_came, came_if, came_in, gets, heard_from, heard_if, hears, is_same,
+    is_started, is_success, later, ledger_of, origin_of, place_of, put, sender, server_at, takes_port, uses_of
+use Rattle.resolver.specs as specs
+from Rattle.resolve.types use address-Address as Address
+from Rattle.std.specs.System.Io use bytes_read
+from Rattle.resolver.types use Asked, Bound, Datagram, Desk, table-Table as Table, table-Use as Use
+from Rattle.serve.specs.States use state
+from Rattle.std.specs.System.Linux use request
+from RattleIntegers.Integer use leb_ℤ, neg_ℤ, negsuc, pos, ℤ, ◌<ℤ◌, ◌≤ℤ◌
+from native.List use length, length-map
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub to_place : (name : String) (number size : ℕ) (given place : List ℕ) → size ≡ length place → given ≡ place
+    → request name [ number, 1, size ] [ given ] ≡ request name [ number, 1, length place ] [ place ]
+to_place name number _ _ _ size given i = request name [ number, 1, size i ] [ given i ]
+
+pub sent_to : (number size : ℕ) (sent packet given place : List ℕ) → sent ≡ packet → size ≡ length place → given ≡ place
+    → request "sendto" [ number, length sent, 0x4000, 1, size ] [ sent, given ]
+      ≡ request "sendto" [ number, length packet, 0x4000, 1, length place ] [ packet, place ]
+sent_to number _ _ _ _ _ sent size given i =
+    request "sendto" [ number, length (sent i), 0x4000, 1, size i ] [ sent i, given i ]
+
+pub use_is : (table : Table) (number : ℕ) {result : Option Use} {got it : Use} → result ≡ uses_of table number
+    → result ≡ some got → got ≡ it → uses_of table number ≡ some it
+use_is _ _ result got is = sym result ∙ got ∙ ap some is
+
+mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} where
+  -- Some calls that the ledger allows, and then it is that of the new hub.
+  unfoldable pub by_steps : (before after : Hub W) {first now : List Exchange} → after.server ≡ before.server
+      → ((text : List ℕ) (is_whole : Bool) (heard : Option specs.Heard) (path : List ℕ) (listen : Place)
+        → (next : Option specs.Heard) × (ledger : Ledger)
+          × Steps path listen first (ledger_of W before text is_whole heard) now ledger
+          × (ledger ≡ ledger_of W after text is_whole next))
+      → Keeps W settings Happens size before first after now
+  by_steps before after {now} server steps path config it =
+      let (next, ledger, all, same) = steps it.text it.is_whole it.heard path config.listen in
+      record {
+        text = it.text; is_whole = it.is_whole; heard = next; history = it.history;
+        story = subst (λ s. Story W settings Happens size path config now it.history (state W s)
+            (ledger_of W after it.text it.is_whole next)) (sym server)
+          (subst (Story W settings Happens size path config now it.history (state W before.server)) same
+              (carry it.story all));
+      }
+
+  -- One call.
+  unfoldable pub by_call : (before after : Hub W) {first now : List Exchange} (call : Exchange)
+      → first ++ [ call ] ≡ now
+      → after.server ≡ before.server
+      → ((text : List ℕ) (is_whole : Bool) (heard : Option specs.Heard) (path : List ℕ) (listen : Place)
+        → (next : Option specs.Heard) × (ledger : Ledger)
+          × Allowed path listen (ledger_of W before text is_whole heard) call ledger
+          × (ledger ≡ ledger_of W after text is_whole next))
+      → Keeps W settings Happens size before first after now
+  by_call before after call is_next server allowed = by_steps before after server
+      (λ text is_whole heard path listen.
+        let (next, ledger, one, same) = allowed text is_whole heard path listen in
+        (next, ledger, one_more call is_next one, same))
+
+  -- In the middle of a method, any allowed call will do.
+  pub trying : (before : Hub W) {first now : List Exchange} (call : Exchange) → first ++ [ call ] ≡ now
+      → ((text : List ℕ) (is_whole : Bool) (heard : Option specs.Heard) (path : List ℕ) (listen : Place)
+        → (ledger : Ledger) × Allowed path listen (ledger_of W before text is_whole heard) call ledger)
+      → Tells W settings Happens size before first now
+  trying before call is_next allowed path config hub =
+      let (ledger, one) = allowed hub.text hub.is_whole hub.heard path config.listen in
+      record { history = hub.history; now = _; ledger = ledger; story = carry hub.story (one_more call is_next one) }
+
+  -- ---- Descriptors and clocks
+
+  pub turned : (before : Hub W) (table : Table) {first now : List Exchange}
+      → Turns (uses_of before.table) first (uses_of table) now
+      → Keeps W settings Happens size before first (record before { table = table }) now
+  turned before table turns = by_steps before (record before { table = table }) refl
+      (λ text is_whole heard path listen. (heard, _, turns _ refl path listen, refl))
+
+  pub turning : (before : Hub W) {first now : List Exchange} → Turning (uses_of before.table) first now
+      → Tells W settings Happens size before first now
+  turning before (after, turns) path config hub =
+      record { history = hub.history; now = _; ledger = _; story = carry hub.story (turns _ refl path config.listen) }
+
+  pub shows_time : (before : Hub W) (shown time : ℕ) {first now : List Exchange} → ShowsTime shown first now
+      → later (some before.now) shown ≡ some time
+      → Keeps W settings Happens size before first (record before { now = time }) now
+  shows_time before shown time shows is = by_steps before (record before { now = time }) refl
+      (λ text is_whole heard path listen. (heard, _, shows _ path listen,
+        ap (λ n. record (ledger_of W before text is_whole heard) { now = n }) is))
+
+  pub shows_day : (before : Hub W) (time : ℕ) {first now : List Exchange} → ShowsDay time first now
+      → Keeps W settings Happens size before first (record before { calendar = time }) now
+  shows_day before time shows = by_steps before (record before { calendar = time }) refl
+      (λ text is_whole heard path listen. (heard, _, shows _ path listen, refl))
+
+  -- ---- A random port
+
+  port_story : (before : Hub W) (number refused random : ℕ) (place : List ℕ) (to : Place) {path : List ℕ}
+      {config : Config}
+      {first middle now : List Exchange} (call : Exchange) (rolled : Rolled random first middle)
+          → middle ++ [ call ] ≡ now
+      → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
+      → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
+      → IsAnywhere (1024 + random % 64512) to → (told : Told W settings Happens size path config before first)
+      → Story W settings Happens size path config now told.history (state W before.server)
+        (record (ledger_of W before told.text told.is_whole told.heard) {
+          uses = put number (some (cond (is_success call.result) Bound (Datagram (refused + 1))))
+              (uses_of before.table);
+        })
+  port_story before number refused random place to {path} {config} call rolled is_next is uses there anywhere told =
+      subst (λ calls. Story W settings Happens size path config calls told.history (state W before.server) _)
+        (ap (◌++ [ call ]) rolled.is_next ∙ is_next)
+        (takes_port rolled.call call random number refused place to
+          (carry told.story (rolled.before _ path config.listen)) rolled.rolls is uses there anywhere)
+
+  pub trying_port : (before : Hub W) (number refused random : ℕ) (place : List ℕ) (to : Place)
+      {first middle now : List Exchange} (call : Exchange) → Rolled random first middle → middle ++ [ call ] ≡ now
+      → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
+      → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
+      → IsAnywhere (1024 + random % 64512) to → Tells W settings Happens size before first now
+  trying_port before number refused random place to call rolled is_next is uses there anywhere path config told =
+      record {
+        history = told.history; now = _; ledger = _;
+        story = port_story before number refused random place to call rolled is_next is uses there anywhere told;
+      }
+
+  pub port_tried : (before : Hub W) (table : Table) (number refused random : ℕ) (place : List ℕ) (to : Place)
+      (what : Use)
+      {first middle now : List Exchange} (call : Exchange) → Rolled random first middle → middle ++ [ call ] ≡ now
+      → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
+      → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
+      → IsAnywhere (1024 + random % 64512) to → what ≡ cond (is_success call.result) Bound (Datagram (refused + 1))
+      → uses_of table ≡ put number (some what) (uses_of before.table)
+      → Keeps W settings Happens size before first (record before { table = table }) now
+  port_tried before table number refused random place to what {now} call rolled is_next is uses there anywhere now_is
+      after path config told =
+      record {
+        text = told.text; is_whole = told.is_whole; heard = told.heard; history = told.history;
+        story = subst (λ u. Story W settings Happens size path config now told.history (state W before.server)
+            (record (ledger_of W before told.text told.is_whole told.heard) { uses = u }))
+          (ap (λ w. put number (some w) (uses_of before.table)) (sym now_is) ∙ sym after)
+          (port_story before number refused random place to call rolled is_next is uses there anywhere told);
+      }
+
+  -- ---- What came in
+
+  few_came : (waiting : List (Place × List ℕ)) → length waiting < 1024 → length (map as_came waiting) < 1024
+  few_came waiting few = rw (length-map waiting as_came) few
+
+  pub one_came : (before : Hub W) (waiting : List (Place × List ℕ)) (bytes : ℕ) {first now : List Exchange} (number : ℕ)
+      (from : Option Place) (packet : List ℕ) → uses_of before.table number ≡ some Desk
+      → length before.waiting < 1024 → Receives number from packet first now
+      → map as_came waiting ≡ map as_came before.waiting ++ came_if from packet
+      → Keeps W settings Happens size before first (record before { waiting = waiting; bytes = bytes }) now
+  one_came before waiting bytes number from packet uses few it is =
+      by_call before (record before { waiting = waiting; bytes = bytes }) it.call it.is_next refl
+        (λ text is_whole heard _ _. (heard, _, hears number it.is_call uses (few_came before.waiting few),
+          ap (λ l. record (ledger_of W before text is_whole heard) { left = l })
+            (ap (map as_came before.waiting ++◌)
+              (ap (came_in it.call) it.is_count ∙ λ i. came_if (sym it.from_is i) (sym it.packet_is i)) ∙ sym is)))
+
+  pub none_came : (before : Hub W) {first now : List Exchange} (number : ℕ) → uses_of before.table number ≡ some Desk
+      → length before.waiting < 1024 → Fails number first now → Keeps W settings Happens size before first before now
+  none_came before number uses few it = by_call before before it.call it.is_next refl
+      (λ text is_whole heard _ _. (heard, _, hears number it.is_call uses (few_came before.waiting few),
+        ap (λ l. record (ledger_of W before text is_whole heard) { left = l })
+          (ap (map as_came before.waiting ++◌) (nothing_in it.call it.call.result it.is_failure) ∙ append-nil _)))
+    where
+      nothing_in : (call : Exchange) (result : ℤ) → is_success result ≡ false → came_in call result ≡ []
+      nothing_in _ (pos _) never = cc only never
+      nothing_in _ (negsuc _) _ = refl
+
+  pub tried_to_hear : (before : Hub W) {first now : List Exchange} (number : ℕ) (from : Option Place) (packet : List ℕ)
+      → uses_of before.table number ≡ some Desk → length before.waiting < 1024 → Receives number from packet first now
+      → Tells W settings Happens size before first now
+  tried_to_hear before number from packet uses few it =
+      trying before it.call it.is_next (λ _ _ _ _ _. (_, hears number it.is_call uses (few_came before.waiting few)))
+
+  -- Whatever it is, the ledger has it as what was just heard.
+  unfoldable pub got_some : (before : Hub W) {first now : List Exchange} (number token : ℕ) (address : Address)
+      (call : Exchange)
+      → first ++ [ call ] ≡ now → call.request ≡ request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ]
+      → uses_of before.table number ≡ some (Asked token address)
+      → Keeps W settings Happens size before first before now
+  got_some before number token address call is_next is uses = by_call before before call is_next refl
+      (λ _ _ _ _ _. (heard_from number token address call call.result, _, gets number token address is uses, refl))
+
+  pub was_heard : (before : Hub W) {first now : List Exchange} (number token : ℕ) (address : Address) (call : Exchange)
+      (is_next : first ++ [ call ] ≡ now)
+      (is : call.request ≡ request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ])
+      (uses : uses_of before.table number ≡ some (Asked token address)) (path : List ℕ) (config : Config)
+      (told : Told W settings Happens size path config before first)
+      → (got_some before number token address call is_next is uses path config told).heard
+        ≡ heard_from number token address call call.result
+  unfolding got_some by_call by_steps
+  was_heard _ _ _ _ _ _ _ _ _ _ _ = refl
+
+pub rightly_heard : (number token : ℕ) (address : Address) (call : Exchange) (result : ℤ) (count : ℕ) (from : Place)
+    (packet given : List ℕ) → result ≡ pos count → sender call ≡ some from → is_same from (server_at address) ≡ true
+    → bytes_read call ≡ packet → given ≡ packet
+    → heard_from number token address call result ≡ some
+    (record { number = number; origin = origin_of token address; packet = given })
+rightly_heard number token address call result count from packet given result_is from_is same packet_is given_is =
+    ap (heard_from number token address call) result_is
+      ∙ (λ i. heard_if number token address (from_is i) (packet_is i))
+      ∙ ap (λ b. cond b (some (record
+      { number = number; origin = origin_of token address; packet = packet })) none) same
+      ∙ ap (λ p. some (record { number = number; origin = origin_of token address; packet = p })) (sym given_is)
+
+pub at_least_nothing : (result : ℤ) → leb_ℤ (pos 0) result ≡ is_success result
+at_least_nothing (pos zero) = refl
+at_least_nothing (pos (suc _)) = grind
+at_least_nothing (negsuc _) = grind
+
+pub map_more : (list : List (Place × List ℕ)) (one : Place × List ℕ)
+    → map as_came (list ++ [ one ]) ≡ map as_came list ++ [ as_came one ]
+map_more [] _ = refl
+map_more (first ∷ list) one = ap (as_came first ∷◌) (map_more list one)
+
+pub not_started : (result : ℤ) → result <ℤ pos 0 → ¬ (result ≡ neg_ℤ (pos 115)) → is_started result ≡ false
+not_started (pos _) less _ = absurd (omega less)
+not_started (negsuc n) _ other = grind (λ (is : n ≡ 114). other (ap negsuc is))
+
+pub has_started : (result : ℤ) → pos 0 ≤ℤ result → is_started result ≡ true
+has_started (pos _) _ = refl
+has_started (negsuc _) never = absurd (omega never)

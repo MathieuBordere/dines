@@ -1,0 +1,12 @@
+-- The theorem about `main`: `Stories` states it.
+pub mod Places
+pub mod Ledgers
+pub mod Stories
+pub mod Hubs
+pub from Rattle.std.specs.System.Io use Own
+pub from RattleIntegers.Integer use pos
+pub from Places use *
+pub from Ledgers use *
+pub from Stories use *
+pub from Hubs use *
+pub from Rattle.serve.specs.Runs use Occurs

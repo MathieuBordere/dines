@@ -1,0 +1,104 @@
+-- The methods of `src/hub.rt` that pass events to the server.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Hubs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.serve.contracts use frames-Frames-read-Hidden
+from Rattle.resolver.crate.needs use
+    hub-append-loop-it-preserved-goal, hub-append-returns-goal, hub-impl-Hub-W-pass_packet-moment-moment-always-goal,
+    hub-impl-Hub-W-pass_packet-returns-goal, hub-impl-Hub-W-pass_packet-returns-in_err-moment-goal,
+    hub-impl-Hub-W-step-returns-goal
+from Rattle.resolver.crate.proofs.Telling use
+    ended, leaves, nothing_done, nothing_opened, packet_passed, passed_with, passed_without, same,
+    what_is_done
+from Rattle.serve.types use Do, Nothing, Opened
+from RattleStatements.Proofs.OwnCalls use own_steps
+from std.Option use some
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub hub-impl-Hub-W-step-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-step-returns-goal {𝓁}
+hub-impl-Hub-W-step-returns generics known =
+    let (seen, is_step) = known.step.ensures.step in
+    let within = known.step.ensures.within in
+    elim known.match-step.branch [
+      | inl way ↦
+        let is = rw way.in-Nothing.is at is_step in
+        passed_without _ _ _ _ _ Nothing seen known.end-self is within way.value-is
+            (nothing_done _ _ known.args.event seen is)
+          way.self-datagrams-is way.self-queries-is way.self-reports-is
+      | inr (inl way) ↦
+        let is = rw way.in-Opened.is at is_step in
+        passed_without _ _ _ _ _ (Opened way.in-Opened.field-0) seen known.end-self is within way.value-is
+          (nothing_opened _ _ known.args.event _ seen is) way.self-datagrams-is way.self-queries-is way.self-reports-is
+      | inr (inr way) ↦
+        let is = rw way.in-Do.is at is_step in
+        passed_with _ _ _ _ _ (Do way.in-Do.field-0) _ seen known.end-self is within way.value-is
+          (what_is_done _ _ known.args.event _ seen is) (way.self-datagrams-is ∙ way.append-in-Do.ensures.value)
+          (way.self-queries-is ∙ way.append-in-Do-3.ensures.value)
+              (way.self-reports-is ∙ way.append-in-Do-2.ensures.value)
+    ]
+
+pub hub-impl-Hub-W-pass_packet-moment-moment-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-pass_packet-moment-moment-always-goal {𝓁}
+hub-impl-Hub-W-pass_packet-moment-moment-always generics known = own_steps λ _ it. leaves it
+
+pub hub-impl-Hub-W-pass_packet-returns-in_err-moment {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-pass_packet-returns-in_err-moment-goal {𝓁}
+hub-impl-Hub-W-pass_packet-returns-in_err-moment generics known =
+    record { plain = tt; io = ended known.end-self
+        (same (rw known.in_err-moment.is at known.moment-moment.ensures.io)) }
+
+pub hub-impl-Hub-W-pass_packet-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → hub-impl-Hub-W-pass_packet-returns-goal {𝓁}
+hub-impl-Hub-W-pass_packet-returns generics known = record {
+    plain = tt;
+    io = packet_passed known.args.self.old _ known.deref.result _ _ _
+      (rw known.in_ok-moment.is at known.moment-moment.ensures.io)
+      (sym known.pop_front-from.ensures.first ∙ known.in-Some.is
+        ∙ λ i. some (known.in-Some.field-0.0, sym known.deref.ensures.value i))
+      known.pop_front-from.ensures.rest known.step.ensures.value;
+  }
+
+pub hub-append-loop-it-preserved
+    {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → hub-append-loop-it-preserved-goal {𝓁}
+hub-append-loop-it-preserved generics known = 
+    let next : known.loop-it.it-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    ap (◌++ known.borrow-next.new) known.push_back.ensures.value
+      ∙ append_assoc known.loop-it.queue [ known.in-Some.field-0 ] known.borrow-next.new
+      ∙ ap (known.loop-it.queue ++◌) (sym next) ∙ known.loop-it.invariant
+
+pub hub-append-returns {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → hub-append-returns-goal {𝓁}
+hub-append-returns generics known = 
+    let next = rw known.in-None.is at known.next.ensures.value.lower in
+    known.end-queue ∙ sym (append-nil known.loop-it.queue) ∙ ap (known.loop-it.queue ++◌) (sym next.0)
+      ∙ known.loop-it.invariant

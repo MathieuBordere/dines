@@ -1,150 +1,66 @@
 //! The socket of one query to a name server: A9 and A10.
 
-use crate::system::{connect, random, Epoll, IN, OUT};
-use lookup::{Origin, Query};
+use crate::hub::Hub;
+use crate::system::{EAGAIN, EINTR, IN, PACKET};
 use resolve::Address;
 use serve::{framed, Frames, Next};
-use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
-use std::os::fd::AsRawFd;
+use trust::World;
 
-const DNS: u16 = 53;
-/// Ports below need a privilege.
-const FIRST_PORT: u64 = 1024;
-const PORTS: u64 = 65_536 - FIRST_PORT;
-/// Another program may have some ports, but hardly ten random ones.
-const TRIES: usize = 10;
-/// Packets of one server before others get their turn. An honest one sends one.
-const MOST_PACKETS: usize = 16;
 const MOST_MESSAGE: usize = 65_535;
-const EMSGSIZE: i32 = 90;
 
+#[derive(Drop)]
 pub struct Upstream {
+    /// Of the query.
     pub token: u64,
-    address: Address,
-    link: Link,
+    pub socket: u32,
+    pub address: Address,
+    /// Only over TCP.
+    pub connection: Option<Connection>,
 }
 
-impl Drop for Upstream {
-    #[partial]
-    #[never_panics]
-    #[unconfined]
-    fn drop(&mut self);
-}
-
-enum Link {
-    /// It only gets packets from the server, because it is connected.
-    Udp(UdpSocket),
-    Tcp(Connection),
-}
-
-impl Drop for Link {
-    #[partial]
-    #[never_panics]
-    #[unconfined]
-    fn drop(&mut self);
-}
-
-struct Connection {
-    stream: TcpStream,
+#[derive(Drop)]
+pub struct Connection {
     /// What the server didn't take yet of the query.
     waiting: Vec<u8>,
     heard: Frames,
 }
 
-impl Drop for Connection {
-    #[partial]
-    #[never_panics]
-    #[unconfined]
-    fn drop(&mut self);
-}
-
-/// What came in.
-#[derive(Drop)]
-pub struct Heard {
-    pub packets: Vec<Vec<u8>>,
-    /// Nothing more will come.
-    pub is_broken: bool,
-}
-
-impl Upstream {
-    /// Sends the query, or starts to. `mark` is the token for epoll.
-    #[unconfined]
-    #[partial]
-    pub fn open(epoll: Epoll, mark: u64, query: &Query) -> io::Result<Upstream> {
-        let place = SocketAddr::new(ip(query.address), DNS);
-        // `lookup` makes short queries, but doesn't promise it.
-        if query.packet.len() > MOST_MESSAGE {
-            return Err(io::Error::from_raw_os_error(EMSGSIZE));
-        }
-        let link = if query.tcp {
-            let stream = connect(place)?;
-            epoll.add(stream.as_raw_fd(), OUT, mark)?;
-            Link::Tcp(Connection { stream, waiting: framed(&query.packet), heard: Frames::new() })
-        } else {
-            let socket = bound(query.address.is_four())?;
-            socket.connect(place)?;
-            socket.set_nonblocking(true)?;
-            socket.send(&query.packet)?;
-            epoll.add(socket.as_raw_fd(), IN, mark)?;
-            Link::Udp(socket)
-        };
-        Ok(Upstream { token: query.token, address: query.address, link })
-    }
-
-    pub fn origin(&self) -> Origin {
-        let tcp = match &self.link {
-            Link::Udp(_) => false,
-            Link::Tcp(_) => true,
-        };
-        Origin { token: self.token, address: self.address, port: DNS, tcp }
-    }
-
-    /// Epoll says that there is something to do.
-    #[unconfined]
-    #[partial]
-    pub fn work(&mut self, epoll: Epoll, mark: u64, buffer: &mut [u8]) -> Heard {
-        let mut packets = Vec::new();
-        let is_open = match &mut self.link {
-            Link::Udp(socket) => receive(socket, buffer, &mut packets),
-            Link::Tcp(connection) => connection.work(epoll, mark, buffer, &mut packets),
-        };
-        Heard { packets, is_broken: !is_open }
-    }
-}
-
-/// `false` if the kernel reports an error, such as one that a router sent.
-#[unconfined]
-#[partial]
-fn receive(socket: &UdpSocket, buffer: &mut [u8], packets: &mut Vec<Vec<u8>>) -> bool {
-    for _ in 0..MOST_PACKETS {
-        match socket.recv(buffer) {
-            Ok(count) => {
-                if let Some(data) = buffer.get(..count) {
-                    packets.push(data.to_vec());
-                }
-            }
-            Err(error) => return error.kind() == ErrorKind::WouldBlock,
-        }
-    }
-    true
-}
-
 impl Connection {
-    /// `false` if the connection is of no use anymore.
-    #[unconfined]
-    #[partial]
-    fn work(&mut self, epoll: Epoll, mark: u64, buffer: &mut [u8], packets: &mut Vec<Vec<u8>>) -> bool {
-        if !self.waiting.is_empty() {
-            match (&self.stream).write(&self.waiting) {
-                Ok(count) => {
-                    self.waiting.drain(..count.min(self.waiting.len()));
-                }
-                Err(error) => return error.kind() == ErrorKind::WouldBlock,
-            }
-            return !self.waiting.is_empty() || epoll.change(self.stream.as_raw_fd(), IN, mark).is_ok();
+    pub fn new(packet: &[u8]) -> Connection
+        requires { length packet.now ≤ 65535 }
+    {
+        Connection { waiting: framed(packet), heard: Frames::new() }
+    }
+
+    /// Epoll says that there is something to do. Returns whether the connection is still of use, and what came in.
+    /// `mark` is its token for epoll.
+    pub fn work<W: World>(
+        &mut self,
+        hub: &Hub<W>,
+        poll: u32,
+        socket: u32,
+        mark: u64,
+        buffer: &mut [u8; PACKET],
+    ) -> (bool, Vec<Vec<u8>>)
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size hub.now io.old) io.log
         }
-        let is_open = match (&self.stream).read(buffer) {
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size hub.now io.old hub.now io.new }
+    {
+        let mut packets = Vec::new();
+        if !self.waiting.is_empty() {
+            let is_open = match hub.write(socket, &self.waiting) {
+                Ok(count) => {
+                    let left = self.waiting.len();
+                    self.waiting.drain(..count.min(left));
+                    !self.waiting.is_empty() || hub.watch(poll, socket, IN, mark, false).is_ok()
+                }
+                Err(EAGAIN | EINTR) => true,
+                Err(_) => false,
+            };
+            return (is_open, packets);
+        }
+        let is_open = match hub.read(socket, buffer) {
             Ok(0) => false,
             Ok(count) => {
                 if let Some(data) = buffer.get(..count) {
@@ -152,32 +68,12 @@ impl Connection {
                 }
                 true
             }
-            Err(error) => error.kind() == ErrorKind::WouldBlock,
+            Err(EAGAIN | EINTR) => true,
+            Err(_) => false,
         };
         while let Next::Whole(packet) = self.heard.next(MOST_MESSAGE) {
             packets.push(packet);
         }
-        is_open
+        (is_open, packets)
     }
-}
-
-/// A socket at a random port, which makes forged replies harder (RFC 5452, section 9.2).
-#[unconfined]
-#[partial]
-fn bound(is_four: bool) -> io::Result<UdpSocket> {
-    let any = if is_four { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { IpAddr::V6(Ipv6Addr::UNSPECIFIED) };
-    for _ in 0..TRIES {
-        let port = (FIRST_PORT + random()? % PORTS) as u16;
-        if let Ok(socket) = UdpSocket::bind(SocketAddr::new(any, port)) {
-            return Ok(socket);
-        }
-    }
-    UdpSocket::bind(SocketAddr::new(any, 0))
-}
-
-fn ip(address: Address) -> IpAddr {
-    if address.is_four() {
-        return IpAddr::V4(Ipv4Addr::from_bits((address.number % (1 << 32)) as u32));
-    }
-    IpAddr::V6(Ipv6Addr::from_bits(address.number))
 }

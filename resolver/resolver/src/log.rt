@@ -2,57 +2,122 @@
 
 use config::Mistake;
 use serve::Report;
-use std::io::{self, Write};
+use std::io;
 use std::net::SocketAddr;
+use std::os::linux;
 
-#[unconfined]
-#[partial]
-pub fn report(report: Report) {
-    let _ = match report {
-        Report::UnknownKey(tag) => writeln!(io::stdout(), "level=WARN event=unknown-root-key key_tag={tag}"),
-        Report::InvalidKeys => writeln!(io::stdout(), "level=ERROR event=invalid-root-keys"),
-    };
+pub const OUTPUT: u32 = 1;
+const UNKNOWN_KEY: [u8; 42] = *b"level=WARN event=unknown-root-key key_tag=";
+const INVALID_KEYS: [u8; 35] = *b"level=ERROR event=invalid-root-keys";
+/// What makes a line one of these.
+const OF_UNKNOWN_KEY: [u8; 22] = *b"event=unknown-root-key";
+const OF_INVALID_KEYS: [u8; 23] = *b"event=invalid-root-keys";
+
+/// The line for a report.
+pub fn line(report: Report) -> Vec<u8>
+    ensures { result ≡ specs.line_of report }
+{
+    let mut out = Vec::new();
+    match report {
+        Report::UnknownKey(tag) => {
+            out.extend_from_slice(&UNKNOWN_KEY);
+            out.extend_from_slice(format!("{tag}").as_bytes());
+        }
+        Report::InvalidKeys => out.extend_from_slice(&INVALID_KEYS),
+    }
+    out.push(b'\n');
+    out
 }
 
-#[unconfined]
-#[partial]
-pub fn start(listen: SocketAddr) {
-    let _ = writeln!(io::stdout(), "level=INFO event=start listen={listen}");
+/// Any other line. If it looked like a report, somebody could take it for one.
+fn say(line: String)
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    let line = line.as_bytes();
+    if !contains(&OF_UNKNOWN_KEY, line) && !contains(&OF_INVALID_KEYS, line) {
+        linux::write(OUTPUT, line);
+    }
 }
 
-#[unconfined]
-#[partial]
-pub fn stop() {
-    let _ = writeln!(io::stdout(), "level=INFO event=stop");
+fn contains(part: &[u8], text: &[u8]) -> bool
+    ensures { result ≡ specs.contains part.now text.now }
+{
+    let mut rest = text;
+    while let [_, others @ ..] = rest {
+        if starts_with(part, rest) {
+            return true;
+        }
+        rest = others;
+    }
+    starts_with(part, rest)
 }
 
-#[unconfined]
-#[partial]
-pub fn no_validation() {
-    let _ = writeln!(io::stdout(), "level=WARN event=no-validation");
+fn starts_with(part: &[u8], text: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with part.now text.now }
+{
+    let mut part = part;
+    let mut text = text;
+    while let [first, parts @ ..] = part {
+        let [other, others @ ..] = text else {
+            return false;
+        };
+        if *first != *other {
+            return false;
+        }
+        part = parts;
+        text = others;
+    }
+    true
 }
 
-#[unconfined]
-#[partial]
-pub fn few_files(most: u64, wanted: u64) {
-    let _ = writeln!(io::stdout(), "level=WARN event=few-open-files limit={most} wanted={wanted}");
+pub fn start(listen: SocketAddr)
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    say(format!("level=INFO event=start listen={listen}\n"));
+}
+
+pub fn stop()
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    say(format!("level=INFO event=stop\n"));
+}
+
+pub fn no_validation()
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    say(format!("level=WARN event=no-validation\n"));
+}
+
+pub fn few_files(most: u64, wanted: u64)
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    say(format!("level=WARN event=few-open-files limit={most} wanted={wanted}\n"));
 }
 
 /// Line 0 stands for the whole file.
-#[unconfined]
-#[partial]
-pub fn mistake(mistake: Mistake) {
-    let _ = writeln!(io::stdout(), "level=ERROR event=invalid-config line={} why=\"{}\"", mistake.line, mistake.why);
+pub fn mistake(mistake: Mistake)
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    say(format!("level=ERROR event=invalid-config line={} why=\"{}\"\n", mistake.line, mistake.why));
 }
 
-#[unconfined]
-#[partial]
-pub fn failure(what: &str, error: &io::Error) {
-    let _ = writeln!(io::stdout(), "level=ERROR event={what} why=\"{error}\"");
+/// `error` is a number of Linux.
+pub fn failure(what: &str, error: i32)
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    say(format!("level=ERROR event={what} why=\"{}\"\n", io::Error::from_raw_os_error(error)));
 }
 
-#[unconfined]
-#[partial]
-pub fn usage() {
-    let _ = writeln!(io::stdout(), "level=ERROR event=usage why=\"run it as: resolver CONFIG\"");
+pub fn usage()
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    say(format!("level=ERROR event=usage why=\"run it as: resolver CONFIG\"\n"));
 }

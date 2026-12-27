@@ -1,0 +1,32 @@
+-- The table of descriptors.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tables ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use drop, elements, get_elem?, get_or, length, lengths, set
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some, some_inj
+from std.Path use ap, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub past_the_end : (list : List (Option A)) (n : ℕ) → length list ≤ n → get_or list n none ≡ none
+  past_the_end list n past = grind (elements, lengths)
+
+  pub one_free : (list : List (Option A)) (n : ℕ) → get_or (list ++ [ none ]) n none ≡ get_or list n none
+  one_free list n = grind (elements, lengths)
+
+  pub one_set : (list : List (Option A)) (i n : ℕ) (what : Option A) → i < length list
+      → get_or (set list i what) n none ≡ cond (eqb n i) what (get_or list n none)
+  one_set list i n what in_it = grind (elements, lengths)
+
+  pub there : (list : List A) (n : ℕ) (other : A) {it : A} → get_elem? list n ≡ some it → get_or list n other ≡ it
+  there [] _ _ is = cc only is
+  there (_ ∷ _) zero _ is = some_inj.0 is
+  there (_ ∷ list) (suc n) other is = there list n other is
+
+  pub front_is : (list : List A) {it : A} → get_elem? list 0 ≡ some it → list ≡ it ∷ drop 1 list
+  front_is [] is = cc only is
+  front_is (_ ∷ list) is = ap (◌∷ list) (some_inj.0 is)

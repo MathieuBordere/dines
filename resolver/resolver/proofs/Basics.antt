@@ -1,0 +1,98 @@
+-- The log, the table and the addresses.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Basics ⦃this_target : ThisTarget⦄ where
+
+from Rattle.resolver.crate.needs use
+    log-contains-loop-rest-preserved-goal, log-contains-returns-goal, log-contains-returns-then-starts_with-goal,
+    log-line-returns-goal, log-say-returns-goal, log-say-write-always-goal,
+    table-impl-Table-at-returns-goal, table-impl-Table-at-returns-then-number-len-goal,
+    table-impl-Table-put-loop-self-preserved-goal, table-impl-Table-put-returns-goal
+from Rattle.resolver.crate.proofs.Stepping use nothing, speaks
+from Rattle.resolver.crate.proofs.Tables use one_free, one_set, past_the_end, there
+from Rattle.resolver.crate.proofs.Texts use at_the_end, found, goes_on
+from Rattle.resolver.specs use Leaves, contains, line_of, uses_of
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.resolver.types use log-INVALID_KEYS as log-INVALID_KEYS-value, log-UNKNOWN_KEY as log-UNKNOWN_KEY-value
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
+from std.Bool use cond
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub log-contains-returns-then-starts_with {𝓁} : log-contains-returns-then-starts_with-goal {𝓁}
+log-contains-returns-then-starts_with known =
+    sym (sym known.loop-rest.invariant ∙ found _ _ (sym known.starts_with.ensures.value ∙ known.if-starts_with.is))
+
+pub log-contains-loop-rest-preserved {𝓁} : log-contains-loop-rest-preserved-goal {𝓁}
+log-contains-loop-rest-preserved known =
+    ap (contains known.args.part.now) (sym known.middle-others.ensures.rest)
+    ∙ goes_on known.args.part.now known.loop-rest.rest.now known.if-len-ge1.is
+    (sym known.starts_with.ensures.value ∙ known.if-starts_with.is)
+    ∙ known.loop-rest.invariant
+
+pub log-contains-returns {𝓁} : log-contains-returns-goal {𝓁}
+log-contains-returns known =
+    known.starts_with-2.ensures.value ∙ at_the_end _ _ known.if-len-ge1.is ∙ known.loop-rest.invariant
+
+pub log-say-write-always {𝓁} : log-say-write-always-goal {𝓁}
+log-say-write-always known = own_steps λ _ it.
+    speaks it (grind_qf only (known.if-not-contains.is, known.contains.ensures.value, known.as_bytes-line.ensures.same,
+      known.contains-then-not-contains.ensures.value, known.if-not-contains-then-not-contains.is))
+
+pub log-say-returns {𝓁} : log-say-returns-goal {𝓁}
+log-say-returns known = record {
+  plain = tt;
+  io = elim known.after-if-not-contains.branch [
+    | inl way ↦ subst (Leaves known.io.old) (sym way.io-is) (speaks way.write.ensures.io.0
+        (grind_qf only (way.if-not-contains.is, known.contains.ensures.value, known.as_bytes-line.ensures.same,
+          way.contains-then-not-contains.ensures.value, way.if-not-contains-then-not-contains.is)))
+    | inr way ↦ subst (Leaves known.io.old) (sym way.io-is) nothing
+  ];
+}
+
+pub log-line-returns {𝓁} : log-line-returns-goal {𝓁}
+log-line-returns known = elim known.match-report.branch [
+    | inl way ↦
+      let (bytes, shown, text) =
+        (way.format!display.ensures.value refl way.format!new.ensures.value.0).2 way.format!new.ensures.value.1 in
+      subst (λ r. known.borrow-push.new ≡ line_of r) (sym way.in-UnknownKey.is)
+        (known.push.ensures.value ∙ ap (◌++ [ 10 ])
+          (way.out-is ∙ equal_appends way.extend_from_slice-in-UnknownKey.ensures.value
+              ∙ (λ i. (equal_appends way.extend_from_slice.ensures.value
+              ∙ ap (◌++ log-UNKNOWN_KEY-value) known.new-out.ensures.value) i
+            ++ (way.as_bytes.ensures.same ∙ way.format!format.ensures.value ∙ text
+              ∙ append-nil (way.format!new.result.text ++ bytes) ∙ ap (◌++ bytes) way.format!new.ensures.value.2
+              ∙ shown) i)) ∙ append_assoc log-UNKNOWN_KEY-value (of_natural way.in-UnknownKey.field-0) [ 10 ])
+    | inr way ↦ subst (λ r. known.borrow-push.new ≡ line_of r) (sym way.in-InvalidKeys.is)
+        (known.push.ensures.value ∙ ap (◌++ [ 10 ]) (way.out-is
+          ∙ equal_appends way.extend_from_slice-in-InvalidKeys.ensures.value
+          ∙ ap (◌++ log-INVALID_KEYS-value) known.new-out.ensures.value))
+  ]
+
+pub table-impl-Table-at-returns-then-number-len {𝓁} : table-impl-Table-at-returns-then-number-len-goal {𝓁}
+table-impl-Table-at-returns-then-number-len known =
+    sym (past_the_end known.args.self.now.uses known.args.number
+    (omega only (known.if-number-len.is, known.len.ensures.value)))
+
+pub table-impl-Table-at-returns {𝓁} : table-impl-Table-at-returns-goal {𝓁}
+table-impl-Table-at-returns known = sym (there known.args.self.now.uses known.args.number none
+    (ap (λ l. get_elem? l known.args.number) (sym known.deref.ensures.value) ∙ known.element-value.is))
+
+pub table-impl-Table-put-loop-self-preserved {𝓁} : table-impl-Table-put-loop-self-preserved-goal {𝓁}
+table-impl-Table-put-loop-self-preserved known n =
+    ap (λ l. get_or l n none) known.push.ensures.value ∙ one_free _ n ∙ known.loop-self.invariant n
+
+pub table-impl-Table-put-returns {𝓁} : table-impl-Table-put-returns-goal {𝓁}
+table-impl-Table-put-returns known = fun_ext λ n.
+    ap (λ t. uses_of t n) known.end-self
+        ∙ ap (λ l. get_or l n none) (sym known.deref_mut.ensures.after ∙ known.end-value)
+    ∙ one_set known.deref_mut.result.old known.number.result n known.args.what
+    (omega only (known.loop-self-test.is, known.len.ensures.value, ap length known.deref_mut.ensures.before))
+    ∙ ap (λ i. cond (eqb n i) known.args.what (get_or known.deref_mut.result.old n none)) known.number.is
+    ∙ ap (cond (eqb n known.args.number) known.args.what)
+      (ap (λ l. get_or l n none) known.deref_mut.ensures.before ∙ known.loop-self.invariant n)

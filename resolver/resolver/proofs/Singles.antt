@@ -1,0 +1,214 @@
+-- The single system calls of `src/system.rt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Singles ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.resolver.crate.needs use
+    system-day-clock_gettime-always-goal, system-day-returns-goal, system-day-returns-in_err-checked-goal,
+        system-impl-Table-close-close-always-goal, system-impl-Table-close-returns-goal,
+        system-impl-Table-open_datagrams-returns-goal, system-impl-Table-open_datagrams-socket-answer-always-goal,
+        system-impl-Table-open_poll-epoll_create1-answer-always-goal, system-impl-Table-open_poll-returns-goal,
+        system-impl-Table-open_stream-returns-goal, system-impl-Table-open_stream-socket-answer-always-goal,
+        system-start_listening-listen-always-goal, system-start_listening-returns-goal,
+        system-start_listening-returns-in_err-checked-goal, system-most_files-prlimit64-always-goal,
+        system-most_files-returns-goal, system-most_files-returns-in_err-checked-goal,
+        system-reuse_address-returns-goal, system-reuse_address-returns-in_err-checked-goal,
+        system-reuse_address-setsockopt_reuseaddr-always-goal, system-send_at_once-returns-goal,
+        system-send_at_once-returns-in_err-checked-goal, system-send_at_once-setsockopt_nodelay-always-goal,
+        system-time-clock_gettime-always-goal, system-time-returns-goal, system-time-returns-in_err-checked-goal,
+        system-watch-epoll_ctl_add-answer-always-goal, system-watch-epoll_ctl_mod-answer-always-goal,
+        system-watch-returns-goal, system-watch-returns-in_err-checked-goal
+from Rattle.resolver.crate.proofs.Filling use whole
+from Rattle.resolver.crate.proofs.Stepping use once, quietly, turns
+use Rattle.resolver.specs as specs
+from Rattle.resolver.specs use
+    Exchange, Leaves, ShowsDay, ShowsTime, Turns, closes, is_success, opened, opens_datagram, opens_poll, opens_stream,
+        put,
+    reads_calendar, reads_clock, reads_no_clock, received, uses_of
+from Rattle.resolver.types use Datagram, Poll, Stream
+from Rattle.std.specs.System.Linux use Appends, request
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use replicate
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub time_shown : {first now : List Exchange} (it : Appends (request "clock_gettime" [ 1 ] []) first now)
+    → is_success it.call.result ≡ true → ShowsTime (specs.milliseconds (received it.call 0 (replicate 16 0))) first now
+time_shown it is _ _ _ = once it (reads_clock it.is_call.0 is)
+
+pub day_shown : {first now : List Exchange} (it : Appends (request "clock_gettime" [ 0 ] []) first now)
+    → is_success it.call.result ≡ true → ShowsDay (specs.seconds (received it.call 0 (replicate 16 0))) first now
+day_shown it is _ _ _ = once it (reads_calendar it.is_call.0 is)
+
+pub no_clock : {first now : List Exchange} (clock : ℕ) (it : Appends (request "clock_gettime" [ clock ] []) first now)
+    → is_success it.call.result ≡ false → Leaves first now
+no_clock clock it is _ _ _ = once it (reads_no_clock clock it.is_call.0 is)
+
+either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+time_read : {first now : List Exchange} → Appends (request "clock_gettime" [ 1 ] []) first now
+    → Leaves first now ⊎ ((time : ℕ) × ShowsTime time first now)
+time_read it = elim (either (is_success it.call.result))
+    [ inl is ↦ inr (_, time_shown it is) | inr is ↦ inl (no_clock 1 it is) ]
+
+day_read : {first now : List Exchange} → Appends (request "clock_gettime" [ 0 ] []) first now
+    → Leaves first now ⊎ ((time : ℕ) × ShowsDay time first now)
+day_read it = elim (either (is_success it.call.result))
+    [ inl is ↦ inr (_, day_shown it is) | inr is ↦ inl (no_clock 0 it is) ]
+
+pub system-send_at_once-setsockopt_nodelay-always {𝓁} : system-send_at_once-setsockopt_nodelay-always-goal {𝓁}
+system-send_at_once-setsockopt_nodelay-always known = own_steps λ _ it. quietly it refl
+
+pub system-send_at_once-returns-in_err-checked {𝓁} : system-send_at_once-returns-in_err-checked-goal {𝓁}
+system-send_at_once-returns-in_err-checked known =
+    record { plain = tt; io = quietly known.setsockopt_nodelay.ensures.io.0 refl }
+
+pub system-send_at_once-returns {𝓁} : system-send_at_once-returns-goal {𝓁}
+system-send_at_once-returns known = record { plain = tt; io = quietly known.setsockopt_nodelay.ensures.io.0 refl }
+
+pub system-reuse_address-setsockopt_reuseaddr-always {𝓁} : system-reuse_address-setsockopt_reuseaddr-always-goal {𝓁}
+system-reuse_address-setsockopt_reuseaddr-always known = own_steps λ _ it. quietly it refl
+
+pub system-reuse_address-returns-in_err-checked {𝓁} : system-reuse_address-returns-in_err-checked-goal {𝓁}
+system-reuse_address-returns-in_err-checked known =
+    record { plain = tt; io = quietly known.setsockopt_reuseaddr.ensures.io.0 refl }
+
+pub system-reuse_address-returns {𝓁} : system-reuse_address-returns-goal {𝓁}
+system-reuse_address-returns known = record { plain = tt; io = quietly known.setsockopt_reuseaddr.ensures.io.0 refl }
+
+pub system-start_listening-listen-always {𝓁} : system-start_listening-listen-always-goal {𝓁}
+system-start_listening-listen-always known = own_steps λ _ it. quietly it refl
+
+pub system-start_listening-returns-in_err-checked {𝓁} : system-start_listening-returns-in_err-checked-goal {𝓁}
+system-start_listening-returns-in_err-checked known = record { plain = tt; io = quietly known.listen.ensures.io.0 refl }
+
+pub system-start_listening-returns {𝓁} : system-start_listening-returns-goal {𝓁}
+system-start_listening-returns known = record { plain = tt; io = quietly known.listen.ensures.io.0 refl }
+
+pub system-most_files-prlimit64-always {𝓁} : system-most_files-prlimit64-always-goal {𝓁}
+system-most_files-prlimit64-always known = own_steps λ _ it. quietly it refl
+
+pub system-most_files-returns-in_err-checked {𝓁} : system-most_files-returns-in_err-checked-goal {𝓁}
+system-most_files-returns-in_err-checked known = record { plain = tt; io = quietly known.prlimit64.ensures.io.0 refl }
+
+pub system-most_files-returns {𝓁} : system-most_files-returns-goal {𝓁}
+system-most_files-returns known = record { plain = tt; io = quietly known.prlimit64.ensures.io.0 refl }
+
+pub system-impl-Table-open_datagrams-socket-answer-always
+    {𝓁} : system-impl-Table-open_datagrams-socket-answer-always-goal {𝓁}
+system-impl-Table-open_datagrams-socket-answer-always known = own_steps λ _ it.
+    (_, turns (opened it.call.result (Datagram 0)) it λ _ _ _. opens_datagram _ it.is_call.0)
+
+pub system-impl-Table-open_datagrams-returns {𝓁} : system-impl-Table-open_datagrams-returns-goal {𝓁}
+system-impl-Table-open_datagrams-returns known =
+    let (it, gave) = known.socket-answer.ensures.io in
+    record {
+      plain = record { added = known.add.ensures.added };
+      io = subst (λ u. Turns (uses_of known.args.self.old) known.io.old u known.socket-answer.io)
+        (ap (λ r. opened r (Datagram 0) (uses_of known.args.self.old)) (sym gave.0) ∙ sym known.add.ensures.uses)
+        (turns (opened it.call.result (Datagram 0)) it λ _ _ _. opens_datagram _ it.is_call.0);
+    }
+
+pub system-impl-Table-open_stream-socket-answer-always {𝓁} : system-impl-Table-open_stream-socket-answer-always-goal {𝓁}
+system-impl-Table-open_stream-socket-answer-always known = own_steps λ _ it.
+    (_, turns (opened it.call.result Stream) it λ _ _ _. opens_stream _ it.is_call.0)
+
+pub system-impl-Table-open_stream-returns {𝓁} : system-impl-Table-open_stream-returns-goal {𝓁}
+system-impl-Table-open_stream-returns known =
+    let (it, gave) = known.socket-answer.ensures.io in
+    record {
+      plain = record { added = known.add.ensures.added };
+      io = subst (λ u. Turns (uses_of known.args.self.old) known.io.old u known.socket-answer.io)
+        (ap (λ r. opened r Stream (uses_of known.args.self.old)) (sym gave.0) ∙ sym known.add.ensures.uses)
+        (turns (opened it.call.result Stream) it λ _ _ _. opens_stream _ it.is_call.0);
+    }
+
+pub system-impl-Table-open_poll-epoll_create1-answer-always
+    {𝓁} : system-impl-Table-open_poll-epoll_create1-answer-always-goal {𝓁}
+system-impl-Table-open_poll-epoll_create1-answer-always known = own_steps λ _ it.
+    (_, turns (opened it.call.result Poll) it λ _ _ _. opens_poll it.is_call.0)
+
+pub system-impl-Table-open_poll-returns {𝓁} : system-impl-Table-open_poll-returns-goal {𝓁}
+system-impl-Table-open_poll-returns known =
+    let (it, gave) = known.epoll_create1-answer.ensures.io in
+    record {
+      plain = tt;
+      io = subst (λ u. Turns (uses_of known.args.self.old) known.io.old u known.epoll_create1-answer.io)
+        (ap (λ r. opened r Poll (uses_of known.args.self.old)) (sym gave.0) ∙ sym known.add.ensures.uses)
+        (turns (opened it.call.result Poll) it λ _ _ _. opens_poll it.is_call.0);
+    }
+
+pub system-impl-Table-close-close-always {𝓁} : system-impl-Table-close-close-always-goal {𝓁}
+system-impl-Table-close-close-always known =
+    own_steps λ _ it. (_, turns (put known.args.number none) it λ _ _ _. closes _ it.is_call.0)
+
+pub system-impl-Table-close-returns {𝓁} : system-impl-Table-close-returns-goal {𝓁}
+system-impl-Table-close-returns known =
+    let it = known.close.ensures.io.0 in
+    record {
+      plain = tt;
+      io = subst (λ u. Turns (uses_of known.args.self.old) known.io.old u known.close.io) (sym known.put.ensures.value)
+        (turns (put known.args.number none) it λ _ _ _. closes _ it.is_call.0);
+    }
+
+pub system-watch-epoll_ctl_add-answer-always {𝓁} : system-watch-epoll_ctl_add-answer-always-goal {𝓁}
+system-watch-epoll_ctl_add-answer-always known = own_steps λ _ it. quietly it refl
+
+pub system-watch-epoll_ctl_mod-answer-always {𝓁} : system-watch-epoll_ctl_mod-answer-always-goal {𝓁}
+system-watch-epoll_ctl_mod-answer-always known = own_steps λ _ it. quietly it refl
+
+pub system-watch-returns-in_err-checked {𝓁} : system-watch-returns-in_err-checked-goal {𝓁}
+system-watch-returns-in_err-checked known = record { plain = tt; io = elim known.if-is_new.branch [
+    | inl way ↦ subst (Leaves known.io.old) (sym way.io-is) (quietly way.epoll_ctl_add-answer.ensures.io.0 refl)
+    | inr way ↦ subst (Leaves known.io.old) (sym way.io-is) (quietly way.epoll_ctl_mod-answer.ensures.io.0 refl)
+  ] }
+
+pub system-watch-returns {𝓁} : system-watch-returns-goal {𝓁}
+system-watch-returns known = record { plain = tt; io = elim known.if-is_new.branch [
+    | inl way ↦ subst (Leaves known.io.old) (sym way.io-is) (quietly way.epoll_ctl_add-answer.ensures.io.0 refl)
+    | inr way ↦ subst (Leaves known.io.old) (sym way.io-is) (quietly way.epoll_ctl_mod-answer.ensures.io.0 refl)
+  ] }
+
+pub system-time-clock_gettime-always {𝓁} : system-time-clock_gettime-always-goal {𝓁}
+system-time-clock_gettime-always known = own_steps λ _ it. time_read it
+
+pub system-time-returns-in_err-checked {𝓁} : system-time-returns-in_err-checked-goal {𝓁}
+system-time-returns-in_err-checked known =
+    let (it, gave) = known.clock_gettime.ensures.io in
+    record { plain = tt; io = no_clock _ it
+        (ap is_success (sym gave.0) ∙ rw known.in_err-checked.is at known.checked.ensures.value) }
+
+pub system-time-returns {𝓁} : system-time-returns-goal {𝓁}
+system-time-returns known =
+    let (it, gave) = known.clock_gettime.ensures.io in
+    record {
+      plain = tt;
+      io = subst (λ t. ShowsTime t known.io.old known.clock_gettime.io)
+        (ap specs.milliseconds (sym (whole _ _ _ gave.1.0.1 gave.1.1.0)) ∙ sym known.milliseconds.ensures.value)
+        (time_shown it (ap is_success (sym gave.0 ∙ rw known.in_ok-checked.is at known.checked.ensures.value)));
+    }
+
+pub system-day-clock_gettime-always {𝓁} : system-day-clock_gettime-always-goal {𝓁}
+system-day-clock_gettime-always known = own_steps λ _ it. day_read it
+
+pub system-day-returns-in_err-checked {𝓁} : system-day-returns-in_err-checked-goal {𝓁}
+system-day-returns-in_err-checked known =
+    let (it, gave) = known.clock_gettime.ensures.io in
+    record { plain = tt; io = no_clock _ it
+        (ap is_success (sym gave.0) ∙ rw known.in_err-checked.is at known.checked.ensures.value) }
+
+pub system-day-returns {𝓁} : system-day-returns-goal {𝓁}
+system-day-returns known =
+    let (it, gave) = known.clock_gettime.ensures.io in
+    record {
+      plain = tt;
+      io = subst (λ t. ShowsDay t known.io.old known.clock_gettime.io)
+        (ap specs.seconds (sym (whole _ _ _ gave.1.0.1 gave.1.1.0)) ∙ sym known.seconds.ensures.value)
+        (day_shown it (ap is_success (sym gave.0 ∙ rw known.in_ok-checked.is at known.checked.ensures.value)));
+    }

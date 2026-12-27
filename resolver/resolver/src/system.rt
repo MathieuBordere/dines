@@ -1,9 +1,13 @@
-//! System calls that the standard library has no other way for.
+//! System calls that say something about one descriptor, a clock or chance, and what they answer. The library has types
+//! for most of them, but those promise nothing about their calls.
 
-use std::io::{self, ErrorKind};
-use std::net::{SocketAddr, TcpStream};
-use std::os::fd::{AsRawFd, FromRawFd};
+use crate::places::{address, bytes, is_four, ROOM};
+use crate::table::{checked, Table, Use, EBADF};
+use std::mem::ManuallyDrop;
+use std::net::SocketAddr;
+use std::os::fd::AsRawFd;
 use std::os::linux;
+use std::signal::{Signal, Signals};
 
 const EPOLL_CLOEXEC: u32 = 0x8_0000;
 const EPOLL_CTL_ADD: u32 = 1;
@@ -15,168 +19,270 @@ pub const OUT: u32 = 4;
 /// An error, or closed in both directions. These come unasked.
 pub const GONE: u32 = 8 | 16;
 
-const EVENT_SIZE: usize = 12;
-/// Handled before the clocks are read again.
-pub const MOST_EVENTS: usize = 64;
-
-const AF_INET: u16 = 2;
-const AF_INET6: u16 = 10;
-/// SOCK_STREAM, SOCK_NONBLOCK and SOCK_CLOEXEC.
-const STREAM: u32 = 1 | 0x800 | 0x8_0000;
-const EBADF: i32 = 9;
-const EINPROGRESS: i32 = 115;
+pub const EINTR: i32 = 4;
+/// Nothing there now, or no room.
+pub const EAGAIN: i32 = 11;
+const EINVAL: i32 = 22;
+/// AT_FDCWD: a path begins at the current directory. PATH_MAX. O_CLOEXEC, and O_NOCTTY, so that no file
+/// can become the terminal of the program.
+const HERE: u32 = 0xffff_ff9c;
+const MOST_PATH: usize = 4_096;
+const ONLY_READ: u32 = 0x8_0100;
+const AF_INET: u32 = 2;
+const AF_INET6: u32 = 10;
+/// SOCK_STREAM or SOCK_DGRAM, with SOCK_NONBLOCK and SOCK_CLOEXEC.
+const STREAM: u32 = 0x8_0801;
+const DATAGRAMS: u32 = 0x8_0802;
+/// The largest packet, so none is ever cut off.
+pub const PACKET: usize = 65_535;
+const CLOCK_REALTIME: u32 = 0;
+const CLOCK_MONOTONIC: u32 = 1;
 const RLIMIT_NOFILE: u32 = 7;
 
-/// Whether there are no files or memory for another connection.
-pub fn is_exhausted(error: &io::Error) -> bool {
-    match error.raw_os_error() {
-        // ENOMEM, ENFILE, EMFILE and ENOBUFS.
-        Some(12 | 23 | 24 | 105) => true,
-        _ => false,
+impl Table {
+    pub fn open_datagrams(&mut self, is_four: bool) -> Result<u32, i32>
+        always io { specs.Own (specs.Turning (specs.uses_of self.old) io.old) io.log }
+        ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
+        ensures added { (number : ℕ) → result ≡ Ok number → specs.uses_of self.new number ≡ Some (types.Datagram 0) }
+    {
+        let answer = linux::socket(if is_four { AF_INET } else { AF_INET6 }, DATAGRAMS, 0);
+        self.add(answer, Use::Datagram(0))
     }
-}
 
-fn checked(answer: isize) -> io::Result<usize> {
-    // Linux's error numbers are at most 4095.
-    if answer >= -4095 && answer < 0 {
-        return Err(io::Error::from_raw_os_error(-answer as i32));
+    pub fn open_stream(&mut self, is_four: bool) -> Result<u32, i32>
+        always io { specs.Own (specs.Turning (specs.uses_of self.old) io.old) io.log }
+        ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
+        ensures added { (number : ℕ) → result ≡ Ok number → specs.uses_of self.new number ≡ Some types.Stream }
+    {
+        let answer = linux::socket(if is_four { AF_INET } else { AF_INET6 }, STREAM, 0);
+        self.add(answer, Use::Stream)
     }
-    Ok(answer.cast_unsigned())
-}
 
-#[derive(Clone, Copy)]
-pub struct Event {
-    pub flags: u32,
-    pub token: u64,
-}
+    pub fn open_poll(&mut self) -> Result<u32, i32>
+        always io { specs.Own (specs.Turning (specs.uses_of self.old) io.old) io.log }
+        ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
+    {
+        let answer = linux::epoll_create1(EPOLL_CLOEXEC);
+        self.add(answer, Use::Poll)
+    }
 
-/// Tells which sockets have something to do. It lives as long as the program, so nothing closes it.
-#[derive(Clone, Copy)]
-pub struct Epoll {
-    descriptor: u32,
-}
+    /// The socket for clients over UDP.
+    pub fn open_desk(&mut self, listen: SocketAddr) -> Result<u32, i32>
+        always io { specs.Own (specs.TurningAt listen (specs.uses_of self.old) io.old) io.log }
+        ensures io { specs.TurnsAt listen (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
+    {
+        let number = self.open_datagrams(is_four(listen))?;
+        let place = bytes(listen);
+        checked(linux::bind(number, Some(&place), place.len() as u32))?;
+        self.put(number, Some(Use::Desk));
+        Ok(number)
+    }
 
-impl Epoll {
-    #[unconfined]
-    #[partial]
-    pub fn new() -> io::Result<Epoll> {
-        let answer = checked(linux::epoll_create1(EPOLL_CLOEXEC))?;
-        match u32::try_from(answer) {
-            Ok(descriptor) => Ok(Epoll { descriptor }),
-            Err(_) => Err(io::Error::from_raw_os_error(EBADF)),
+    /// The one for their connections.
+    pub fn open_door(&mut self, listen: SocketAddr) -> Result<u32, i32>
+        always io { specs.Own (specs.TurningAt listen (specs.uses_of self.old) io.old) io.log }
+        ensures io { specs.TurnsAt listen (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
+    {
+        let number = self.open_stream(is_four(listen))?;
+        reuse_address(number)?;
+        let place = bytes(listen);
+        checked(linux::bind(number, Some(&place), place.len() as u32))?;
+        self.put(number, Some(Use::Door));
+        start_listening(number)?;
+        Ok(number)
+    }
+
+    /// The whole file with the settings.
+    pub fn load(&mut self, path: &[u8]) -> Result<Vec<u8>, i32>
+        always io { specs.Own (specs.Loading path.now (specs.uses_of self.old) io.old) io.log }
+        ensures io {
+            elim result [
+              | Ok text ↦ specs.Loads path.now (specs.uses_of self.old) text io.old (specs.uses_of self.new) io.new
+              | Err _ ↦ specs.Loading path.now (specs.uses_of self.old) io.old io.new
+            ]
         }
-    }
-
-    /// Closing a descriptor takes it out again.
-    #[unconfined]
-    #[partial]
-    pub fn add(self, descriptor: i32, flags: u32, token: u64) -> io::Result<()> {
-        let event = event(flags, token);
-        checked(linux::epoll_ctl_add(self.descriptor, EPOLL_CTL_ADD, descriptor.cast_unsigned(), Some(&event)))?;
-        Ok(())
-    }
-
-    #[unconfined]
-    #[partial]
-    pub fn change(self, descriptor: i32, flags: u32, token: u64) -> io::Result<()> {
-        let event = event(flags, token);
-        checked(linux::epoll_ctl_mod(self.descriptor, EPOLL_CTL_MOD, descriptor.cast_unsigned(), Some(&event)))?;
-        Ok(())
-    }
-
-    #[unconfined]
-    #[partial]
-    pub fn wait(self, milliseconds: u32) -> io::Result<Vec<Event>> {
-        let mut buffer = [0; EVENT_SIZE * MOST_EVENTS];
-        let count = match checked(linux::epoll_wait(self.descriptor, &mut buffer, MOST_EVENTS as u32, milliseconds)) {
-            Ok(count) => count,
-            Err(error) if error.kind() == ErrorKind::Interrupted => 0,
-            Err(error) => return Err(error),
-        };
-        let mut out = Vec::new();
-        for i in 0..count.min(MOST_EVENTS) {
-            let at = EVENT_SIZE * i;
-            let mut flags = [0; 4];
-            flags.copy_from_slice(&buffer[at..at + 4]);
-            let mut token = [0; 8];
-            token.copy_from_slice(&buffer[at + 4..at + 12]);
-            out.push(Event { flags: u32::from_le_bytes(flags), token: u64::from_le_bytes(token) });
+    {
+        // Linux takes no other path.
+        if path.len() >= MOST_PATH || path.contains(&0) {
+            return Err(EINVAL);
         }
-        Ok(out)
+        let mut name = path.to_vec();
+        name.push(0);
+        let answer = linux::openat(HERE, &name, ONLY_READ, 0);
+        let number = self.add(answer, Use::Settings)?;
+        let mut text = Vec::new();
+        let mut buffer = [0; 4_096];
+        'reading: loop {
+            match checked(linux::read(number, &mut buffer)) {
+                Ok(0) => break,
+                Ok(count) => text.extend_from_slice(buffer.split_at(count).0),
+                Err(EINTR) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.close(number);
+        Ok(text)
+    }
+
+    /// Epoll forgets it then.
+    pub fn close(&mut self, number: u32)
+        always io { specs.Own (specs.Turning (specs.uses_of self.old) io.old) io.log }
+        ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
+    {
+        // Everything else asks the table before it uses a descriptor.
+        unsafe { linux::close(number) };
+        self.put(number, None);
     }
 }
 
-fn event(flags: u32, token: u64) -> [u8; EVENT_SIZE] {
+/// From here on SIGTERM waits, and epoll can tell of it through this descriptor. It isn't in the table, because the
+/// library doesn't promise that it is the one of its calls.
+pub fn subscribe() -> Result<u32, i32>
+    always io { specs.Own (λ calls. (uses : specs.Uses) → specs.Turning uses io.old calls) io.log }
+    ensures io {
+        elim result [
+          | Ok _ ↦ specs.Leaves io.old io.new
+          | Err _ ↦ (uses : specs.Uses) → specs.Turning uses io.old io.new
+        ]
+    }
+{
+    match Signals::new(&[Signal::Terminate]) {
+        Ok(signals) => {
+            // Dropping it would close it.
+            Ok(ManuallyDrop::new(signals).as_raw_fd().cast_unsigned())
+        }
+        Err(error) => Err(error.raw_os_error().unwrap_or(EBADF)),
+    }
+}
+
+/// What epoll has to look for, and what it then gives. `is_new` if it doesn't know this descriptor yet.
+pub fn watch(poll: u32, number: u32, flags: u32, token: u64, is_new: bool) -> Result<(), i32>
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
     let [a, b, c, d] = flags.to_le_bytes();
     let [e, f, g, h, i, j, k, l] = token.to_le_bytes();
-    [a, b, c, d, e, f, g, h, i, j, k, l]
+    let event = [a, b, c, d, e, f, g, h, i, j, k, l];
+    let answer = if is_new {
+        linux::epoll_ctl_add(poll, EPOLL_CTL_ADD, number, Some(&event))
+    } else {
+        linux::epoll_ctl_mod(poll, EPOLL_CTL_MOD, number, Some(&event))
+    };
+    checked(answer)?;
+    Ok(())
 }
 
-/// From the kernel's random generator (N3).
-#[unconfined]
-#[partial]
-pub fn random() -> io::Result<u64> {
-    let mut bytes = [0; 8];
-    loop {
-        match checked(linux::getrandom(&mut bytes, 0)) {
-            Ok(8) => return Ok(u64::from_le_bytes(bytes)),
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
-        }
-    }
+/// Replies are written whole, so waiting for more gains nothing.
+pub fn send_at_once(number: u32) -> Result<(), i32>
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    // TCP_NODELAY
+    checked(linux::setsockopt_nodelay(number, 6, 1, Some(&[1, 0, 0, 0]), 4))?;
+    Ok(())
 }
 
-/// How many files may be open. The library can't change it.
-#[unconfined]
-#[partial]
-pub fn most_files() -> io::Result<u64> {
+/// Else a restart would have to wait for the last connections to be forgotten.
+fn reuse_address(number: u32) -> Result<(), i32>
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    // SO_REUSEADDR
+    checked(linux::setsockopt_reuseaddr(number, 1, 2, Some(&[1, 0, 0, 0]), 4))?;
+    Ok(())
+}
+
+fn start_listening(number: u32) -> Result<(), i32>
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
+    checked(linux::listen(number, 4_096))?;
+    Ok(())
+}
+
+/// How many files may be open. The program doesn't change it.
+pub fn most_files() -> Result<u64, i32>
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { specs.Leaves io.old io.new }
+{
     let mut limits = [0; 16];
     checked(linux::prlimit64(0, RLIMIT_NOFILE, 0, &mut limits))?;
     let [a, b, c, d, e, f, g, h, _, _, _, _, _, _, _, _] = limits;
     Ok(u64::from_le_bytes([a, b, c, d, e, f, g, h]))
 }
 
-/// Starts to connect over TCP, and doesn't wait for it.
-#[unconfined]
-#[partial]
-pub fn connect(address: SocketAddr) -> io::Result<TcpStream> {
-    let family = match address {
-        SocketAddr::V4(_) => AF_INET,
-        SocketAddr::V6(_) => AF_INET6,
-    };
-    let number = checked(linux::socket(family as u32, STREAM, 0))?;
-    let Ok(descriptor) = i32::try_from(number) else {
-        return Err(io::Error::from_raw_os_error(EBADF));
-    };
-    // Nothing else knows the new descriptor.
-    let stream = unsafe { TcpStream::from_raw_fd(descriptor) };
-    let place = place(family, address);
-    match checked(linux::connect(stream.as_raw_fd().cast_unsigned(), Some(&place), place.len() as u32)) {
-        Ok(_) => Ok(stream),
-        Err(error) if error.raw_os_error() == Some(EINPROGRESS) => Ok(stream),
-        Err(error) => Err(error),
+/// Milliseconds of the monotonic clock.
+pub fn time() -> Result<u64, i32>
+    always io {
+        specs.Own (λ calls. specs.Leaves io.old calls ⊎ ((time : ℕ) × specs.ShowsTime time io.old calls)) io.log
+    }
+    ensures io { elim result [ Ok time ↦ specs.ShowsTime time io.old io.new | Err _ ↦ specs.Leaves io.old io.new ] }
+{
+    let mut bytes = [0; 16];
+    checked(linux::clock_gettime(CLOCK_MONOTONIC, &mut bytes))?;
+    Ok(milliseconds(&bytes))
+}
+
+/// Seconds of the calendar.
+pub fn day() -> Result<u64, i32>
+    always io {
+        specs.Own (λ calls. specs.Leaves io.old calls ⊎ ((time : ℕ) × specs.ShowsDay time io.old calls)) io.log
+    }
+    ensures io { elim result [ Ok time ↦ specs.ShowsDay time io.old io.new | Err _ ↦ specs.Leaves io.old io.new ] }
+{
+    let mut bytes = [0; 16];
+    checked(linux::clock_gettime(CLOCK_REALTIME, &mut bytes))?;
+    Ok(seconds(&bytes))
+}
+
+fn milliseconds(bytes: &[u8; 16]) -> u64
+    ensures { result ≡ specs.milliseconds bytes.now }
+{
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = *bytes;
+    let whole = u64::from_le_bytes([a, b, c, d, e, f, g, h]) as u128 * 1_000;
+    let all = whole + u64::from_le_bytes([i, j, k, l, m, n, o, p]) as u128 / 1_000_000;
+    if all > u64::MAX as u128 { u64::MAX } else { all as u64 }
+}
+
+fn seconds(bytes: &[u8; 16]) -> u64
+    ensures { result ≡ specs.seconds bytes.now }
+{
+    let [a, b, c, d, e, f, g, h, _, _, _, _, _, _, _, _] = *bytes;
+    let all = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
+    if all < 1 << 63 { all } else { 0 }
+}
+
+/// A number from the kernel's random generator, for one use (N3).
+pub fn roll() -> Result<u64, i32>
+    always io { specs.Own (specs.Leaves io.old) io.log }
+    ensures io { elim result [ Ok number ↦ specs.Rolled number io.old io.new | Err _ ↦ specs.Leaves io.old io.new ] }
+{
+    loop {
+        let mut bytes = [0; 8];
+        match checked(linux::getrandom(&mut bytes, 0)) {
+            Ok(8) => return Ok(u64::from_le_bytes(bytes)),
+            Ok(_) => {}
+            Err(EINTR) => {}
+            Err(error) => return Err(error),
+        }
     }
 }
 
-/// `sockaddr_in` or `sockaddr_in6`: family, port, and for IPv6 a flow label of 0 before the address and a scope of 0
-/// after it.
-fn place(family: u16, address: SocketAddr) -> Vec<u8>
-    ensures { (0 < length result) × (length result ≤ 28) }
-{
-    let mut out = Vec::new();
-    out.extend_from_slice(&family.to_le_bytes());
-    out.extend_from_slice(&address.port().to_be_bytes());
-    match address {
-        SocketAddr::V4(it) => {
-            out.extend_from_slice(&it.ip().octets());
-            out.extend_from_slice(&[0; 8]);
-        }
-        SocketAddr::V6(it) => {
-            out.extend_from_slice(&[0; 4]);
-            out.extend_from_slice(&it.ip().octets());
-            out.extend_from_slice(&[0; 4]);
-        }
+/// The next packet, and its sender if that has an internet address.
+pub fn receive(number: u32, buffer: &mut [u8; PACKET]) -> Result<(Option<SocketAddr>, Vec<u8>), i32>
+    always io {
+        specs.Own (λ calls. specs.Fails number io.old calls ⊎ ((from : _) × (packet : _) × specs.Receives number from packet io.old calls)) io.log
     }
-    out
+    ensures io {
+        elim result [
+          | Ok it ↦ specs.Receives number it.0 it.1 io.old io.new
+          | Err _ ↦ specs.Fails number io.old io.new
+        ]
+    }
+{
+    let mut place = [0; ROOM];
+    let mut size = [128, 0, 0, 0];
+    let count = checked(linux::recvfrom(number, buffer, 0, &mut place, &mut size))?;
+    let from = address(&place, (u32::from_le_bytes(size) as usize).min(ROOM));
+    Ok((from, buffer.split_at(count).0.to_vec()))
 }

@@ -1,0 +1,27 @@
+-- Looking for a text in another.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Texts ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.resolver.specs.Ledgers use contains, starts_with
+from native.List use drop, length
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌≡◌
+
+pub found : (part rest : List ℕ) → starts_with part rest ≡ true → contains part rest ≡ true
+unfolding contains
+found _ [] is = is
+found part (_ ∷ rest) is = ap (λ b. b || contains part rest) is
+
+pub goes_on : (part rest : List ℕ) → 1 ≤ length rest → starts_with part rest ≡ false
+    → contains part (drop 1 rest) ≡ contains part rest
+unfolding contains
+goes_on _ [] some_left _ = absurd (omega some_left)
+goes_on part (_ ∷ rest) _ is = sym (ap (λ b. b || contains part rest) is)
+
+pub at_the_end : (part rest : List ℕ) → length rest < 1 → starts_with part rest ≡ contains part rest
+unfolding contains
+at_the_end _ [] _ = refl
+at_the_end _ (_ ∷ rest) none_left = absurd (omega none_left)

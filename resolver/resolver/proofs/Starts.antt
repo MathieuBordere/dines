@@ -1,0 +1,883 @@
+-- The functions that start the program.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Starts ⦃this_target : ThisTarget⦄ where
+
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.serve.contracts use frames-Frames-read-Hidden
+from Rattle.resolver.crate.needs use
+    main-failure-always-goal, main-failure-in-Err-always-goal, main-load-always-goal, main-mistake-always-goal,
+    main-start-always-goal, main-stop-always-goal, main-usage-always-goal, serve-day-calendar-always-goal,
+    serve-few_files-always-goal, serve-most_files-files-always-goal, serve-no_validation-always-goal,
+    serve-open_desk-desk-always-goal, serve-open_door-door-always-goal, serve-open_poll-poll-always-goal,
+    serve-returns-2-goal, serve-returns-goal, serve-run-always-goal, serve-start-always-goal,
+    serve-subscribe-signals-always-goal, serve-time-now-always-goal, serve-watch-2-always-goal,
+    serve-watch-3-always-goal, serve-watch-always-goal, start-returns-goal, start-serve-always-goal,
+    start-serve-requires-goal, system-impl-Table-load-close-always-goal,
+    system-impl-Table-load-openat-answer-always-goal, system-impl-Table-load-openat-answer-requires-goal,
+    system-impl-Table-load-read-always-goal, system-impl-Table-load-reading-init-goal,
+    system-impl-Table-load-reading-preserved-goal, system-impl-Table-load-returns-goal,
+    system-impl-Table-load-returns-in_default-goal, system-impl-Table-load-returns-in_err-number-goal,
+    system-impl-Table-load-returns-then-contains-goal, system-impl-Table-open_desk-bind-always-goal,
+    system-impl-Table-open_desk-returns-goal, system-impl-Table-open_desk-returns-in_err-checked-goal,
+    system-impl-Table-open_door-bind-always-goal, system-impl-Table-open_door-returns-goal,
+    system-impl-Table-open_door-returns-in_err-checked-goal,
+    system-impl-Table-open_door-returns-in_err-reuse_address-goal,
+    system-impl-Table-open_door-returns-in_err-start_listening-goal,
+    system-impl-Table-open_door-reuse_address-always-goal, system-impl-Table-open_door-start_listening-always-goal
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.resolver.crate.proofs.Beginning use
+    anywhere, at_the_end, claim_and, claimed, ends_with, from_nothing, goes_on, is_path, no_bytes, nothing_read,
+        nothing_yet, perhaps, still_at,
+    told_first, turns_once
+from Rattle.resolver.crate.proofs.Calling use to_place
+from Rattle.resolver.crate.proofs.Filling use fills_read, front_of
+from Rattle.resolver.crate.proofs.Stepping use in_turn, once
+from Rattle.resolver.specs use
+    Claim, GoesOn, IsReadFrom, IsReady, Ledger, Place, Starting, Steps, Told, as_came, at_first, binds_desk,
+        binds_door, is_end, is_success, opened, opens_settings, path_in, put,
+    reads_settings, stays, uses_of
+from Rattle.resolver.types use Desk, Door, Settings
+from Rattle.serve.specs.Runs use IsNew
+from Rattle.serve.specs.States use state
+from Rattle.std.specs.System.Linux use is_string
+from RattleIntegers.Integer use pos
+from RattleStatements.Proofs.OwnCalls use own_steps
+from RattleGenerated.Prelude use Ok, ℕ
+from native.List use get_or, take
+from std.Bool use cond, false, true
+from std.List use [], append-nil, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub system-impl-Table-open_desk-bind-always {𝓁} : system-impl-Table-open_desk-bind-always-goal {𝓁}
+system-impl-Table-open_desk-bind-always known =
+    own_steps λ _ it. (_, turns_once
+    (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
+    (anywhere known.open_datagrams-number.ensures.io) it
+    (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))
+
+pub system-impl-Table-open_desk-returns-in_err-checked {𝓁} : system-impl-Table-open_desk-returns-in_err-checked-goal {𝓁}
+system-impl-Table-open_desk-returns-in_err-checked known =
+    let (it, gave) = known.bind.ensures.io in
+    let failed = ap is_success (sym gave.0) ∙ rw known.in_err-checked.is at known.checked.ensures.value in
+    record { plain = tt; io = at_the_end known.end-self
+        (ends_with (ap (λ b. cond b
+        (put known.in_ok-number.field-0 (some Desk) (uses_of known.borrow-open_datagrams.new))
+        (uses_of known.borrow-open_datagrams.new)) failed)
+      (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
+          (anywhere known.open_datagrams-number.ensures.io) it
+          (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) }
+
+pub system-impl-Table-open_desk-returns {𝓁} : system-impl-Table-open_desk-returns-goal {𝓁}
+system-impl-Table-open_desk-returns known =
+    let (it, gave) = known.bind.ensures.io in
+    let worked = ap is_success (sym gave.0 ∙ rw known.in_ok-checked.is at known.checked.ensures.value) in
+    record { plain = tt; io =
+        (ends_with (ap (λ b. cond b
+        (put known.in_ok-number.field-0 (some Desk) (uses_of known.borrow-open_datagrams.new))
+        (uses_of known.borrow-open_datagrams.new)) worked ∙ sym known.put.ensures.value)
+      (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
+          (anywhere known.open_datagrams-number.ensures.io) it
+          (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_datagrams-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) }
+
+pub system-impl-Table-open_door-reuse_address-always {𝓁} : system-impl-Table-open_door-reuse_address-always-goal {𝓁}
+system-impl-Table-open_door-reuse_address-always known =
+    own_steps λ _ it. (_, still_at (anywhere known.open_stream-number.ensures.io) it)
+
+pub system-impl-Table-open_door-returns-in_err-reuse_address
+    {𝓁} : system-impl-Table-open_door-returns-in_err-reuse_address-goal {𝓁}
+system-impl-Table-open_door-returns-in_err-reuse_address known =
+    record { plain = tt; io = at_the_end known.end-self
+        (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) }
+
+pub system-impl-Table-open_door-bind-always {𝓁} : system-impl-Table-open_door-bind-always-goal {𝓁}
+system-impl-Table-open_door-bind-always known =
+    own_steps λ _ it. (_, turns_once
+    (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
+    (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
+    (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))
+
+pub system-impl-Table-open_door-returns-in_err-checked {𝓁} : system-impl-Table-open_door-returns-in_err-checked-goal {𝓁}
+system-impl-Table-open_door-returns-in_err-checked known =
+    let (it, gave) = known.bind.ensures.io in
+    let failed = ap is_success (sym gave.0) ∙ rw known.in_err-checked.is at known.checked.ensures.value in
+    record { plain = tt; io = at_the_end known.end-self
+        (ends_with (ap (λ b. cond b (put known.in_ok-number.field-0 (some Door) (uses_of known.borrow-open_stream.new))
+        (uses_of known.borrow-open_stream.new)) failed)
+      (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
+          (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
+          (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) }
+
+pub system-impl-Table-open_door-start_listening-always {𝓁} : system-impl-Table-open_door-start_listening-always-goal {𝓁}
+system-impl-Table-open_door-start_listening-always known =
+    let (it, gave) = known.bind.ensures.io in
+    let worked = ap is_success (sym gave.0 ∙ rw known.in_ok-checked.is at known.checked.ensures.value) in
+    own_steps λ _ last. (_, still_at
+        (ends_with (ap (λ b. cond b (put known.in_ok-number.field-0 (some Door) (uses_of known.borrow-open_stream.new))
+        (uses_of known.borrow-open_stream.new)) worked ∙ sym known.put.ensures.value)
+      (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
+          (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
+          (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) last)
+
+pub system-impl-Table-open_door-returns-in_err-start_listening
+    {𝓁} : system-impl-Table-open_door-returns-in_err-start_listening-goal {𝓁}
+system-impl-Table-open_door-returns-in_err-start_listening known =
+    let (it, gave) = known.bind.ensures.io in
+    let worked = ap is_success (sym gave.0 ∙ rw known.in_ok-checked.is at known.checked.ensures.value) in
+    record { plain = tt; io = still_at
+        (ends_with (ap (λ b. cond b (put known.in_ok-number.field-0 (some Door) (uses_of known.borrow-open_stream.new))
+        (uses_of known.borrow-open_stream.new)) worked ∙ sym known.put.ensures.value)
+      (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
+          (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
+          (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) known.start_listening.ensures.io }
+
+pub system-impl-Table-open_door-returns {𝓁} : system-impl-Table-open_door-returns-goal {𝓁}
+system-impl-Table-open_door-returns known =
+    let (it, gave) = known.bind.ensures.io in
+    let worked = ap is_success (sym gave.0 ∙ rw known.in_ok-checked.is at known.checked.ensures.value) in
+    record { plain = tt; io = still_at
+        (ends_with (ap (λ b. cond b (put known.in_ok-number.field-0 (some Door) (uses_of known.borrow-open_stream.new))
+        (uses_of known.borrow-open_stream.new)) worked ∙ sym known.put.ensures.value)
+      (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Door) uses) uses)
+          (still_at (anywhere known.open_stream-number.ensures.io) known.reuse_address.ensures.io) it
+          (λ _ _ same. binds_door known.in_ok-number.field-0 known.bytes-place.result
+        (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value known.deref.ensures.value)
+        (ap (λ u. u known.in_ok-number.field-0) same
+            ∙ (known.open_stream-number.ensures.plain.added _ known.in_ok-number.is)) known.bytes-place.ensures.place))) known.start_listening.ensures.io }
+
+pub system-impl-Table-load-returns-then-contains {𝓁} : system-impl-Table-load-returns-then-contains-goal {𝓁}
+system-impl-Table-load-returns-then-contains known = record { plain = tt; io = λ ledger _ _ _. (ledger, stays) }
+
+pub system-impl-Table-load-openat-answer-requires {𝓁} : system-impl-Table-load-openat-answer-requires-goal {𝓁}
+system-impl-Table-load-openat-answer-requires known =
+    record {
+      plain = record {
+        string_2 = subst (λ s. is_string s ≡ true)
+          (sym (known.deref.ensures.value ∙ known.push.ensures.value
+              ∙ ap (◌++ [ 0 ]) (equal_clones _ _ known.to_vec-name.ensures.value)))
+          (is_path known.args.path.now
+            (λ (i, x, at, is_zero). let is_it : x ≡ 0 = grind only (is_zero) in
+              cc only (known.contains.ensures.value.1 (i, x, at, rw is_it refl), known.if-contains.is))
+                  (omega (known.if-len-ge4096.is, known.len.ensures.value)));
+        may_pass = refl;
+      };
+      io = tt;
+    }
+
+pub system-impl-Table-load-openat-answer-always {𝓁} : system-impl-Table-load-openat-answer-always-goal {𝓁}
+system-impl-Table-load-openat-answer-always known =
+    own_steps λ _ it ledger _ _ _.
+    (_, once it (opens_settings
+    (rw (known.deref.ensures.value ∙ known.push.ensures.value
+    ∙ ap (◌++ [ 0 ]) (equal_clones _ _ known.to_vec-name.ensures.value)) at it.is_call.0)))
+
+pub system-impl-Table-load-returns-in_err-number {𝓁} : system-impl-Table-load-returns-in_err-number-goal {𝓁}
+system-impl-Table-load-returns-in_err-number known =
+    record { plain = tt; io = λ ledger _ _ _.
+        (_, once known.openat-answer.ensures.io.0
+        (opens_settings (rw (known.deref.ensures.value ∙ known.push.ensures.value
+        ∙ ap (◌++ [ 0 ]) (equal_clones _ _ known.to_vec-name.ensures.value)) at known.openat-answer.ensures.io.0.is_call.0))) }
+
+pub system-impl-Table-load-reading-init {𝓁} : system-impl-Table-load-reading-init-goal {𝓁}
+system-impl-Table-load-reading-init known =
+    let (it, gave) = known.openat-answer.ensures.io in
+    (known.add-number.ensures.added _ known.in_ok-number.is, λ ledger same empty listen. (false,
+      subst (λ after. Steps known.args.path.now listen known.io.old ledger known.openat-answer.io after)
+        (λ i. record ledger {
+          uses = (ap (opened it.call.result Settings) same
+              ∙ ap (λ r. opened r Settings (uses_of known.args.self.old)) (sym gave.0)
+            ∙ sym known.add-number.ensures.uses) i;
+          text = sym known.new-text.ensures.value i;
+          is_whole = false;
+        })
+        (once it (opens_settings
+            (rw (known.deref.ensures.value ∙ known.push.ensures.value
+            ∙ ap (◌++ [ 0 ]) (equal_clones _ _ known.to_vec-name.ensures.value)) at it.is_call.0)))))
+
+pub system-impl-Table-load-read-always {𝓁} : system-impl-Table-load-read-always-goal {𝓁}
+system-impl-Table-load-read-always known = own_steps λ _ it ledger same empty listen.
+    let (_, steps) = known.reading.invariant.1 ledger same empty listen in
+    (_, in_turn steps (once it.0
+        (reads_settings known.in_ok-number.field-0 _ it.0.is_call.0 known.reading.invariant.0)))
+
+pub system-impl-Table-load-returns-in_default {𝓁} : system-impl-Table-load-returns-in_default-goal {𝓁}
+system-impl-Table-load-returns-in_default known =
+    let it = known.read.ensures.io.0 in
+    record { plain = tt; io = λ ledger same empty listen.
+      let (_, steps) = known.reading.invariant.1 ledger same empty listen in
+      (_, in_turn steps (once it
+          (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0))) }
+
+pub system-impl-Table-load-reading-preserved {𝓁} : system-impl-Table-load-reading-preserved-goal {𝓁}
+system-impl-Table-load-reading-preserved known =
+    let (it, gave) = known.read.ensures.io in
+    let count : (n : ℕ) → known.checked.result ≡ Ok n → it.call.result ≡ pos n =
+      λ _ is. sym gave.0 ∙ rw is at known.checked.ensures.value in
+    (known.reading.invariant.0, λ ledger same empty listen.
+      let (_, steps) = known.reading.invariant.1 ledger same empty listen in
+      (is_end it.call.result, subst
+          (λ text. Steps known.args.path.now listen known.io.old ledger known.read.io (record ledger {
+          uses = uses_of known.borrow-add.new; text = text; is_whole = is_end it.call.result;
+        })) (sym (elim known.match-checked.branch [
+          | inl way ↦ way.text-is ∙ equal_appends way.extend_from_slice.ensures.value ∙ ap (known.reading.text ++◌)
+              (way.split_at.ensures.front
+                ∙ front_of way.in-Ok.field-0 known.borrow-read.new (get_or it.call.received 0 [])
+                (fills_read it.call _ (count _ way.in-Ok.is) it.is_call.1) gave.1.0.1
+                ∙ ap (λ r. take (elim r [ pos count ↦ count | _ ↦ 0 ]) (get_or it.call.received 0 []))
+                (sym (count _ way.in-Ok.is)))
+          | inr way ↦ way.text-is ∙ sym (append-nil _) ∙ ap (known.reading.text ++◌) (sym (nothing_read it.call
+              (ap is_success (sym gave.0) ∙ rw way.in-Err.is at known.checked.ensures.value)))
+        ])) (in_turn steps (once it
+            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0)))))
+
+pub system-impl-Table-load-close-always {𝓁} : system-impl-Table-load-close-always-goal {𝓁}
+system-impl-Table-load-close-always known =
+    let (it, gave) = known.read.ensures.io in
+    let is : it.call.result ≡ pos 0 =
+        sym gave.0 ∙ rw known.in-Ok.is at known.checked.ensures.value ∙ ap pos known.in_0.is in
+    let done : (ledger : Ledger) → ledger.uses ≡ uses_of known.args.self.old → ledger.text ≡ [] → (listen : Place)
+        → Steps known.args.path.now listen known.io.old ledger known.read.io
+          (record ledger { uses = uses_of known.borrow-add.new; text = known.reading.text;
+              is_whole = true }) = λ ledger same empty listen.
+      let (_, steps) = known.reading.invariant.1 ledger same empty listen in
+      subst (Steps known.args.path.now listen known.io.old ledger known.read.io)
+        (λ i. record ledger {
+          uses = uses_of known.borrow-add.new;
+          text = (ap (known.reading.text ++◌) (no_bytes it.call is) ∙ append-nil _) i;
+          is_whole = is_end (is i);
+        }) (in_turn steps (once it
+            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0))) in
+    own_steps λ _ last ledger same empty listen. (_, in_turn (done ledger same empty listen) (last.1 _ refl _ listen))
+
+pub system-impl-Table-load-returns {𝓁} : system-impl-Table-load-returns-goal {𝓁}
+system-impl-Table-load-returns known =
+    let (it, gave) = known.read.ensures.io in
+    let is : it.call.result ≡ pos 0 =
+        sym gave.0 ∙ rw known.in-Ok.is at known.checked.ensures.value ∙ ap pos known.in_0.is in
+    let done : (ledger : Ledger) → ledger.uses ≡ uses_of known.args.self.old → ledger.text ≡ [] → (listen : Place)
+        → Steps known.args.path.now listen known.io.old ledger known.read.io
+          (record ledger { uses = uses_of known.borrow-add.new; text = known.reading.text;
+              is_whole = true }) = λ ledger same empty listen.
+      let (_, steps) = known.reading.invariant.1 ledger same empty listen in
+      subst (Steps known.args.path.now listen known.io.old ledger known.read.io)
+        (λ i. record ledger {
+          uses = uses_of known.borrow-add.new;
+          text = (ap (known.reading.text ++◌) (no_bytes it.call is) ∙ append-nil _) i;
+          is_whole = is_end (is i);
+        }) (in_turn steps (once it
+            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0))) in
+    record { plain = tt; io = λ ledger same empty listen. in_turn (done ledger same empty listen)
+        (known.close.ensures.io _ refl _ listen) }
+
+pub serve-subscribe-signals-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-subscribe-signals-always-goal {𝓁}
+serve-subscribe-signals-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      inl (_, in_turn begun ((it (uses_of known.args.table)).1 _ refl path listen))
+
+pub serve-open_desk-desk-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-open_desk-desk-always-goal {𝓁}
+serve-open_desk-desk-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      inl (_, in_turn b1 (it.1 _ refl path))
+
+pub serve-open_door-door-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-open_door-door-always-goal {𝓁}
+serve-open_door-door-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      inl (_, in_turn b2 (it.1 _ refl path))
+
+pub serve-most_files-files-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-most_files-files-always-goal {𝓁}
+serve-most_files-files-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      inl (_, in_turn b3 (it _ path listen))
+
+pub serve-start-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-start-always-goal {𝓁}
+serve-start-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      inl (_, in_turn b4 (it _ path listen))
+
+pub serve-few_files-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-few_files-always-goal {𝓁}
+serve-few_files-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      inl (_, in_turn b5 (it _ path listen))
+
+pub serve-no_validation-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-no_validation-always-goal {𝓁}
+serve-no_validation-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      inl (_, in_turn b6 (it _ path listen))
+
+pub serve-open_poll-poll-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-open_poll-poll-always-goal {𝓁}
+serve-open_poll-poll-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      inl (_, in_turn b7 (it.1 _ refl path listen))
+
+pub serve-watch-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-watch-always-goal {𝓁}
+serve-watch-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      inl (_, in_turn b8 (it _ path listen))
+
+pub serve-watch-2-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-watch-2-always-goal {𝓁}
+serve-watch-2-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
+      inl (_, in_turn b9 (it _ path listen))
+
+pub serve-watch-3-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-watch-3-always-goal {𝓁}
+serve-watch-3-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
+      let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
+      inl (_, in_turn b10 (it _ path listen))
+
+pub serve-time-now-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-time-now-always-goal {𝓁}
+serve-time-now-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
+      let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
+      let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
+      elim it [ inl it ↦ inl (_, in_turn b11 (it _ path listen)) | inr (_, it) ↦ inl
+          (_, in_turn b11 (it _ path listen)) ]
+
+pub serve-day-calendar-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-day-calendar-always-goal {𝓁}
+serve-day-calendar-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
+      let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
+      let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
+      let b12 = in_turn b11 ((rw known.in_ok-now.is at known.time-now.ensures.io) _ path listen) in
+      elim it [ inl it ↦ inl (_, in_turn b12 (it _ path listen)) | inr (_, it) ↦ inl
+          (_, in_turn b12 (it _ path listen)) ]
+
+pub serve-run-always {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-run-always-goal {𝓁}
+serve-run-always generics known = own_steps λ _ it. λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
+      let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
+      let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
+      let b12 = in_turn b11 ((rw known.in_ok-now.is at known.time-now.ensures.io) _ path listen) in
+      let b13 = in_turn b12 ((rw known.in_ok-calendar.is at known.day-calendar.ensures.io) _ path listen) in
+      inr (it path known.args.config
+          (subst (λ hub. Told generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config hub known.day-calendar.io) (sym known.new-3.ensures.value)
+        (told_first known.new-2.result known.in_ok-now.field-0 known.in_ok-calendar.field-0 _ b13 (λ i. record {
+          uses = uses_of (known.new-2.ensures.holds.0 i); text = text; is_whole = true;
+              now = some (known.new-2.ensures.holds.1 i);
+          calendar = some (known.new-2.ensures.holds.2 i); left = map as_came (known.new-2.ensures.empty.0 i);
+          owed = known.new-2.ensures.empty.1 i; unsent = known.new-2.ensures.empty.2 i;
+          unsaid = known.new-2.ensures.empty.3 i; heard = none;
+        }) refl refl from_file
+        known.requires.plain.settings known.requires.plain.size
+            (ap (state generics.W.Value) known.new-2.ensures.holds.3)
+        (subst (λ r. IsNew known.args.config.allow r (state generics.W.Value known.new-server.result))
+            (ap (λ s. s.reach) known.new-questions.ensures.value.0) known.new-server.ensures.new)
+        known.new-server.ensures.within)))
+
+pub serve-returns {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-returns-goal {𝓁}
+serve-returns generics known = record { plain = tt; io = λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      elim known.after-try-signals-2.branch [
+        | inl way ↦
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, in_turn begun (((rw way.in_err-signals.is at known.subscribe-signals.ensures.io) (uses_of known.args.table)).1 _ refl path listen)))
+        | inr (inl way) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b2))
+        | inr (inr (inl way)) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b3))
+        | inr (inr (inr (inl way))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b4))
+        | inr (inr (inr (inr (inl way)))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b4))
+        | inr (inr (inr (inr (inr (inl way))))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
+          let b6 = in_turn b5 (perhaps
+              (elim way.if-files.branch
+              [ inl way6 ↦ inl (_, way6.few_files.ensures.io,
+              way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+          let b7 = in_turn b6 (perhaps
+              (elim way.if-not-any.branch
+              [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+              way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b8))
+        | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
+          let b6 = in_turn b5 (perhaps
+              (elim way.if-files.branch
+              [ inl way6 ↦ inl (_, way6.few_files.ensures.io,
+              way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+          let b7 = in_turn b6 (perhaps
+              (elim way.if-not-any.branch
+              [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+              way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b9))
+        | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
+          let b6 = in_turn b5 (perhaps
+              (elim way.if-files.branch
+              [ inl way6 ↦ inl (_, way6.few_files.ensures.io,
+              way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+          let b7 = in_turn b6 (perhaps
+              (elim way.if-not-any.branch
+              [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+              way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
+          let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b10))
+        | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
+          let b6 = in_turn b5 (perhaps
+              (elim way.if-files.branch
+              [ inl way6 ↦ inl (_, way6.few_files.ensures.io,
+              way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+          let b7 = in_turn b6 (perhaps
+              (elim way.if-not-any.branch
+              [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+              way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
+          let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
+          let b11 = in_turn b10 (way.watch-3.ensures.io _ path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, b11))
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
+          let b6 = in_turn b5 (perhaps
+              (elim way.if-files.branch
+              [ inl way6 ↦ inl (_, way6.few_files.ensures.io,
+              way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+          let b7 = in_turn b6 (perhaps
+              (elim way.if-not-any.branch
+              [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+              way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
+          let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
+          let b11 = in_turn b10 (way.watch-3.ensures.io _ path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, in_turn b11 ((rw way.in_err-now.is at way.time-now.ensures.io) _ path listen)))
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦
+          let b1 = in_turn begun ((rw way.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+          let b2 = in_turn b1 (way.open_desk-desk.ensures.io _ refl path) in
+          let b3 = in_turn b2 (way.open_door-door.ensures.io _ refl path) in
+          let b4 = in_turn b3 (way.most_files-files.ensures.io _ path listen) in
+          let b5 = in_turn b4 (way.start.ensures.io _ path listen) in
+          let b6 = in_turn b5 (perhaps
+              (elim way.if-files.branch
+              [ inl way6 ↦ inl (_, way6.few_files.ensures.io,
+              way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+          let b7 = in_turn b6 (perhaps
+              (elim way.if-not-any.branch
+              [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+              way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+          let b8 = in_turn b7 (way.open_poll-poll.ensures.io _ refl path listen) in
+          let b9 = in_turn b8 (way.watch.ensures.io _ path listen) in
+          let b10 = in_turn b9 (way.watch-2.ensures.io _ path listen) in
+          let b11 = in_turn b10 (way.watch-3.ensures.io _ path listen) in
+          let b12 = in_turn b11 ((rw way.in_ok-now.is at way.time-now.ensures.io) _ path listen) in
+          subst (GoesOn generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config) (sym way.io-is) (inl (_, in_turn b12 ((rw way.in_err-calendar.is at way.day-calendar.ensures.io) _ path listen)))
+      ] }
+
+pub serve-returns-2 {𝓁} :
+    ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄
+    → ⦃the-cache-Cache-read : cache-Cache-read-Hidden {𝓁}⦄
+    → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
+    → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
+    → serve-returns-2-goal {𝓁}
+serve-returns-2 generics known = record { plain = tt; io = λ path (text, from_file, begun).
+      let listen = known.args.config.listen in
+      let b1 = in_turn begun ((rw known.in_ok-signals.is at known.subscribe-signals.ensures.io) _ path listen) in
+      let b2 = in_turn b1 (known.open_desk-desk.ensures.io _ refl path) in
+      let b3 = in_turn b2 (known.open_door-door.ensures.io _ refl path) in
+      let b4 = in_turn b3 (known.most_files-files.ensures.io _ path listen) in
+      let b5 = in_turn b4 (known.start.ensures.io _ path listen) in
+      let b6 = in_turn b5 (perhaps
+          (elim known.if-files.branch
+          [ inl way6 ↦ inl (_, way6.few_files.ensures.io, way6.io-is) | inr way6 ↦ inr way6.io-is ]) _ path listen) in
+      let b7 = in_turn b6 (perhaps
+          (elim known.if-not-any.branch
+          [ inl way7 ↦ inl (_, way7.no_validation.ensures.io,
+          way7.io-is) | inr way7 ↦ inr way7.io-is ]) _ path listen) in
+      let b8 = in_turn b7 (known.open_poll-poll.ensures.io _ refl path listen) in
+      let b9 = in_turn b8 (known.watch.ensures.io _ path listen) in
+      let b10 = in_turn b9 (known.watch-2.ensures.io _ path listen) in
+      let b11 = in_turn b10 (known.watch-3.ensures.io _ path listen) in
+      let b12 = in_turn b11 ((rw known.in_ok-now.is at known.time-now.ensures.io) _ path listen) in
+      let b13 = in_turn b12 ((rw known.in_ok-calendar.is at known.day-calendar.ensures.io) _ path listen) in
+      goes_on (known.run.ensures.io path known.args.config
+          (subst (λ hub. Told generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size path known.args.config hub known.day-calendar.io) (sym known.new-3.ensures.value)
+        (told_first known.new-2.result known.in_ok-now.field-0 known.in_ok-calendar.field-0 _ b13 (λ i. record {
+          uses = uses_of (known.new-2.ensures.holds.0 i); text = text; is_whole = true;
+              now = some (known.new-2.ensures.holds.1 i);
+          calendar = some (known.new-2.ensures.holds.2 i); left = map as_came (known.new-2.ensures.empty.0 i);
+          owed = known.new-2.ensures.empty.1 i; unsent = known.new-2.ensures.empty.2 i;
+          unsaid = known.new-2.ensures.empty.3 i; heard = none;
+        }) refl refl from_file
+        known.requires.plain.settings known.requires.plain.size
+            (ap (state generics.W.Value) known.new-2.ensures.holds.3)
+        (subst (λ r. IsNew known.args.config.allow r (state generics.W.Value known.new-server.result))
+            (ap (λ s. s.reach) known.new-questions.ensures.value.0) known.new-server.ensures.new)
+        known.new-server.ensures.within))) }
+
+pub start-serve-requires {𝓁 ≥ 1} : start-serve-requires-goal {𝓁}
+start-serve-requires known =
+    record { plain = record { settings = refl; size = refl; moments = λ _. tt }; io = tt }
+
+pub start-serve-always {𝓁 ≥ 1} : start-serve-always-goal {𝓁}
+start-serve-always known = own_steps λ _ it path ready. claimed known.keeps_promises.ensures.value (it path ready)
+
+pub start-returns {𝓁 ≥ 1} : start-returns-goal {𝓁}
+start-returns known =
+    record { plain = tt; io = λ path ready. claimed known.keeps_promises.ensures.value
+        (known.serve.ensures.io path ready) }
+
+pub main-usage-always {𝓁 ≥ 1} : main-usage-always-goal {𝓁}
+main-usage-always known = own_steps λ _ it. from_nothing it
+
+pub main-load-always {𝓁 ≥ 1} : main-load-always-goal {𝓁}
+main-load-always known =
+    let program = known.in-Some.field-0.now in
+    let path = known.in-Some-2.field-0.now in
+    let is_named : path ≡ path_in known.args-arguments.result =
+      sym (ap path_in ((rw known.in-Some.is at known.next_bytes.ensures.value)
+        ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
+    let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
+    own_steps λ _ it. subst (λ p. Claim p _) named
+        (nothing_yet (λ listen. it at_first (sym known.new-table.ensures.value) refl listen))
+
+pub main-failure-always {𝓁 ≥ 1} : main-failure-always-goal {𝓁}
+main-failure-always known =
+    let program = known.in-Some.field-0.now in
+    let path = known.in-Some-2.field-0.now in
+    let is_named : path ≡ path_in known.args-arguments.result =
+      sym (ap path_in ((rw known.in-Some.is at known.next_bytes.ensures.value)
+        ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
+    let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
+    let failed = nothing_yet {path = path}
+        (λ listen. (rw known.in-Err.is at known.load.ensures.io) at_first
+        (sym known.new-table.ensures.value) refl listen) in
+    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it failed)
+
+pub main-mistake-always {𝓁 ≥ 1} : main-mistake-always-goal {𝓁}
+main-mistake-always known =
+    let program = known.in-Some.field-0.now in
+    let path = known.in-Some-2.field-0.now in
+    let is_named : path ≡ path_in known.args-arguments.result =
+      sym (ap path_in ((rw known.in-Some.is at known.next_bytes.ensures.value)
+        ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
+    let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
+    let loaded : (listen : Place) → Starting path listen known.load.io (record at_first {
+          uses = uses_of known.borrow-load.new; text = known.in-Ok.field-0; is_whole = true;
+        }) = λ listen. (rw known.in-Ok.is at known.load.ensures.io) at_first
+            (sym known.new-table.ensures.value) refl listen in
+    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it (nothing_yet (λ listen. (_, loaded listen))))
+
+pub main-start-always {𝓁 ≥ 1} : main-start-always-goal {𝓁}
+main-start-always known =
+    let program = known.in-Some.field-0.now in
+    let path = known.in-Some-2.field-0.now in
+    let is_named : path ≡ path_in known.args-arguments.result =
+      sym (ap path_in ((rw known.in-Some.is at known.next_bytes.ensures.value)
+        ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
+    let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
+    let loaded : (listen : Place) → Starting path listen known.load.io (record at_first {
+          uses = uses_of known.borrow-load.new; text = known.in-Ok.field-0; is_whole = true;
+        }) = λ listen. (rw known.in-Ok.is at known.load.ensures.io) at_first
+            (sym known.new-table.ensures.value) refl listen in
+    let ready : IsReady path known.in-Ok-read.field-0 known.borrow-load.new known.load.io = (known.in-Ok.field-0,
+      subst (λ text. IsReadFrom text known.in-Ok-read.field-0) known.deref.ensures.value
+          (known.read.ensures.value _ known.in-Ok-read.is), loaded _) in
+    own_steps λ _ it. subst (λ p. Claim p _) named (it path ready)
+
+pub main-stop-always {𝓁 ≥ 1} : main-stop-always-goal {𝓁}
+main-stop-always known =
+    let program = known.in-Some.field-0.now in
+    let path = known.in-Some-2.field-0.now in
+    let is_named : path ≡ path_in known.args-arguments.result =
+      sym (ap path_in ((rw known.in-Some.is at known.next_bytes.ensures.value)
+        ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
+    let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
+    let loaded : (listen : Place) → Starting path listen known.load.io (record at_first {
+          uses = uses_of known.borrow-load.new; text = known.in-Ok.field-0; is_whole = true;
+        }) = λ listen. (rw known.in-Ok.is at known.load.ensures.io) at_first
+            (sym known.new-table.ensures.value) refl listen in
+    let ready : IsReady path known.in-Ok-read.field-0 known.borrow-load.new known.load.io = (known.in-Ok.field-0,
+      subst (λ text. IsReadFrom text known.in-Ok-read.field-0) known.deref.ensures.value
+          (known.read.ensures.value _ known.in-Ok-read.is), loaded _) in
+    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it (known.start.ensures.io path ready))
+
+pub main-failure-in-Err-always {𝓁 ≥ 1} : main-failure-in-Err-always-goal {𝓁}
+main-failure-in-Err-always known =
+    let program = known.in-Some.field-0.now in
+    let path = known.in-Some-2.field-0.now in
+    let is_named : path ≡ path_in known.args-arguments.result =
+      sym (ap path_in ((rw known.in-Some.is at known.next_bytes.ensures.value)
+        ∙ ap (program ∷◌) (rw known.in-Some-2.is at known.next_bytes-2.ensures.value))) in
+    let named = is_named ∙ ap path_in known.args-arguments.ensures.value in
+    let loaded : (listen : Place) → Starting path listen known.load.io (record at_first {
+          uses = uses_of known.borrow-load.new; text = known.in-Ok.field-0; is_whole = true;
+        }) = λ listen. (rw known.in-Ok.is at known.load.ensures.io) at_first
+            (sym known.new-table.ensures.value) refl listen in
+    let ready : IsReady path known.in-Ok-read.field-0 known.borrow-load.new known.load.io = (known.in-Ok.field-0,
+      subst (λ text. IsReadFrom text known.in-Ok-read.field-0) known.deref.ensures.value
+          (known.read.ensures.value _ known.in-Ok-read.is), loaded _) in
+    own_steps λ _ it. subst (λ p. Claim p _) named (claim_and it (known.start.ensures.io path ready))

@@ -1,0 +1,147 @@
+-- The other functions of `src/system.rt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Others ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use min, ℕ
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.resolver.crate.needs use
+    system-receive-recvfrom-always-goal, system-receive-returns-goal, system-receive-returns-in_err-count-goal,
+    system-roll-getrandom-always-goal, system-roll-loop-bytes-init-goal, system-roll-loop-bytes-preserved-goal,
+    system-roll-returns-in_8-goal, system-roll-returns-in_default-goal, system-subscribe-new-always-goal,
+    system-subscribe-returns-goal
+from Rattle.resolver.crate.proofs.Filling use fills, front_of, second, third, whole
+from Rattle.resolver.crate.proofs.Stepping use both, nothing, quietly, still, still_then, turns
+from Rattle.resolver.specs use
+    Exchange, Fails, Leaves, Receives, Turning, Uses, closes, filled, is_success, place_in, put
+from Rattle.std.specs.System.Linux use Appends, request
+from Rattle.std.specs.System.Signals use
+    BacksOut, IsSubscribing, OpensAndAsks, has_asked, has_backed_out, has_opened, not_blocked, not_opened, too_late
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from RattleGenerated.Prelude use Err, Ok
+from Rattle.std.types use signal-Signal as Signal
+from RattleDenotation.Platform use SystemRequest
+from RattleIntegers.Integer use negsuc, pos, positive_part, ℤ
+from RattleStatements.Proofs.OwnCalls use own_steps
+from native.List use get_or, replicate, take
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {signals : List Signal} {first : List Exchange} where
+  both_asked : {file : ℕ} {now : List Exchange} {blocked : _} → OpensAndAsks signals first file now blocked
+      → Leaves first now
+  both_asked (_, one, other) = both (quietly one.0 refl) (quietly other.0 refl)
+
+  backed_out : {now : List Exchange} {error : ℕ} → BacksOut signals first now error → (uses : Uses)
+      → Turning uses first now
+  backed_out (file, _, asked, it) uses =
+      (_, still_then (both_asked asked) (turns {uses = uses} (put file none) it λ _ _ _. closes file it.is_call.0))
+
+  subscribing : {now : List Exchange} → IsSubscribing signals first now → (uses : Uses) → Turning uses first now
+  subscribing (has_opened it) uses = (uses, still (quietly it refl))
+  subscribing (has_asked _ _ asked) uses = (uses, still (both_asked asked))
+  subscribing (has_backed_out _ out) uses = backed_out out uses
+
+pub system-subscribe-new-always {𝓁} : system-subscribe-new-always-goal {𝓁}
+system-subscribe-new-always known = own_steps λ _ it. subscribing it
+
+pub system-subscribe-returns {𝓁} : system-subscribe-returns-goal {𝓁}
+system-subscribe-returns known = record { plain = tt; io = elim known.match-new.branch [
+    | inl way ↦ subst (λ r. elim r
+        [ Ok _ ↦ Leaves known.io.old known.new.io | Err _ ↦ (uses : Uses) → Turning uses known.io.old known.new.io ])
+        (sym way.value-is) (let n =
+            rw way.in-Ok.is at known.new.ensures.io in both_asked {signals = [ Signal.Terminate ]} n)
+    | inr way ↦ subst (λ r. elim r
+        [ Ok _ ↦ Leaves known.io.old known.new.io | Err _ ↦ (uses : Uses) → Turning uses known.io.old known.new.io ])
+        (sym way.value-is) (let n = rw way.in-Err.is at known.new.ensures.io in elim n [
+          | too_late same _ ↦ λ uses. (uses, still (subst (Leaves known.io.old) (sym same) nothing))
+          | not_opened it ↦ λ uses. (uses, still (quietly it.0 refl))
+          | not_blocked out ↦ backed_out {signals = [ Signal.Terminate ]} out
+        ])
+  ] }
+
+pub system-roll-loop-bytes-init {𝓁} : system-roll-loop-bytes-init-goal {𝓁}
+system-roll-loop-bytes-init known = nothing
+
+pub system-roll-getrandom-always {𝓁} : system-roll-getrandom-always-goal {𝓁}
+system-roll-getrandom-always known = own_steps λ _ it. both known.loop-bytes.invariant (quietly it refl)
+
+pub system-roll-returns-in_default {𝓁} : system-roll-returns-in_default-goal {𝓁}
+system-roll-returns-in_default known =
+    record { plain = tt; io = both known.loop-bytes.invariant (quietly known.getrandom.ensures.io.0 refl) }
+
+pub system-roll-loop-bytes-preserved {𝓁} : system-roll-loop-bytes-preserved-goal {𝓁}
+system-roll-loop-bytes-preserved known = both known.loop-bytes.invariant (quietly known.getrandom.ensures.io.0 refl)
+
+pub system-roll-returns-in_8 {𝓁} : system-roll-returns-in_8-goal {𝓁}
+unfolding replicate
+system-roll-returns-in_8 known =
+    let (it, gave) = known.getrandom.ensures.io in
+    record {
+      plain = tt;
+      io = record {
+        middle = known.loop-bytes.io; before = known.loop-bytes.invariant; call = it.call; is_next = it.is_next;
+        rolls = (it.is_call.0, sym gave.0 ∙ rw known.in-Ok.is at known.checked.ensures.value ∙ ap pos known.in_8.is,
+          known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian (whole _ _ _ gave.1.0.1 gave.1.1.0));
+      };
+    }
+
+abbrev asking : (number : ℕ) → SystemRequest
+asking number = request "recvfrom" [ number, 65535, 0, 1 ] [ [ 128, 0, 0, 0 ] ]
+
+counted : (result : ℤ) → ((n : ℕ) × (result ≡ pos n)) ⊎ (is_success result ≡ false)
+counted (pos n) = inl (n, refl)
+counted (negsuc _) = inr refl
+
+-- Whatever the program does with it afterwards.
+received_or_not : (number : ℕ) {first now : List Exchange} (it : Appends (asking number) first now)
+    → Fails number first now ⊎ ((from : _) × (packet : _) × Receives number from packet first now)
+received_or_not number it = elim (counted it.call.result) [
+    | inl (n, is) ↦ inr (_, _, record {
+        call = it.call; is_call = it.is_call.0; is_next = it.is_next; count = n; is_count = is; from_is = refl;
+            packet_is = refl;
+      })
+    | inr is ↦ inl (record { call = it.call; is_call = it.is_call.0; is_next = it.is_next; is_failure = is })
+  ]
+
+pub system-receive-recvfrom-always {𝓁} : system-receive-recvfrom-always-goal {𝓁}
+system-receive-recvfrom-always known = own_steps λ now it. received_or_not known.args.number
+    (subst (λ n. Appends (request "recvfrom" [ known.args.number, n, 0, 1 ]
+        [ [ 128, 0, 0, 0 ] ]) known.io.old now) known.ranges.buffer-length it)
+
+pub system-receive-returns-in_err-count {𝓁} : system-receive-returns-in_err-count-goal {𝓁}
+system-receive-returns-in_err-count known =
+    let (it, gave) = known.recvfrom.ensures.io in
+    record { plain = tt; io = record {
+      call = it.call; is_call = it.is_call.0
+          ∙ ap (λ n. request "recvfrom" [ known.args.number, n, 0, 1 ]
+          [ [ 128, 0, 0, 0 ] ]) known.ranges.buffer-length; is_next = it.is_next;
+      is_failure = ap is_success (sym gave.0) ∙ rw known.in_err-count.is at known.checked-count.ensures.value;
+    } }
+
+pub system-receive-returns {𝓁} : system-receive-returns-goal {𝓁}
+system-receive-returns known =
+    let (it, gave) = known.recvfrom.ensures.io in
+    let result : it.call.result ≡ pos known.in_ok-count.field-0 =
+        (sym gave.0 ∙ rw known.in_ok-count.is at known.checked-count.ensures.value) in
+    record {
+      plain = tt;
+      io = record {
+        call = it.call; is_call = it.is_call.0
+            ∙ ap (λ n. request "recvfrom" [ known.args.number, n, 0, 1 ]
+            [ [ 128, 0, 0, 0 ] ]) known.ranges.buffer-length; is_next = it.is_next; count = known.in_ok-count.field-0;
+            is_count = result;
+        from_is = known.address-from.ensures.value
+            ∙ λ i. place_in ((known.min.ensures.value ∙ ap (λ n. min n 128) (known.from_le_bytes.ensures.value.0
+            ∙ ap of_little_endian (whole _ _ _ gave.1.1.1.1.1.0.1 gave.1.1.1.1.1.1.0
+              ∙ ap (filled [ 128, 0, 0, 0 ]) (third it.call.received)))) i)
+              ((whole _ _ _ gave.1.1.1.0.1 gave.1.1.1.1.0 ∙ ap (filled (replicate 128 0)) (second it.call.received)) i);
+        packet_is = equal_clones _ _ known.to_vec.ensures.value ∙ known.split_at.ensures.front
+          ∙ front_of known.in_ok-count.field-0 known.borrow-recvfrom.new _
+              (fills it.call _ result (ap (λ r. r.name) it.is_call.0) it.is_call.1) gave.1.0.1 
+          ∙ ap (λ r. take (positive_part r) (get_or it.call.received 0 [])) (sym result);
+      };
+    }

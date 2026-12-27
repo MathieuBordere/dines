@@ -6,7 +6,7 @@ The aim is a machine-checked proof that the program keeps its main rules. For ex
 
 The language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
 
-**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. The program is complete and serves clients. It passes all 304 frozen tests. Each part is proven, and so is a [theorem](docs/THEOREM.md) that joins them, up to the loop around the sockets. See [what isn't proven](#what-isnt-proven).
+**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. The program is complete and serves clients. It passes all 304 frozen tests. Each part is proven, and so are two [theorems](docs/THEOREM.md) that join them, down to the system calls for UDP. What goes over TCP is only tested in the loop around the sockets. See [what isn't proven](#what-isnt-proven).
 
 ## Rules
 
@@ -16,16 +16,22 @@ The language is [Rattle](https://github.com/anthropics/rattle), which looks like
 
 ## What isn't proven
 
-What the [theorem](docs/THEOREM.md) says is proven, without axioms, for any series of events. This is the whole list of what it leaves out or assumes. Tests can find mistakes there, but never show that there are none.
+What the two [theorems](docs/THEOREM.md) say is proven, without axioms: one about the server for any series of events, and one that ties its events and replies to the system calls of the program. This is the whole list of what they leave out or assume. Tests can find mistakes there, but never show that there are none.
 
-**The loop around the sockets.** These about 1,000 lines in [`resolver/resolver`](resolver/resolver/src) are only tested, by the frozen tests and `resolvertest`. A mistake there could send a reply to the wrong client, whatever the theorem says. A second theorem is planned. Not proven is that the loop:
+**What goes over TCP.** For UDP it is proven that each packet reaches the server as it came, that its replies go out once, whole and to the right client, and that queries go only where they should. For TCP only this is proven: which servers the program connects to, and that it never panics. Not proven, and only tested by the frozen tests and `resolvertest`, is that the loop in [`resolver/resolver`](resolver/resolver/src):
 
-- passes on each packet as it came, with its true sender and the time of the clocks
-- sends what `serve` returns, unchanged and to where that says
-- gives each query a socket of its own, a random port and a new random number for its ID (N3)
-- calls `next` in time, on which the 13 seconds for a reply depend (R8). It is proven that `next` runs out of work, as long as the clock stands still, and that `next_timer` gives the right time for the next call.
-- writes each warning to the log (O2, O3)
-- starts and stops cleanly, and never panics, which would end the program
+- passes on the bytes of a connection as they came, to the right client or query
+- writes each reply to the connection that the question came from, whole and once. A mistake there could give a reply to the wrong client over TCP.
+- only tells the server about connections that there are. Data that a server sent over TCP ends up in the cache, so a mistake would also reach clients over UDP. In signed zones the signatures would show it.
+
+**What the program does with its time.** It is proven that it only waits when the server has nothing left to do, at most a second, and never past the time when the next question needs a reply. Not proven is:
+
+- that it gets on: a system call that hangs, or work that never ends, would stop it. So the 13 seconds for a reply hold whenever the program waits, and not as a promise that it comes.
+- that it tries each query. It could report one as failed that it never sent.
+- that it closes the sockets that it no longer needs, and sets their options right
+- that it starts with a right configuration, and ends after SIGTERM
+
+These are tested too, by the same tests.
 
 **What the proofs assume.** If one of these is wrong, so may be all the rest:
 
@@ -37,7 +43,7 @@ What the [theorem](docs/THEOREM.md) says is proven, without axioms, for any seri
 | Trust anchors, names and other text of the configuration mean what we read | Only the type and class of an anchor is proven. Rattle's library promises little about text. | `configtest`, and the frozen tests |
 | The clocks are right | The program has no others | No. The frozen tests only cover jumps of the calendar. |
 | Rattle: its checker, compiler, library, and models of Linux and the processor, with the holes in its `docs/THREAT_MODEL.md` | It can't prove itself | The frozen tests run the real program |
-| Linux and the hardware do what those models say | | The same |
+| Linux and the hardware do what those models say. That includes that a packet comes from the address that Linux names, and that `sendto` sends it. | | The same |
 
 **What the theorem doesn't say.** The code should do this, but the proofs allow it not to:
 
@@ -51,7 +57,7 @@ What the [theorem](docs/THEOREM.md) says is proven, without axioms, for any seri
 | All parts of an answer from the cache are valid at the same moment (C6) | The same | No |
 | A question has one budget. The theorem says that it is at most 60 signatures. That it never grows is proven for each step, and that each check costs one in `Checker`. That there is no way around it, and the 300 hashes, can be read in the code. | The state that the theorem sees has only the 60 checks | Frozen tests, such as KeyTrap, and `dnssectest` |
 | A reply that fits is sent whole. TC, or SERVFAIL over TCP, is always allowed. | Would make the contract much longer | Frozen tests, `resolvertest` |
-| Each connection gets its turn, so a question over TCP may wait before its 13 seconds start | Depends on the loop | `resolvertest` |
+| Each connection gets its turn, so a question over TCP may wait before its 13 seconds start | Belongs to TCP, see above | `resolvertest` |
 | The first check of the root keys begins soon, and the root itself sent the keys that a warning is about. It is proven that the cache of the server holds them as failed then. | Depends on the loop, and on servers | Frozen tests |
 | Data ends with the signatures of its zone's keys. It does end with its own. | No RFC asks for it | No |
 | Signatures that a client gets are valid | They are passed on, and the client checks them itself | No |

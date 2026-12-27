@@ -1,12 +1,12 @@
 # Design: the theorem about `main`
 
-The second theorem of [THEOREM.md](../../docs/THEOREM.md), first stage (T6): the loop around the sockets, about 1,000 lines that are only tested. **Not approved, and not started.** Only a trial is proven.
+The second theorem of [THEOREM.md](../../docs/THEOREM.md), first stage (T6): the loop around the sockets. The owner approved it on 26 December 2026, with the choices M1 to M6 below. **It is proven**, without open goals or axioms.
 
 The first theorem says what a run of `Server` does, whatever happens. This one ties that run to the outside: **after each system call of the program, there is a run of `Server` whose events and actions are the calls so far.** So the seven points hold for what really came in and went out.
 
 ## What it says
 
-After each system call that returned, either the program is still starting and sent nothing, or there is a run for which all of this holds:
+After each system call that returned, either the program is still starting and sent nothing but lines of the log, or there is a run for which all of this holds:
 
 1. **Settings.** They are what `config::read` made of the bytes of the file that the first argument names. The listening sockets are bound to its `listen` address.
 2. **Questions over UDP.** The packets that the run got are exactly those that `recvfrom` gave on the listening socket: same bytes, same sender, same order. None is lost, changed or made up. At most 1,024 still wait for their turn.
@@ -31,7 +31,9 @@ And it never panics.
 - That the socket of each finished query is closed, or that sockets have the right options.
 - At which moment a signature was valid: only that it was at some moment. Only the first theorem says which. The settings of the proof are fixed before the clocks are read.
 - What the other lines in the log say, or that somebody reads them.
-- That the program starts, or ends after SIGTERM.
+- That the program starts, or ends after SIGTERM. While it starts, the claim doesn't yet say that the address it listens on is the one in the file.
+- When a query counts as failed after it was sent. The run may hear that at any time.
+- Which descriptors get closed: `close` is always allowed, and the claim then forgets the use of that number. Descriptors from 4,096 on are refused, and the one for signals isn't followed, because the program only gives it to `epoll`.
 - Rattle's own calls for memory. They aren't in its list of calls.
 
 ## The trial
@@ -44,27 +46,33 @@ A program of 140 lines around the real `Server`: it reads the configuration, get
 - It took 500 lines of specifications and proofs.
 - The first theorem reaches `main` through a function that does nothing, and whose contract is that theorem.
 
-## What has to change in the code
+## What changed in the code
 
 | Change | Why |
 |---|---|
 | `resolver` makes the system calls for sockets, files and clocks itself, through the wrappers in `std::os::linux` | The library's own types promise nothing about their calls |
 | Queries over UDP name their address in `sendto`. The socket stays connected to the same one. | Then the call itself shows where the query goes. Tried: Linux still keeps strangers out, and still reports a closed port. |
-| Epoll gets the socket before the query is sent | Now a query can go out and then count as failed, if epoll refuses |
-| `perform` handles the events that follow from failed queries in their order | Now it takes the last one first, so replies and warnings can go out in another order than in the run |
+| Epoll gets the socket before the query is sent | Otherwise a query can go out and then count as failed, if epoll refuses |
+| `perform` handles the events that follow from failed queries in their order | If it took the last one first, replies and warnings could go out in another order than in the run |
 | The program compares the sender of a server's packet, address and port, with what it asked | Linux does that already, but Rattle's model doesn't say so |
 | A new socket with the number of one that is still open is refused, and not closed, because that would close the other one | Linux never does that, but Rattle's model doesn't say so. Checking it saves an assumption. |
 | The time never goes back: the later of the last two readings counts | The same, for the monotonic clock |
-| Before it waits, the program asks `next` once more | The 13 seconds are proven for the moment when `next` finds nothing. Now the loop still sweeps and writes after that. |
+| Before it waits, the program asks `next` once more | The 13 seconds are proven for the moment when `next` finds nothing, and the loop still sweeps and writes after that. |
 | Each line of the log is built first, and then written | So the claim can speak of whole lines |
 
-Nothing of this should be visible from outside. All frozen tests run again.
+Nothing of this is visible to the tests: all 304 frozen tests and `resolvertest` pass.
 
 ## How it is stated
 
-- For each sort of event and action, a function takes the list of calls and gives what they did, such as all packets that came in. The claim compares that with the same list for the run.
-- A socket is known by its number, from the call that opened it until `close`. A call that gives a number which is still open doesn't count.
-- Statement in `resolver/specs`, proofs in `resolver/proofs`. `serve` only gets the one new contract.
+The design was to compare lists: all packets that came in with all packets of the run. What is proven is one **story** instead, which says the same and more, because it also fixes the order:
+
+- [`Ledgers.antt`](specs/Ledgers.antt) lists the system calls that the program may make. A ledger holds what is known after some calls: the use of each descriptor, the clocks, the packets that the server didn't get yet, and what it wants to be sent or logged. For each call, `Allowed` says when it may happen and how it changes the ledger. For example, `sendto` on the listening socket is only allowed for the first reply in the ledger, and removes it.
+- [`Stories.antt`](specs/Stories.antt) puts the calls and the steps of the server in one order. A step is only allowed with what the ledger has: its first packet, its clocks, and a random number that was just taken. `epoll_wait` with a time above 0 is only allowed when nothing is left.
+- `Claim` is the theorem: after each call, there is a story of exactly the calls so far, and the first theorem holds for its run. Before the server is there, the calls are only those of the start.
+- [`Hubs.antt`](specs/Hubs.antt) isn't part of the claim. It says what the functions of `hub.rt` promise to each other.
+- [`Guarantee.antt`](proofs/Guarantee.antt) pins what the verdict about the executable says: this claim after each call, and no panics.
+
+In the code, [`hub.rt`](src/hub.rt) holds the server and the ledger, and makes nearly all calls that matter. The loop in `shell.rt` can only go through it, so it can order things badly, but can't break the claim.
 
 ## Choices
 
@@ -77,4 +85,4 @@ Nothing of this should be visible from outside. All frozen tests run again.
 
 ## Effort
 
-A guess: 3,500 to 6,000 lines of specifications and proofs, and 2 to 3 hours with the reviews. That is more than the 2,000 to 3,500 lines in THEOREM.md, because the first theorem took almost twice its guess.
+The guess was 3,500 to 6,000 lines of specifications and proofs, and 2 to 3 hours with the reviews. It took 4,750 lines, for 1,940 lines of code with contracts. PLAN.md has the measured time.

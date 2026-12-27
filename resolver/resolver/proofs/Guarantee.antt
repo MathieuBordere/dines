@@ -1,0 +1,28 @@
+-- What the verdict about the program says. This fails if `main` loses a clause or a mark.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Guarantee ⦃this_target : ThisTarget⦄ where
+
+from Rattle.resolver.contracts use main-guarantee
+from Rattle.resolver.specs use Claim, path_in
+from Rattle.std.specs.Lemmas.Claims use AlwaysOfCalls, always_of_calls
+from RattleDenotation.Platform use Event
+from RattleGuarantees.Guarantee use AfterEachCall
+from RattleLinuxInputs.Inputs use Inputs
+from RattleStatements.Io.Models use strings_are
+from std.Bool use false
+from std.List use List
+from std.Path use ap, refl, subst, ◌≡◌
+
+mod _ {𝓁 ≥ 1} (inputs : Inputs) where
+  never_panics : (main-guarantee {𝓁} inputs).may_panic ≡ false
+  never_panics = refl
+
+  is_promised : (main-guarantee {𝓁} inputs).always ≡ AlwaysOfCalls (Claim (path_in inputs.arguments))
+  is_promised = ap (λ arguments. AlwaysOfCalls (Claim (path_in arguments))) (strings_are inputs.arguments)
+
+  -- The claim holds after each system call of the whole program, whatever Linux answers.
+  holds_after_each_call : (events : List Event) → (main-guarantee {𝓁} inputs).always events
+      → AfterEachCall (Claim (path_in inputs.arguments)) events
+  holds_after_each_call events promised =
+      always_of_calls (Claim (path_in inputs.arguments)) events (subst (λ always. always events) is_promised promised)

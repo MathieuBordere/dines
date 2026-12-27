@@ -10,6 +10,8 @@ use lookup::{Moment, Origin, Query, Table};
 use std::net::{IpAddr, SocketAddr};
 use trust::World;
 
+ghost { from Rattle.serve.specs.Promises use Promise };
+
 const MOST_STREAMS: usize = 150;
 /// No connection gets a number from here on, so that no two are ever equal. That takes longer than anyone waits.
 const MOST_NUMBERS: u64 = 1 << 62;
@@ -87,6 +89,16 @@ impl<W: World> Server<W> {
         let out = Server { allow, desk: Desk::new(table), streams: Vec::new(), number: 0, turn: 0 };
         out.promise();
         out
+    }
+
+    /// Does nothing. It tells other crates what holds for every run of a server.
+    pub fn keeps_promises()
+        ensures {
+            (allow : _) (reach : _) (size : ℕ) (history : specs.History) (now : specs.State W)
+            → specs.Run W W-World.settings W-World.happens allow reach size history now
+            → Promise W W-World.settings W-World.happens allow reach size history now
+        }
+    {
     }
 
     /// Everything that ever happens to a server goes through here, so the theorem about whole runs is about this code.

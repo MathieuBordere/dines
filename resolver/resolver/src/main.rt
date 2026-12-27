@@ -1,22 +1,24 @@
-//! A validating DNS resolver. `docs/CONTRACT.md` says how to run it, and `serve/DESIGN.md` how it works.
+//! A validating DNS resolver. `docs/CONTRACT.md` says how to run it, and `DESIGN.md` what is proven about it.
 
 #![targets("x86_64-linux")]
+#![never_panics]
 
-mod inbox;
+mod hub;
 mod log;
+mod places;
 mod shell;
 mod system;
+mod table;
 mod upstream;
 
 use config::{read, Config};
-use lookup::{Settings, Table};
+use hub::Hub;
+use lookup::Settings;
 use serve::Server;
-use shell::Shell;
-use std::io;
+use shell::{Shell, DATAGRAMS, LISTENER, SIGNALS};
 use std::marker::Brand;
-use std::net::{TcpListener, UdpSocket};
-use std::signal::{Signal, Signals};
-use system::most_files;
+use system::{day, most_files, subscribe, time, watch, IN};
+use table::Table;
 use trust::{Rules, World};
 
 const MOST_UPSTREAMS: u64 = 2_000;
@@ -25,18 +27,20 @@ const OTHER_FILES: u64 = 200;
 /// Too many open files.
 const EMFILE: i32 = 24;
 
-#[unconfined]
-#[partial]
-fn main() -> u8 {
-    let mut arguments = std::env::args().skip(1);
-    let (Some(path), None) = (arguments.next(), arguments.next()) else {
+fn main<level l>() -> u8
+    where l >= 1, logic l
+    always io { specs.Own (specs.Claim (specs.path_in this-call.inputs.arguments)) io.log }
+{
+    let mut arguments = std::env::args();
+    let (Some(_program), Some(path), None) = (arguments.next_bytes(), arguments.next_bytes(), arguments.next_bytes()) else {
         log::usage();
         return 2;
     };
-    let text = match std::fs::read(path.as_str()) {
+    let mut table = Table::new();
+    let text = match table.load(path) {
         Ok(text) => text,
         Err(error) => {
-            log::failure("no-config", &error);
+            log::failure("no-config", error);
             return 1;
         }
     };
@@ -47,41 +51,49 @@ fn main() -> u8 {
             return 1;
         }
     };
-    match start(config) {
+    match start(config, table) {
         Ok(()) => {
             log::stop();
             0
         }
         Err(error) => {
-            log::failure("failure", &error);
+            log::failure("failure", error);
             1
         }
     }
 }
 
 /// The proofs choose the world here, from these settings.
-#[unconfined]
-#[partial]
-fn start(config: Config) -> io::Result<()> {
-    serve::<Brand>(config)
+fn start<level l>(config: Config, table: Table) -> Result<(), i32>
+    where l >= 1, logic l
+    always io {
+        specs.Own (λ calls. (path : List ℕ) → specs.IsReady path config table io.old → specs.Claim path calls) io.log
+    }
+    ensures io { (path : List ℕ) → specs.IsReady path config table io.old → specs.Claim path io.new }
+{
+    Server::<Brand>::keeps_promises();
+    serve::<Brand>(config, table)
 }
 
 /// All labels refer to the settings about validation, and the limits to the size of the cache. Returns after SIGTERM.
-#[unconfined]
-#[partial]
-fn serve<W: World>(config: Config) -> io::Result<()>
+fn serve<W: World>(config: Config, table: Table) -> Result<(), i32>
     requires settings { config.validation ≡ W-World.settings }
     requires size { config.cache_bytes ≡ W-World.cache_size }
     requires moments { (now : ℕ) → W-World.happens now }
+    always io {
+        specs.Own (specs.Runs W W-World.settings W-World.happens W-World.cache_size config table io.old) io.log
+    }
+    ensures io { specs.Runs W W-World.settings W-World.happens W-World.cache_size config table io.old io.new }
 {
+    let mut table = table;
     let Config { listen, allow, validation, reach, minimise, cache_bytes } = config;
     // From here on SIGTERM waits until the loop sees it.
-    let signals = Signals::new(&[Signal::Terminate])?;
-    let datagrams = UdpSocket::bind(listen)?;
-    let listener = TcpListener::bind(listen)?;
+    let signals = subscribe()?;
+    let desk = table.open_desk(listen)?;
+    let door = table.open_door(listen)?;
     let files = most_files()?;
     if files <= OTHER_FILES {
-        return Err(io::Error::from_raw_os_error(EMFILE));
+        return Err(EMFILE);
     }
     log::start(listen);
     if files < MOST_UPSTREAMS + OTHER_FILES {
@@ -91,6 +103,13 @@ fn serve<W: World>(config: Config) -> io::Result<()>
         log::no_validation();
     }
     let upstreams = (files - OTHER_FILES).min(MOST_UPSTREAMS) as usize;
-    let table = Table::new(Settings { rules: Rules::<W>::new(validation), reach, minimise }, cache_bytes);
-    Shell::new(signals, datagrams, listener, Server::new(allow, table), upstreams)?.run()
+    let poll = table.open_poll()?;
+    watch(poll, signals, IN, SIGNALS, true)?;
+    watch(poll, desk, IN, DATAGRAMS, true)?;
+    watch(poll, door, IN, LISTENER, true)?;
+    let now = time()?;
+    let calendar = day()?;
+    let questions = lookup::Table::new(Settings { rules: Rules::<W>::new(validation), reach, minimise }, cache_bytes);
+    let server = Server::new(allow, questions);
+    Shell::new(Hub::new(table, now, calendar, server), poll, desk, door, upstreams).run()
 }

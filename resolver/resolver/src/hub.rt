@@ -1,0 +1,550 @@
+//! Everything that the theorem about `main` talks about: the server, what each descriptor is for, the clocks, and what
+//! waits to go in or out. Each method makes at most a few calls, and then the story of `specs/Stories.antt` goes with
+//! the hub again. When to call which is up to `shell`, so the theorem holds whatever that decides.
+
+use crate::log;
+use crate::places::{address, anywhere, bytes, is_same, server, DNS, ROOM};
+use crate::system::{self, EINTR, PACKET};
+use crate::table::{checked, Table, Use, EBADF};
+use lookup::{Moment, Origin, Query};
+use resolve::Address;
+use serve::{Datagram, Event, Outcome, Report, Server, Stream};
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+use std::os::linux;
+use trust::World;
+
+const MOST_PACKETS: usize = 1_024;
+const MOST_BYTES: usize = 1_048_576;
+/// Ports below need a privilege.
+const FIRST_PORT: u64 = 1_024;
+const PORTS: u64 = 65_536 - FIRST_PORT;
+/// Another program may have some ports, but hardly ten random ones.
+const TRIES: u64 = 10;
+/// Milliseconds. The calendar may jump, and it is only read after a wait.
+const LONGEST_WAIT: u64 = 1_000;
+/// Over TCP, the length has 2 bytes.
+const MOST_MESSAGE: usize = 65_535;
+const MOST_EVENTS: u32 = 64;
+/// The room for them.
+pub const EVENTS: usize = 768;
+/// MSG_NOSIGNAL: a connection that is gone is an error, and not the end of the program.
+const QUIET: u32 = 0x4000;
+/// SOCK_NONBLOCK and SOCK_CLOEXEC.
+const NEW_CONNECTION: u32 = 0x8_0800;
+/// EINPROGRESS.
+const IN_PROGRESS: isize = -115;
+
+#[keyed_by(World)]
+#[derive(Drop)]
+pub struct Hub<W: World> {
+    table: Table,
+    /// Milliseconds of the monotonic clock, and seconds of the calendar.
+    now: u64,
+    calendar: u64,
+    /// Packets of clients. The kernel only keeps some hundred, and checking signatures takes milliseconds, so a burst of
+    /// questions could get lost meanwhile. That is why they wait here too.
+    waiting: VecDeque<(SocketAddr, Vec<u8>)>,
+    /// How many bytes wait.
+    bytes: usize,
+    datagrams: VecDeque<Datagram>,
+    queries: VecDeque<Query>,
+    reports: VecDeque<Report>,
+    /// Queries whose sockets have to be closed.
+    closes: VecDeque<u64>,
+    server: Server<W>,
+}
+
+/// What the server said to an event. What it wants to be done waits in the hub.
+#[derive(Clone, Copy)]
+pub enum Answer {
+    NotDone,
+    /// The number of the new connection.
+    Opens(u64),
+    Did,
+}
+
+/// All of it, at the end of the queue.
+fn append<T: Drop>(queue: &mut VecDeque<T>, more: Vec<T>)
+    ensures { queue.new ≡ queue.old ++ more }
+{
+    for it in more {
+        queue.push_back(it);
+    }
+}
+
+impl<W: World> Hub<W> {
+    pub fn new(table: Table, now: u64, calendar: u64, server: Server<W>) -> Hub<W>
+        ensures holds {
+            (result.table ≡ table) × (result.now ≡ now) × (result.calendar ≡ calendar) × (result.server ≡ server)
+        }
+        ensures empty {
+            (result.waiting ≡ []) × (result.datagrams ≡ []) × (result.queries ≡ []) × (result.reports ≡ [])
+        }
+    {
+        Hub {
+            table,
+            now,
+            calendar,
+            waiting: VecDeque::new(),
+            bytes: 0,
+            datagrams: VecDeque::new(),
+            queries: VecDeque::new(),
+            reports: VecDeque::new(),
+            closes: VecDeque::new(),
+            server,
+        }
+    }
+
+    fn step(&mut self, event: Event) -> Answer
+        requires { specs.Occurs W-World.happens event }
+        ensures { specs.Passes W W-World.settings W-World.happens W-World.cache_size self.old event self.new result }
+    {
+        match self.server.step(event) {
+            Outcome::Nothing => Answer::NotDone,
+            Outcome::Opened(number) => Answer::Opens(number),
+            Outcome::Do(actions) => {
+                append(&mut self.closes, actions.closes);
+                append(&mut self.datagrams, actions.datagrams);
+                append(&mut self.reports, actions.reports);
+                append(&mut self.queries, actions.queries);
+                Answer::Did
+            }
+        }
+    }
+
+    /// For one event, with a new random number.
+    fn moment(&self) -> Result<Moment, i32>
+        always io { specs.Own (specs.Leaves io.old) io.log }
+        ensures io {
+            elim result [
+              | Ok it ↦ (it.now ≡ self.now.now) × (it.calendar ≡ self.now.calendar) × specs.Rolled it.random io.old io.new
+              | Err _ ↦ specs.Leaves io.old io.new
+            ]
+        }
+    {
+        Ok(Moment { now: self.now, calendar: self.calendar, random: system::roll()? })
+    }
+
+    /// Whether a packet of a client waited.
+    pub fn pass_packet(&mut self) -> Result<bool, i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        if self.waiting.is_empty() {
+            return Ok(false);
+        }
+        let moment = self.moment()?;
+        let Some((from, packet)) = self.waiting.pop_front() else {
+            return Ok(false);
+        };
+        self.bytes = self.bytes.saturating_sub(packet.len());
+        self.step(Event::Packet(moment, from, &packet));
+        Ok(true)
+    }
+
+    /// Something that needs no random number. `event` has the time of the hub.
+    pub fn note(&mut self, event: Event) -> Answer
+        requires { specs.IsNote self.old.now event }
+        ensures {
+            (calls : List specs.Exchange) → specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old calls self.new calls
+        }
+    {
+        self.step(event)
+    }
+
+    /// The query with this token failed, or couldn't be sent.
+    pub fn broken(&mut self, token: u64) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let moment = self.moment()?;
+        let is_first = match self.queries.front() {
+            Some(query) => query.token == token,
+            None => false,
+        };
+        if is_first {
+            self.queries.pop_front();
+        }
+        self.step(Event::Broken(moment, token));
+        Ok(())
+    }
+
+    /// Whether there was something to do: a question that came over a connection, a timer, or the daily check.
+    pub fn next(&mut self) -> Result<bool, i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let moment = self.moment()?;
+        match self.step(Event::Next(moment)) {
+            Answer::NotDone => Ok(false),
+            _ => Ok(true),
+        }
+    }
+
+    /// A message that came over TCP from the name server that this query went to.
+    pub fn pass_message(&mut self, token: u64, address: Address, packet: &[u8]) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let moment = self.moment()?;
+        self.step(Event::Arrived(moment, Origin { token, address, port: DNS, tcp: true }, packet));
+        Ok(())
+    }
+
+    pub fn open_datagrams(&mut self, is_four: bool) -> Result<u32, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        self.table.open_datagrams(is_four)
+    }
+
+    pub fn open_stream(&mut self, is_four: bool) -> Result<u32, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        self.table.open_stream(is_four)
+    }
+
+    pub fn close(&mut self, number: u32)
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        self.table.close(number)
+    }
+
+    /// Tells epoll what to look for.
+    pub fn watch(&self, poll: u32, number: u32, flags: u32, token: u64, is_new: bool) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.now io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.now io.old self.now io.new }
+    {
+        system::watch(poll, number, flags, token, is_new)
+    }
+
+    pub fn send_at_once(&self, number: u32) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.now io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.now io.old self.now io.new }
+    {
+        system::send_at_once(number)
+    }
+
+    /// Tries one random port for a new socket, which makes forged replies harder (RFC 5452, section 9.2). Returns whether
+    /// that one was free.
+    pub fn take_port(&mut self, number: u32, is_four: bool) -> Result<bool, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(Use::Datagram(refused)) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        if refused < TRIES {
+            let port = FIRST_PORT + system::roll()? % PORTS;
+            let place = bytes(anywhere(is_four, port as u16));
+            let is_free = linux::bind(number, Some(&place), place.len() as u32) >= 0;
+            self.table.put(number, Some(if is_free { Use::Bound } else { Use::Datagram(refused + 1) }));
+            return Ok(is_free);
+        }
+        let place = bytes(anywhere(is_four, 0));
+        checked(linux::bind(number, Some(&place), place.len() as u32))?;
+        self.table.put(number, Some(Use::Bound));
+        Ok(true)
+    }
+
+    /// Connects this socket to the name server of the first query. Then it only gets packets from there.
+    pub fn join(&mut self, number: u32) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(query) = self.queries.front() else {
+            return Err(EBADF);
+        };
+        let (token, address, tcp) = (query.token, query.address, query.tcp);
+        let Some(Use::Bound) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        if tcp {
+            return Err(EBADF);
+        }
+        let place = bytes(server(address));
+        checked(linux::connect(number, Some(&place), place.len() as u32))?;
+        self.table.put(number, Some(Use::Joined(token, address)));
+        Ok(())
+    }
+
+    /// Sends the first query over UDP.
+    pub fn ask(&mut self, number: u32) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(query) = self.queries.front() else {
+            return Err(EBADF);
+        };
+        let Some(Use::Joined(token, address)) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        if token != query.token || address.number != query.address.number {
+            return Err(EBADF);
+        }
+        let place = bytes(server(address));
+        checked(linux::sendto(number, &query.packet, QUIET, Some(&place), place.len() as u32))?;
+        self.table.put(number, Some(Use::Asked(token, address)));
+        self.queries.pop_front();
+        Ok(())
+    }
+
+    /// Opens the connection for the first query, which is over TCP. That may take a while. The packet comes back, to be
+    /// written later.
+    pub fn dial(&mut self, number: u32) -> Result<Vec<u8>, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+        ensures short { (packet : List ℕ) → result ≡ Ok packet → length packet ≤ 65535 }
+    {
+        let Some(query) = self.queries.front() else {
+            return Err(EBADF);
+        };
+        let (address, tcp, length) = (query.address, query.tcp, query.packet.len());
+        let Some(Use::Stream) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        // `lookup` makes short queries, but doesn't promise it.
+        if !tcp || length > MOST_MESSAGE {
+            return Err(EBADF);
+        }
+        let place = bytes(server(address));
+        let answer = linux::connect(number, Some(&place), place.len() as u32);
+        if answer < 0 && answer != IN_PROGRESS {
+            return Err(checked(answer).err().unwrap_or(EBADF));
+        }
+        self.table.put(number, Some(Use::Line));
+        match self.queries.pop_front() {
+            Some(query) => Ok(query.packet),
+            None => Err(EBADF),
+        }
+    }
+
+    /// The next packet at the socket of a query over UDP. One from another address than was asked is thrown away.
+    pub fn get(&mut self, number: u32, buffer: &mut [u8; PACKET]) -> Result<(), i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(Use::Asked(token, address)) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        let (Some(from), packet) = system::receive(number, buffer)? else {
+            return Ok(());
+        };
+        if is_same(from, server(address)) {
+            let moment = self.moment()?;
+            self.step(Event::Arrived(moment, Origin { token, address, port: DNS, tcp: false }, &packet));
+        }
+        Ok(())
+    }
+
+    /// Takes the next packet of a client from the kernel. `false` if none is there, or enough wait here already.
+    pub fn hear(&mut self, number: u32, buffer: &mut [u8; PACKET]) -> Result<bool, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        if self.waiting.len() >= MOST_PACKETS || self.bytes >= MOST_BYTES {
+            return Ok(false);
+        }
+        let Some(Use::Desk) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        let Ok((from, packet)) = system::receive(number, buffer) else {
+            return Ok(false);
+        };
+        if let Some(from) = from {
+            self.bytes = self.bytes.saturating_add(packet.len());
+            self.waiting.push_back((from, packet));
+        }
+        Ok(true)
+    }
+
+    /// Sends the first reply over UDP. `false` if there is none.
+    pub fn reply(&mut self, number: u32) -> Result<bool, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(Use::Desk) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        let Some(reply) = self.datagrams.pop_front() else {
+            return Ok(false);
+        };
+        let place = bytes(reply.to);
+        // Nobody can help a client that can't be reached.
+        linux::sendto(number, &reply.packet, QUIET, Some(&place), place.len() as u32);
+        Ok(true)
+    }
+
+    /// Logs the first report. `false` if there is none.
+    pub fn report(&mut self) -> bool
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(report) = self.reports.pop_front() else {
+            return false;
+        };
+        linux::write(log::OUTPUT, &log::line(report));
+        true
+    }
+
+    /// The next connection of a client, and where it comes from.
+    pub fn accept(&mut self, number: u32) -> Result<(u32, Option<SocketAddr>), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let Some(Use::Door) = self.table.at(number) else {
+            return Err(EBADF);
+        };
+        let mut place = [0; ROOM];
+        let mut size = [128, 0, 0, 0];
+        let answer = linux::accept4(number, &mut place, &mut size, NEW_CONNECTION);
+        let guest = self.table.add(answer, Use::Guest)?;
+        Ok((guest, address(&place, (u32::from_le_bytes(size) as usize).min(ROOM))))
+    }
+
+    /// From a connection. 0 is its end.
+    pub fn read(&self, number: u32, buffer: &mut [u8]) -> Result<usize, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.now io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.now io.old self.now io.new }
+    {
+        if !self.table.is_connection(number) {
+            return Err(EBADF);
+        }
+        checked(linux::read(number, buffer))
+    }
+
+    pub fn write(&self, number: u32, packet: &[u8]) -> Result<usize, i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.now io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.now io.old self.now io.new }
+    {
+        if !self.table.is_connection(number) {
+            return Err(EBADF);
+        }
+        checked(linux::sendto(number, packet, QUIET, None, 0))
+    }
+
+    /// Looks at both clocks.
+    pub fn tick(&mut self) -> Result<(), i32>
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let now = system::time()?;
+        // The kernel promises that it never goes back, but the model doesn't.
+        if now > self.now {
+            self.now = now;
+        }
+        self.calendar = system::day()?;
+        Ok(())
+    }
+
+    /// Asks epoll what happened. If nothing is left to do, this waits for it, but not past the next timer. Returns how many
+    /// events the buffer holds.
+    pub fn rest(&mut self, poll: u32, is_busy: bool, buffer: &mut [u8; EVENTS]) -> Result<usize, i32>
+        requires moments { (now : ℕ) → W-World.happens now }
+        always io {
+            specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
+        }
+        ensures io { specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old io.old self.new io.new }
+    {
+        let is_empty = self.waiting.is_empty() && self.datagrams.is_empty() && self.queries.is_empty() && self.reports.is_empty();
+        if is_busy || !is_empty {
+            return happened(linux::epoll_wait(poll, buffer, MOST_EVENTS, 0));
+        }
+        let moment = self.moment()?;
+        let Answer::NotDone = self.step(Event::Next(moment)) else {
+            return happened(linux::epoll_wait(poll, buffer, MOST_EVENTS, 0));
+        };
+        let patience = match self.server.next_timer() {
+            Some(timer) => timer.saturating_sub(self.now).min(LONGEST_WAIT),
+            None => LONGEST_WAIT,
+        };
+        happened(linux::epoll_wait(poll, buffer, MOST_EVENTS, patience as u32))
+    }
+
+    pub fn now(&self) -> u64
+        ensures { result ≡ self.now.now }
+    {
+        self.now
+    }
+
+    /// The next query to send: its token, its address, and whether it goes over TCP.
+    pub fn query(&self) -> Option<(u64, Address, bool)> {
+        let query = self.queries.front()?;
+        Some((query.token, query.address, query.tcp))
+    }
+
+    /// The next query whose socket has to be closed.
+    pub fn next_close(&mut self) -> Option<u64>
+        ensures {
+            (calls : List specs.Exchange) → specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old calls self.new calls
+        }
+    {
+        self.closes.pop_front()
+    }
+
+    pub fn has_packets(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    pub fn streams(&self) -> &[Stream] {
+        self.server.streams()
+    }
+}
+
+/// How many events there are. A signal may interrupt the wait.
+fn happened(answer: isize) -> Result<usize, i32> {
+    match checked(answer) {
+        Err(EINTR) => Ok(0),
+        it => it,
+    }
+}

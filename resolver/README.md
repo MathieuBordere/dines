@@ -260,11 +260,11 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 
 `resolver` has one loop with `epoll`. It passes each event to `serve` and does what that says. The kernel only keeps some hundred UDP packets, so after each event the program moves them to a queue of its own, with at most 1,024 packets and about 1 MB.
 
-**Proven:** it has no undefined behaviour, and it calls the other crates as their contracts ask. All data is judged by the validation settings of the configuration.
+**Proven,** by [this design](resolver/DESIGN.md): after each system call, the calls so far fit a run of the server. So over UDP, each packet reaches the server as it came, and replies and queries go out once, unchanged and to the right address. Queries get a random port and a random ID. The program only waits when nothing is left to do. It never panics.
 
-**Not proven, only tested:** that it passes on events and packets correctly. Mistakes here could send a packet to the wrong client, for example, although `serve` says where it goes. It may also panic, which ends the program. This is why it is small and decides nothing. The [main README](../README.md#what-isnt-proven) lists what isn't proven of the whole program.
+**Not proven, only tested:** what goes over TCP, apart from the servers that it connects to. The [main README](../README.md#what-isnt-proven) lists what isn't proven of the whole program.
 
-**Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for replies, connections, open questions and files (A5 to A8, A11), that every connection gets its turn, and the log (A14).
+**Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for replies, connections, open questions and files (A5 to A8, A11), that every connection gets its turn, the log (A14), and how it starts.
 
 ## Running it
 

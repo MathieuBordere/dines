@@ -1,12 +1,131 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.resolver.crate.given use start-given
+from Rattle.resolver.crate.given use hub-append-given, system-impl-Table-load-given, shell-impl-Shell-W-run-given,
+    shell-impl-Shell-W-fill-given, shell-impl-Shell-W-hear_datagrams-given, shell-impl-Shell-W-accept-given,
+    shell-impl-Shell-W-hear_packets-given, shell-impl-Shell-W-hear_messages-given, shell-impl-Shell-W-go_on-given,
+    shell-impl-Shell-W-perform-given, shell-impl-Shell-W-ask-given, shell-impl-Shell-W-settle-given,
+    log-contains-given, log-starts_with-given, start-given, system-roll-given, table-impl-Table-put-given
+from Rattle.resolver.specs use Keeps, Leaves, Ledger, Place, Steps, contains, starts_with, uses_of
+from Prim.Native.Nat use ℕ
+from Rattle.cache.contracts use cache-Cache-read-Hidden
+from Rattle.lookup.contracts use log-Log-read-Hidden
+from Rattle.packet.contracts use name-Name-read-Hidden
+from Rattle.serve.contracts use frames-Frames-read-Hidden
+from Rattle.std.contracts use collections-vec_deque-VecDeque-read-Hidden
+from Rattle.resolver.types use Settings
+from std.Bool use Bool
+from std.List use [], ◌++◌
+from std.Option use some
+from std.Path use ◌≡◌
 
--- The settings of the run and the size of its cache are those of the configuration. The calendar can show any moment.
-abbrev pub start {𝓁} : start-given {𝓁}
+abbrev pub log-contains {𝓁} : log-contains-given {𝓁, _}
+log-contains = record { loop-rest = λ now. contains now.part.now now.rest.now ≡ contains now.part.now now.text.now }
+
+abbrev pub log-starts_with {𝓁} : log-starts_with-given {𝓁, _}
+log-starts_with = record {
+  loop-part = λ now. starts_with now.part.now now.text.now ≡ starts_with now.args.part.now now.args.text.now;
+}
+
+abbrev pub table-impl-Table-put {𝓁} : table-impl-Table-put-given {𝓁, _}
+table-impl-Table-put = record {
+  loop-self = λ now. (n : ℕ) → uses_of now.self.old n ≡ uses_of now.args.self.old n;
+}
+
+abbrev pub system-roll {𝓁} : system-roll-given {𝓁, _}
+system-roll = record { loop-bytes = λ now. Leaves now.io.old now.io.now }
+
+abbrev pub hub-append {𝓁} : ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
+    → (generics : _) → hub-append-given {𝓁, _} generics
+hub-append generics = record {
+  loop-it = λ now. now.queue.old ++ now.it-iterator ≡ now.args.queue.old ++ now.args.more;
+}
+
+mod _ {𝓁} ⦃the-queue : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄ ⦃the-name : name-Name-read-Hidden {𝓁}⦄
+    ⦃the-cache : cache-Cache-read-Hidden {𝓁}⦄ ⦃the-log : log-Log-read-Hidden
+        {𝓁}⦄ ⦃the-frames : frames-Frames-read-Hidden {𝓁}⦄
+    (generics : _) where
+  abbrev pub shell-impl-Shell-W-run : shell-impl-Shell-W-run-given {𝓁, _} generics
+  shell-impl-Shell-W-run = record {
+    running = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+    events = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-fill : shell-impl-Shell-W-fill-given {𝓁, _} generics
+  shell-impl-Shell-W-fill = record {
+    hearing = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-hear_datagrams : shell-impl-Shell-W-hear_datagrams-given {𝓁, _} generics
+  shell-impl-Shell-W-hear_datagrams = record {
+    turns = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-accept : shell-impl-Shell-W-accept-given {𝓁, _} generics
+  shell-impl-Shell-W-accept = record {
+    turns = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-hear_packets : shell-impl-Shell-W-hear_packets-given {𝓁, _} generics
+  shell-impl-Shell-W-hear_packets = record {
+    turns = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-hear_messages : shell-impl-Shell-W-hear_messages-given {𝓁, _} generics
+  shell-impl-Shell-W-hear_messages = record {
+    messages = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-go_on : shell-impl-Shell-W-go_on-given {𝓁, _} generics
+  shell-impl-Shell-W-go_on = record {
+    turns = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-perform : shell-impl-Shell-W-perform-given {𝓁, _} generics
+  shell-impl-Shell-W-perform = record {
+    performing = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+    closing = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+    replies = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+    reports = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-ask : shell-impl-Shell-W-ask-given {𝓁, _} generics
+  shell-impl-Shell-W-ask = record {
+    trying = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+  abbrev pub shell-impl-Shell-W-settle : shell-impl-Shell-W-settle-given {𝓁, _} generics
+  shell-impl-Shell-W-settle = record {
+    clients = λ now. Keeps generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
+      now.args.self.old.hub now.io.old now.self.old.hub now.io.now;
+  }
+
+-- What was read of the file so far. `number` is its descriptor.
+abbrev pub system-impl-Table-load {𝓁} : system-impl-Table-load-given {𝓁, _}
+system-impl-Table-load = record {
+  reading = λ now. (uses_of now.self.old now.number ≡ some Settings)
+    × ((ledger : Ledger) → ledger.uses ≡ uses_of now.args.self.old → ledger.text ≡ [] → (listen : Place)
+      → (is_whole : Bool) × Steps now.args.path.now listen now.io.old ledger now.io.now
+        (record ledger { uses = uses_of now.self.old; text = now.text; is_whole = is_whole }));
+}
+
+-- The world of a program: its settings are those of the file, and any moment may happen.
+abbrev pub start {𝓁 ≥ 1} : start-given {𝓁}
 start = record {
   Brand-World = λ args. record {
-      settings = args.config.validation; happens = λ _. Unit; cache_size = args.config.cache_bytes; is-large = tt;
-    };
+    settings = args.config.validation; happens = λ _. Unit {0}; cache_size = args.config.cache_bytes; is-large = tt;
+  };
 }

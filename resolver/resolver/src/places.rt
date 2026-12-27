@@ -1,0 +1,98 @@
+//! Addresses as Linux takes and gives them: `sockaddr_in` and `sockaddr_in6`. Both start with a family of 2 bytes and a
+//! port.
+
+use resolve::Address;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+
+pub const DNS: u16 = 53;
+pub const ROOM: usize = 128;
+
+/// `size` is how many of the bytes Linux filled.
+pub fn address(place: &[u8; 128], size: usize) -> Option<SocketAddr>
+    ensures { result ≡ specs.place_in size place.now }
+{
+    let port = u16::from_be_bytes([place[2], place[3]]);
+    if place[1] != 0 {
+        return None;
+    }
+    if place[0] == 2 && size >= 16 {
+        return Some(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(place[4], place[5], place[6], place[7]), port)));
+    }
+    if place[0] == 10 && size >= 28 {
+        let flow = u32::from_le_bytes([place[4], place[5], place[6], place[7]]);
+        let ip = Ipv6Addr::from_octets([
+            place[8], place[9], place[10], place[11], place[12], place[13], place[14], place[15], place[16], place[17],
+            place[18], place[19], place[20], place[21], place[22], place[23],
+        ]);
+        let scope = u32::from_le_bytes([place[24], place[25], place[26], place[27]]);
+        return Some(SocketAddr::V6(SocketAddrV6::new(ip, port, flow, scope)));
+    }
+    None
+}
+
+pub fn bytes(to: SocketAddr) -> Vec<u8>
+    ensures place { specs.place_of result ≡ Some to }
+    ensures size { (0 < length result) × (length result ≤ 28) }
+{
+    match to {
+        SocketAddr::V4(it) => bytes_of_v4(it).to_vec(),
+        SocketAddr::V6(it) => bytes_of_v6(it).to_vec(),
+    }
+}
+
+fn bytes_of_v4(it: SocketAddrV4) -> [u8; 16]
+    ensures { specs.place_of result ≡ Some (inl it) }
+{
+    let [p, q] = it.port().to_be_bytes();
+    let [a, b, c, d] = it.ip().octets();
+    [2, 0, p, q, a, b, c, d, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+fn bytes_of_v6(it: SocketAddrV6) -> [u8; 28]
+    ensures { specs.place_of result ≡ Some (inr it) }
+{
+    let [p, q] = it.port().to_be_bytes();
+    let [a, b, c, d] = it.flowinfo().to_le_bytes();
+    let [e, f, g, h, i, j, k, l, m, n, o, r, s, t, u, v] = it.ip().octets();
+    let [w, x, y, z] = it.scope_id().to_le_bytes();
+    [10, 0, p, q, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, r, s, t, u, v, w, x, y, z]
+}
+
+/// Where the name server at this address listens.
+pub fn server(address: Address) -> SocketAddr
+    ensures { result ≡ specs.server_at address }
+{
+    if address.is_four() {
+        let ip = Ipv4Addr::from_bits((address.number % (1 << 32)) as u32);
+        return SocketAddr::V4(SocketAddrV4::new(ip, DNS));
+    }
+    SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::from_bits(address.number), DNS, 0, 0))
+}
+
+/// Every address of this machine.
+pub fn anywhere(is_four: bool, port: u16) -> SocketAddr
+    ensures { specs.IsAnywhere port result }
+{
+    if is_four {
+        return SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from_bits(0), port));
+    }
+    SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::from_bits(0), port, 0, 0))
+}
+
+/// Without flow and scope, which Linux fills in as it likes.
+pub fn is_same(one: SocketAddr, other: SocketAddr) -> bool
+    ensures { result ≡ specs.is_same one other }
+{
+    match (one, other) {
+        (SocketAddr::V4(a), SocketAddr::V4(b)) => a.ip().to_bits() == b.ip().to_bits() && a.port() == b.port(),
+        (SocketAddr::V6(a), SocketAddr::V6(b)) => a.ip().to_bits() == b.ip().to_bits() && a.port() == b.port(),
+        _ => false,
+    }
+}
+
+pub fn is_four(place: SocketAddr) -> bool {
+    match place {
+        SocketAddr::V4(_) => true,
+        SocketAddr::V6(_) => false,
+    }
+}

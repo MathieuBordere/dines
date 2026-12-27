@@ -1,0 +1,110 @@
+//! What each open descriptor is for. The program asks this table before each call about one, so the proofs need no
+//! other knowledge about them.
+
+use resolve::Address;
+
+/// Linux gives the lowest free number, and the program never has that many open.
+const MOST_NUMBERS: usize = 4_096;
+
+/// `specs/Ledgers.antt` says when each of them begins.
+#[derive(Clone, Copy)]
+pub enum Use {
+    /// Those that are open from the start: 0, 1 and 2.
+    Standard,
+    /// The file with the settings.
+    Settings,
+    Poll,
+    /// The sockets for clients, for UDP and TCP, and the connections that came in.
+    Desk,
+    Door,
+    Guest,
+    /// New ones for UDP, for which so many ports were refused, and for TCP.
+    Datagram(u64),
+    Stream,
+    /// For one query over UDP: it has its port, is connected, and has sent the query. The number is the query's token.
+    Bound,
+    Joined(u64, Address),
+    Asked(u64, Address),
+    /// A connection for one query over TCP.
+    Line,
+}
+
+#[derive(Drop)]
+pub struct Table {
+    uses: Vec<Option<Use>>,
+}
+
+impl Table {
+    pub fn new() -> Table
+        ensures { specs.uses_of result ≡ specs.at_first.uses }
+    {
+        let mut uses = Vec::new();
+        uses.push(Some(Use::Standard));
+        uses.push(Some(Use::Standard));
+        uses.push(Some(Use::Standard));
+        Table { uses }
+    }
+
+    pub fn at(&self, number: u32) -> Option<Use>
+        ensures { result ≡ specs.uses_of self.now number }
+    {
+        if number as usize >= self.uses.len() {
+            return None;
+        }
+        self.uses[number as usize]
+    }
+
+    pub fn is_connection(&self, number: u32) -> bool
+        ensures { result ≡ true → specs.IsConnection (specs.uses_of self.now number) }
+    {
+        match self.at(number) {
+            Some(Use::Guest) => true,
+            Some(Use::Line) => true,
+            _ => false,
+        }
+    }
+
+    pub fn put(&mut self, number: u32, what: Option<Use>)
+        ensures { specs.uses_of self.new ≡ specs.put number what (specs.uses_of self.old) }
+    {
+        let number = number as usize;
+        while self.uses.len() <= number {
+            self.uses.push(None);
+        }
+        self.uses[number] = what;
+    }
+
+    /// Takes a descriptor that a call gave. One that is still in use belongs to something else, so it stays open. Linux
+    /// never gives such a number, but its model doesn't say so.
+    pub fn add(&mut self, answer: isize, what: Use) -> Result<u32, i32>
+        ensures uses { specs.uses_of self.new ≡ specs.opened answer what (specs.uses_of self.old) }
+        ensures added { (number : ℕ) → result ≡ Ok number → specs.uses_of self.new number ≡ Some what }
+    {
+        let number = checked(answer)?;
+        if number >= MOST_NUMBERS {
+            return Err(EBADF);
+        }
+        let number = number as u32;
+        if self.at(number).is_some() {
+            return Err(EBADF);
+        }
+        self.put(number, Some(what));
+        Ok(number)
+    }
+}
+
+/// Bad file descriptor.
+pub const EBADF: i32 = 9;
+
+/// What a system call answers: a count or a descriptor, or minus the number of an error.
+pub fn checked(answer: isize) -> Result<usize, i32>
+    ensures {
+        elim result [ Ok count ↦ answer ≡ specs.pos count | Err _ ↦ specs.is_success answer ≡ false ]
+    }
+{
+    if answer >= 0 {
+        return Ok(answer.cast_unsigned());
+    }
+    // Linux's error numbers are at most 4095.
+    Err(if answer >= -4095 { -answer as i32 } else { EBADF })
+}

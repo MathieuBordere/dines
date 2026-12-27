@@ -1,0 +1,62 @@
+-- `sockaddr_in` and `sockaddr_in6`, the form in which Linux takes and gives an address with a port.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian, of_little_endian
+from Rattle.resolve.specs.Addresses use is_four
+from Rattle.resolve.types use address-Address as Address
+from Rattle.std.specs.System.Net use SocketV4, SocketV6, of_octets
+from native.Bool use eqb, leb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Place : Type 0
+Place = SocketV4 ⊎ SocketV6
+
+abbrev pub v4_of : List ℕ → Option Place
+v4_of (p ∷ q ∷ a ∷ b ∷ c ∷ d ∷ _) =
+    some (inl (record { ip = of_octets [ a, b, c, d ]; port = of_big_endian [ p, q ] }))
+v4_of _ = none
+
+abbrev pub v6_of : List ℕ → Option Place
+v6_of (p ∷ q ∷ a ∷ b ∷ c ∷ d ∷ rest) = cond (leb 20 (length rest))
+    (some (inr (record {
+      ip = of_octets (take 16 rest); port = of_big_endian [ p, q ]; flowinfo = of_little_endian [ a, b, c, d ];
+      scope_id = of_little_endian (take 4 (drop 16 rest));
+    }))) none
+v6_of _ = none
+
+-- `size` is what counts of the bytes.
+abbrev pub place_in : (size : ℕ) → List ℕ → Option Place
+place_in size (family ∷ high ∷ rest) =
+    cond (eqb high 0)
+      (cond (eqb family 2 && leb 16 size) (v4_of rest) (cond (eqb family 10 && leb 28 size) (v6_of rest) none)) none
+place_in _ _ = none
+
+abbrev pub place_of : List ℕ → Option Place
+place_of bytes = place_in (length bytes) bytes
+
+-- A buffer after a call: what came in, and then what was there.
+abbrev pub filled : (old got : List ℕ) → List ℕ
+filled old got = got ++ drop (length got) old
+
+-- Any address of the machine, with this port.
+abbrev pub IsAnywhere : (port : ℕ) → Place → Type 0
+IsAnywhere port it =
+    (it ≡ inl (record { ip = 0; port = port }))
+    ⊎ (it ≡ inr (record { ip = 0; port = port; flowinfo = 0; scope_id = 0 }))
+
+-- Where the name server at this address listens.
+abbrev pub server_at : Address → Place
+server_at address = cond (is_four address)
+    (inl (record { ip = address.number % 2 ^ 32; port = 53 }))
+    (inr (record { ip = address.number; port = 53; flowinfo = 0; scope_id = 0 }))
+
+-- Without flow and scope, which Linux fills in as it likes.
+abbrev pub is_same : (one other : Place) → Bool
+is_same (inl one) (inl other) = eqb one.ip other.ip && eqb one.port other.port
+is_same (inr one) (inr other) = eqb one.ip other.ip && eqb one.port other.port
+is_same _ _ = Bool.false
