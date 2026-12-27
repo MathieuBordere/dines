@@ -19,7 +19,7 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 - **D.** An explicit error, a referral that doesn't lead down, or an empty reply without AA rules the address out for this exchange. An empty reply with AA counts as a missing type, but isn't remembered. Damaged or strange packets are skipped.
 - **E.** A question has at most 150 queries, 20 referrals per name, 16 aliases, and 10 lookups for addresses of servers, at most 4 deep. A server is skipped if it is being looked up already, or lies in the zone that it serves and came without an address.
 - **F.** For names in between, type A is asked. Each descent makes 4 steps of one label, then 6 that share the rest, and then sends the full name. An alias or address of a name in between is ignored.
-- **G.** A missing name in between ends the lookup.
+- **G.** A missing name in between only ends the lookup if DNSSEC proves it (RFC 8020). Otherwise the next label follows, because servers of some large providers deny names although others exist below them (RFC 9156, section 3, step 6d).
 - **H.** After one round without success, servers without an address are looked up, before the second round.
 - **I.** Queries have EDNS with DO and a size of 1,232 bytes. After FORMERR they go out without it, within the 3 times of R9. A truncated reply over TCP is a failure.
 - **J.** Failures are remembered for 10 s, but not if the table was full.

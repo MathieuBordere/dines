@@ -7,7 +7,7 @@ use crate::query::{reply_to, Open, Origin};
 use crate::question::{Memory, Question, Settings, Step, Turn};
 use crate::records::names_outside;
 use cache::Nature;
-use packet::{Message, Name};
+use packet::{labels, Message, Name};
 use resolve::{code, said, Address, Said};
 use trust::{Heard, Vault, World};
 
@@ -126,14 +126,10 @@ impl<W: World> Question<W> {
                 _ => false,
             };
             if !is_missing {
-                self.remember_between(&exchange.name, kind, heard, settings, &mut memory.vault);
-                note(SAME_ZONE, &exchange.name, &top.zone, SAME_ZONE_LIFE, turn.moment.calendar, &mut memory.vault);
-                top.known = exchange.labels;
-                top.steps = top.steps.saturating_add(1);
-                self.stack.push(top);
+                self.pass(top, &exchange.name, kind, &heard, settings, turn.moment.calendar, &mut memory.vault);
                 return self.work(settings, turn, memory);
             }
-            // Then nothing exists below it either (RFC 8020).
+            // If that is proven, then nothing exists below it either (RFC 8020).
             between = Some(exchange.name.copy());
         }
         let kind = if between.is_some() { top.kind } else { kind };
@@ -143,13 +139,22 @@ impl<W: World> Question<W> {
         self.work(settings, turn, memory)
     }
 
-    /// Without a reason to do so, nobody fetches keys for names in between.
-    fn remember_between(&self, name: &Name, kind: u16, heard: Heard, settings: &Settings<W>, vault: &mut Vault<W>) {
-        let data = match self.validation.judge_free(&settings.rules, name, kind, &heard) {
+    /// Goes on below a name in between, because the servers answered for it and so no other zone starts there. Without
+    /// a reason to do so, nobody fetches keys for what they said.
+    pub fn pass(&mut self, top: Descent, name: &Name, kind: u16, heard: &Heard, settings: &Settings<W>, calendar: u64, vault: &mut Vault<W>)
+        ensures same { specs.Same self.old self.new }
+    {
+        let mut top = top;
+        let data = match self.validation.judge_free(&settings.rules, name, kind, heard) {
             Some(data) => data,
-            None => unchecked(name, kind, &heard),
+            None => unchecked(name, kind, heard),
         };
         vault.add(self.asked.arrived, &data);
+        note(SAME_ZONE, name, &top.zone, SAME_ZONE_LIFE, calendar, vault);
+        top.known = labels(name.bytes());
+        top.steps = top.steps.saturating_add(1);
+        top.exchange = None;
+        self.stack.push(top);
     }
 
     /// This server isn't asked again in this exchange.

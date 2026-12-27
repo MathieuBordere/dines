@@ -25,7 +25,7 @@ pub struct Pending {
     pub heard: Heard,
     /// The place of the server that said it. `None` if it comes from the cache.
     pub server: Option<usize>,
-    /// It was said of a name in between, that this doesn't exist.
+    /// It was said of this name in between, that it doesn't exist.
     pub between: Option<Name>,
 }
 

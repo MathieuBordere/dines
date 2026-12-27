@@ -36,14 +36,19 @@ impl<W: World> Question<W> {
         match verdict {
             Verdict::Judged(data) => {
                 let arrived = self.asked.arrived;
-                memory.vault.add(arrived, &data);
-                if let Label::Secure = data.label {
-                    keep(&mut memory.vault, arrived, &data);
+                let is_proven = match data.label {
+                    Label::Secure => true,
+                    _ => false,
+                };
+                if let (Some(name), false) = (&pending.between, is_proven) {
+                    // Some servers say this although names below it exist, so only a proof ends the lookup. It isn't
+                    // an answer for the full name.
+                    self.pass(top, name, A, &pending.heard, settings, turn.moment.calendar, &mut memory.vault);
+                    return Step::Again;
                 }
-                if let Some(name) = &pending.between {
-                    if let Some(more) = self.validation.judge_free(&settings.rules, name, A, &pending.heard) {
-                        memory.vault.add(arrived, &more);
-                    }
+                memory.vault.add(arrived, &data);
+                if is_proven {
+                    keep(&mut memory.vault, arrived, &data);
                 }
                 self.finish(top, data.fresh(arrived), settings)
             }

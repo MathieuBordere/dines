@@ -7,7 +7,7 @@ use crate::question::{Memory, Question, Settings, Step, Turn, FAILURE_LIFE};
 use crate::records::loopback;
 use crate::servers::{choose, renew, MOST_LOOKUPS};
 use crate::steps::next_exchange;
-use cache::Nature;
+use cache::{Label, Nature};
 use packet::{is_same, labels, Name};
 use resolve::{special, Special};
 use trust::{copies, Judged, Vault, World};
@@ -115,7 +115,7 @@ impl<W: World> Question<W> {
             return Step::Again;
         }
         if let Some(data) = vault.answer(self.asked.arrived, A, &exchange.name, self.asked.checking_disabled) {
-            if let Nature::MissingName = data.nature {
+            if let (Nature::MissingName, Label::Secure) = (data.nature, data.label) {
                 let heard = missing(Nature::MissingName, copies(&data.authority));
                 top.pending = Some(Pending { kind: top.kind, heard, server: None, between: Some(exchange.name) });
                 self.stack.push(top);

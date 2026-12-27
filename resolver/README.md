@@ -145,12 +145,12 @@ Each query has the ID that comes from the random bytes of its event (N3), and on
 
 **Not proven:**
 
-- That an existing answer is found, and that the records of an insecure answer are what the zone has.
+- That an existing answer is found, also if a server wrongly denies a name in between (choice G), and that the records of an insecure answer are what the zone has.
 - For R7, that a server's reply showed that a name lies in its zone before it sees more of the name.
 - That the cache only gets what `said` gave, and always the time of the question, and that each socket is closed.
 - What the caller has to do: give each query a new socket with a random port, pass on every event with the right time, and call `wake` when `next_timer` says so. `serve` gives each client a new number, which is proven there.
 
-**Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
+**Tested:** `lookuptest` runs the frozen cases and scenarios with simulated time, except those that need the network side, which [`later_test.go`](lookuptest/later_test.go) lists. A listed one that passes is an error too. Its own tests check the times of retries, late replies, servers without EDNS, servers that deny names in between, zones that move, full tables, and 300 random internets with servers that do anything. They also check that every socket is closed, and that a full table still answers what needs no server.
 
 **Speed:** on the computer where it was written, the costliest reply that we measured took 0.1 s of processor time. It has 64 KB and wrong P-256 signatures, and nearly all of that time goes to the 60 checks that a question may cost. A question about 14 zones that send 64 KB each time took 0.3 s. The contract allows 1 second.
 
