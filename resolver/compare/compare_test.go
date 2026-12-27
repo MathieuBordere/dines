@@ -151,12 +151,20 @@ func TestAskBoth(t *testing.T) {
 		}
 	}
 	var out strings.Builder
-	report(&out, found)
+	report(&out, found, false)
 	for _, want := range []string{"a.test. MX: another result\n", "a.test. NS: another result, but not when asked again\n",
 		"4 questions\n", "2 the same\n", "2 another result (1 not when asked again)\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
 		}
+	}
+	if strings.Contains(out.String(), "a.test. A:") {
+		t.Errorf("lists what is the same:\n%s", out.String())
+	}
+	out.Reset()
+	report(&out, found, true)
+	if !strings.Contains(out.String(), "a.test. A: the same\n") {
+		t.Errorf("doesn't list everything:\n%s", out.String())
 	}
 }
 

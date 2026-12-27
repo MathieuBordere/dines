@@ -29,7 +29,6 @@ rhybar.cz A
 www.rhybar.cz A
 servfail.nl A
 brokendnssec.net A
-badsign-a.test.dnssec-tools.org A
 
 # One mistake each (https://extended-dns-errors.com).
 valid.extended-dns-errors.com A

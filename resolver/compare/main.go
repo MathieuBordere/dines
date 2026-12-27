@@ -1,9 +1,10 @@
 // Compare asks the resolver and Unbound the same questions on the real internet, and lists where they differ. It isn't
 // part of the test suite: what name servers say changes all the time, so a person has to look at each difference.
 //
-//	compare [-names FILE] [-most N] [-every 200ms] PROGRAM
+//	compare [-names FILE] [-most N] [-every 200ms] [-all] PROGRAM
 //
-// Unbound comes from the image that ../test.sh builds. Both start with an empty cache and get the settings in root.conf.
+// Unbound comes from the image that ../test.sh builds, without signatures with SHA-1, which are off in ours too. Both
+// start with an empty cache and get the settings in root.conf.
 // The questions go to public name servers, which see this computer's address and the names.
 package main
 
@@ -39,18 +40,19 @@ func main() {
 	names := flag.String("names", "", "file with names, one per line, maybe with types; instead of names.txt")
 	most := flag.Int("most", 0, "ask only so many questions")
 	every := flag.Duration("every", 200*time.Millisecond, "time between two questions, to go easy on name servers")
+	all := flag.Bool("all", false, "also list the questions where they agree")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(os.Stdout, flag.Arg(0), *names, *most, *every); err != nil {
+	if err := run(os.Stdout, flag.Arg(0), *names, *most, *every, *all); err != nil {
 		fmt.Fprintln(os.Stderr, "compare:", err)
 		os.Exit(1)
 	}
 }
 
-func run(out io.Writer, program, names string, most int, every time.Duration) error {
+func run(out io.Writer, program, names string, most int, every time.Duration, all bool) error {
 	text := io.Reader(strings.NewReader(unusualNames))
 	if names != "" {
 		f, err := os.Open(names)
@@ -81,7 +83,7 @@ func run(out io.Writer, program, names string, most int, every time.Duration) er
 	}
 	defer theirs.stop()
 	found := askBoth(ourAddress, theirAddress, questions, every)
-	report(out, found)
+	report(out, found, all)
 	for _, p := range []*process{ours, theirs} {
 		if p.hasEnded() {
 			return fmt.Errorf("%s ended early:\n%s", p.name, p.log.String())
@@ -114,7 +116,7 @@ func startUnbound() (*process, error) {
 	return start("Unbound", theirAddress, func(folder string) *exec.Cmd {
 		return exec.Command("docker", "run", "--rm", "--init", "--network", "host",
 			"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-v", folder+":/work", "-w", "/work",
-			"--entrypoint", "reference", "dines-test", "unbound", "/work/config")
+			"--entrypoint", "reference", "dines-test", "unbound-no-sha1", "/work/config")
 	})
 }
 
@@ -212,7 +214,7 @@ func askBoth(ours, theirs string, questions []question, every time.Duration) []r
 	return found
 }
 
-func report(out io.Writer, found []result) {
+func report(out io.Writer, found []result, all bool) {
 	counts, passed := map[verdict]int{}, map[verdict]int{}
 	var ours, theirs []time.Duration
 	for _, r := range found {
@@ -223,7 +225,7 @@ func report(out io.Writer, found []result) {
 		ours, theirs = append(ours, r.ours.took), append(theirs, r.theirs.took)
 	}
 	for _, r := range found {
-		if r.verdict.isHarmless() {
+		if r.verdict.isHarmless() && !all {
 			continue
 		}
 		note := ""
