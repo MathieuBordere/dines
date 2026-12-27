@@ -651,6 +651,29 @@ func TestUnknownAlgorithmWithoutKeys(t *testing.T) {
 	})
 }
 
+// D11.2: a zone without DS records is insecure, even if it signs its data and has no keys for that. With DS records, it
+// needs its keys.
+func TestSignaturesWithoutKeys(t *testing.T) {
+	one := newZone("one.", true, "www.one. 60 A 192.0.2.80")
+	one.records = slices.DeleteFunc(one.records, func(rr dnstest.RR) bool { return rr.Type == dnstest.TypeDNSKEY })
+	signedLab(t, dnstest.ScenarioConfig{}, []*zone{one}, func(l *lab) {
+		l.want("www.one.", dnstest.TypeA, dnstest.RcodeServFail, false, "")
+		l.want("one.", dnstest.TypeDNSKEY, dnstest.RcodeServFail, false, "")
+	})
+	whole := newZone("whole.", true, "www.whole. 60 A 192.0.2.80")
+	signedLab(t, dnstest.ScenarioConfig{}, []*zone{whole}, func(l *lab) {
+		l.want("www.whole.", dnstest.TypeDNSKEY, 0, true, "")
+		l.want("nope.whole.", dnstest.TypeDNSKEY, dnstest.RcodeNXDomain, true, "")
+	})
+	two := newZone("two.", false, "www.two. 60 A 192.0.2.80")
+	signedLab(t, dnstest.ScenarioConfig{}, []*zone{two}, func(l *lab) {
+		two.key = dnstest.NewKey(dnstest.MustName("two."), dnstest.KSK)
+		l.want("www.two.", dnstest.TypeA, 0, false, "192.0.2.80")
+		l.want("www.two.", dnstest.TypeMX, 0, false, "")
+		l.want("two.", dnstest.TypeDNSKEY, 0, false, "")
+	})
+}
+
 // A DNAME record is judged under its own name, whatever is configured for names
 // below it.
 func TestDNAMEAboveOtherSettings(t *testing.T) {

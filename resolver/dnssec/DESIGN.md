@@ -24,6 +24,7 @@ In this order, because wrong rules are the biggest risk.
   - If a secure DS set leads to a secure zone below, it goes on from there.
   - It ends as bogus after 20 names, at a DS answer that is bogus by P, or if a name is proven missing without opt-out. If all servers fail, T applies.
   - These questions go straight to the servers of that zone, without minimal names in between. They show nothing new, because these servers were already asked for the whole name. Their results are cached, so another try of P doesn't repeat them.
+  - If a zone says that it has no DNSKEY records, its own signature can't show that, so this also counts as a set without a signature.
   - RRSIG records that were asked for are insecure right away (D11.5).
 - P. A bogus reply rules its server out for this exchange, and the next one is asked. After 3 bogus replies in one exchange, or when no server is left and at least one reply was bogus, the set is bogus. Only then it is remembered as bogus. If servers only failed, T applies. This also goes for keys and DS records.
 - Q. A question has 60 checks (D16). A digest of a key for a DS record counts as one too. Both are only tried if tag and algorithm agree, and if the key may sign zones by D1. What we don't support, and SHA-1 digests that decision 3 rules out, is skipped before and costs nothing.

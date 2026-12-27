@@ -114,10 +114,13 @@ impl<W: World> Validation<W> {
             Some(it) => it,
             None => (name.copy(), kind),
         };
-        match signer(rules, &owner, its_kind, heard) {
-            Some(signer) => self.judge_signed(rules, arrival, vault, &signer, name, kind, heard),
-            None => self.walk(rules, zone, &owner, its_kind, heard),
+        if let Some(signer) = signer(rules, &owner, its_kind, heard) {
+            // A zone that says it has no keys can't show that with them, so its DS records decide.
+            if kind != DNSKEY || !is_same(signer.bytes(), name.bytes()) {
+                return self.judge_signed(rules, arrival, vault, &signer, name, kind, heard);
+            }
         }
+        self.walk(rules, zone, &owner, its_kind, heard)
     }
 
     fn judge_keys(&mut self, rules: &Rules<W>, arrival: &Arrival<W>, name: &Name, heard: &Heard) -> Verdict<W>
