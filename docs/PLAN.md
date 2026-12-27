@@ -64,7 +64,7 @@ Build the resolver in Rattle, a language with proofs down to the program's bytes
 3. **Resolver with its proofs:** packets, cache, resolving, DNSSEC, network, then operation. Each is proven as it is written, because code that was only written to pass tests is hard to prove later. Crypto gets its first group of proofs. *Result: all frozen tests pass, and the main rules hold if the crypto is right.*
 4. **The rest of the crypto proofs:** RSA, ECDSA, Ed25519. *Result: that condition is gone.*
 5. **Whole program:** one theorem that joins the parts, with a list of everything it still assumes. See its [design](THEOREM.md). *Done on 27 December 2026.*
-6. **Use:** a comparison with Unbound on real domains, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
+6. **Use:** a [comparison with Unbound](../resolver/README.md#comparison-with-unbound) on real domains, *done on 27 December 2026*, then the [target environment](ENVIRONMENT.md), beside the current DNS at first.
 
 From step 3 on, the frozen tests of the finished parts run after every change. If one looks wrong, work stops until the owner decides.
 

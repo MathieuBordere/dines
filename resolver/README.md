@@ -267,6 +267,16 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 
 **Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for replies, connections, open questions and files (A5 to A8, A11), that every connection gets its turn, the log (A14), and how it starts.
 
+## Comparison with Unbound
+
+`compare` asked both the same 4,111 questions on the real internet on 27 December 2026: 155 about names with unusual or broken DNSSEC, 1,440 about 240 popular domains, and 2,516 about popular `www` names.
+
+- Unbound answered no question that the resolver failed.
+- Where only one says that an answer is secure, the reason is known: Ed448, which the contract leaves out; SHA-1 in a DS record, which this Unbound was built without; or an alias that led to another provider.
+- Half of the answers for `www` names came within 111 and 102 ms, from Unbound within 95 and 81 ms.
+
+It found two mistakes that no other test had: names in between that servers wrongly deny (choice G), and unsigned zones that sign their data without having keys. `lookuptest` covers both now.
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:
