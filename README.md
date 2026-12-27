@@ -28,7 +28,9 @@ What the two [theorems](docs/THEOREM.md) say is proven, without axioms: one abou
 
 - that it gets on: a system call that hangs, or work that never ends, would stop it. So the 13 seconds for a reply hold whenever the program waits, and not as a promise that it comes.
 - that it tries each query. It could report one as failed that it never sent.
-- that it closes the sockets that it no longer needs, and sets their options right
+- that it closes the sockets that it no longer needs, and sets their options right. It refuses descriptors from 4,096 on. The one for signals isn't followed by the proof.
+- that it keeps each random number for something useful. It only draws a new one after the last was used, but could waste one on an event in which nothing happens.
+- that a warning reaches its reader: Linux may write only a part of a line
 - that it starts with a right configuration, and ends after SIGTERM
 
 These are tested too, by the same tests.
@@ -49,6 +51,7 @@ These are tested too, by the same tests.
 
 | Not proven | Why | Tested |
 |---|---|---|
+| Of the whole program: that each signature was valid at the time of an event. The theorem about the server says so, but the one about the system calls only that it was valid at some time. | Its settings are chosen before the clocks are read | Frozen tests |
 | An answer that exists is found, and valid data is never called bogus. SERVFAIL is always allowed. | It depends on servers, and would need a proof of the whole search | Frozen tests, `lookuptest` |
 | An insecure answer is what its zone has | Nobody can know without signatures | Frozen tests |
 | The cache only gets what a server may say about its own zone (R2 to R4). What a reply says is proven, but not that only this is remembered. For signed zones, the signatures protect answers anyway. | Not tried | Frozen attack tests, `lookuptest` |

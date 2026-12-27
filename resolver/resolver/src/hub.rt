@@ -115,10 +115,10 @@ impl<W: World> Hub<W> {
 
     /// For one event, with a new random number.
     fn moment(&self) -> Result<Moment, i32>
-        always io { specs.Own (specs.Leaves io.old) io.log }
+        always io { specs.Own (specs.Drawing io.old) io.log }
         ensures io {
             elim result [
-              | Ok it ↦ (it.now ≡ self.now.now) × (it.calendar ≡ self.now.calendar) × specs.Rolled it.random io.old io.new
+              | Ok it ↦ (it.now ≡ self.now.now) × (it.calendar ≡ self.now.calendar) × specs.Drawn it.random io.old io.new
               | Err _ ↦ specs.Leaves io.old io.new
             ]
         }

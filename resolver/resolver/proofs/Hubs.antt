@@ -13,8 +13,7 @@ from Rattle.resolver.crate.needs use
     hub-impl-Hub-W-pass_packet-returns-goal, hub-impl-Hub-W-pass_packet-returns-in_err-moment-goal,
     hub-impl-Hub-W-step-returns-goal
 from Rattle.resolver.crate.proofs.Telling use
-    ended, leaves, nothing_done, nothing_opened, packet_passed, passed_with, passed_without, same,
-    what_is_done
+    drawing, ended, nothing_done, nothing_opened, packet_passed, passed_with, passed_without, same, what_is_done
 from Rattle.serve.types use Do, Nothing, Opened
 from RattleStatements.Proofs.OwnCalls use own_steps
 from std.Option use some
@@ -57,7 +56,7 @@ pub hub-impl-Hub-W-pass_packet-moment-moment-always {𝓁} :
     → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
     → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
     → hub-impl-Hub-W-pass_packet-moment-moment-always-goal {𝓁}
-hub-impl-Hub-W-pass_packet-moment-moment-always generics known = own_steps λ _ it. leaves it
+hub-impl-Hub-W-pass_packet-moment-moment-always generics known = own_steps λ _ it. drawing it
 
 pub hub-impl-Hub-W-pass_packet-returns-in_err-moment {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄

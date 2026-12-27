@@ -10,9 +10,10 @@ from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.resolver.crate.proofs.Stepping use one_more
 from Rattle.resolver.crate.proofs.Telling use carry
 from Rattle.resolver.specs use
-    Allowed, Exchange, Fails, Hub, IsAnywhere, Keeps, Ledger, Place, Receives, Rolled, ShowsDay, ShowsTime, Steps,
+    Allowed, Exchange, Fails, Hub, IsAnywhere, Keeps, Ledger, Place, Receives, Drawn, ShowsDay, ShowsTime, Steps,
     Story, Tells, Told, Turning, Turns, as_came, came_if, came_in, gets, heard_from, heard_if, hears, is_same,
-    is_started, is_success, later, ledger_of, origin_of, place_of, put, sender, server_at, takes_port, uses_of
+    is_started, is_success, later, ledger_of, origin_of, place_of, put, sender, server_at, does, draws, takes_port,
+        uses_of
 use Rattle.resolver.specs as specs
 from Rattle.resolve.types use address-Address as Address
 from Rattle.std.specs.System.Io use bytes_read
@@ -110,7 +111,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
 
   port_story : (before : Hub W) (number refused random : ℕ) (place : List ℕ) (to : Place) {path : List ℕ}
       {config : Config}
-      {first middle now : List Exchange} (call : Exchange) (rolled : Rolled random first middle)
+      {first middle now : List Exchange} (call : Exchange) (drawn : Drawn random first middle)
           → middle ++ [ call ] ≡ now
       → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
       → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
@@ -120,39 +121,40 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
           uses = put number (some (cond (is_success call.result) Bound (Datagram (refused + 1))))
               (uses_of before.table);
         })
-  port_story before number refused random place to {path} {config} call rolled is_next is uses there anywhere told =
+  port_story before number refused random place to {path} {config} call drawn is_next is uses there anywhere told =
       subst (λ calls. Story W settings Happens size path config calls told.history (state W before.server) _)
-        (ap (◌++ [ call ]) rolled.is_next ∙ is_next)
-        (takes_port rolled.call call random number refused place to
-          (carry told.story (rolled.before _ path config.listen)) rolled.rolls is uses there anywhere)
+        (ap (◌++ [ call ]) drawn.is_next ∙ is_next)
+        (does call (does drawn.call (carry told.story (drawn.before _ path config.listen))
+            (draws random drawn.is_draw refl))
+          (takes_port number refused random place to is uses refl there anywhere))
 
   pub trying_port : (before : Hub W) (number refused random : ℕ) (place : List ℕ) (to : Place)
-      {first middle now : List Exchange} (call : Exchange) → Rolled random first middle → middle ++ [ call ] ≡ now
+      {first middle now : List Exchange} (call : Exchange) → Drawn random first middle → middle ++ [ call ] ≡ now
       → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
       → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
       → IsAnywhere (1024 + random % 64512) to → Tells W settings Happens size before first now
-  trying_port before number refused random place to call rolled is_next is uses there anywhere path config told =
+  trying_port before number refused random place to call drawn is_next is uses there anywhere path config told =
       record {
         history = told.history; now = _; ledger = _;
-        story = port_story before number refused random place to call rolled is_next is uses there anywhere told;
+        story = port_story before number refused random place to call drawn is_next is uses there anywhere told;
       }
 
   pub port_tried : (before : Hub W) (table : Table) (number refused random : ℕ) (place : List ℕ) (to : Place)
       (what : Use)
-      {first middle now : List Exchange} (call : Exchange) → Rolled random first middle → middle ++ [ call ] ≡ now
+      {first middle now : List Exchange} (call : Exchange) → Drawn random first middle → middle ++ [ call ] ≡ now
       → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
       → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
       → IsAnywhere (1024 + random % 64512) to → what ≡ cond (is_success call.result) Bound (Datagram (refused + 1))
       → uses_of table ≡ put number (some what) (uses_of before.table)
       → Keeps W settings Happens size before first (record before { table = table }) now
-  port_tried before table number refused random place to what {now} call rolled is_next is uses there anywhere now_is
+  port_tried before table number refused random place to what {now} call drawn is_next is uses there anywhere now_is
       after path config told =
       record {
         text = told.text; is_whole = told.is_whole; heard = told.heard; history = told.history;
         story = subst (λ u. Story W settings Happens size path config now told.history (state W before.server)
             (record (ledger_of W before told.text told.is_whole told.heard) { uses = u }))
           (ap (λ w. put number (some w) (uses_of before.table)) (sym now_is) ∙ sym after)
-          (port_story before number refused random place to call rolled is_next is uses there anywhere told);
+          (port_story before number refused random place to call drawn is_next is uses there anywhere told);
       }
 
   -- ---- What came in

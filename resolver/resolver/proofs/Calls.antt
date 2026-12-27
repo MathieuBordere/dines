@@ -33,7 +33,7 @@ from Rattle.resolver.crate.proofs.Calling use
     rightly_heard, sent_to, shows_day, shows_time, to_place, trying, use_is
 from Rattle.resolver.crate.proofs.Passing use arrived_passed, is_nothing, next_passed, rests_until
 from Rattle.resolver.crate.proofs.Tables use front_is
-from Rattle.resolver.crate.proofs.Telling use chain, chained, ended, leaves, same, tells
+from Rattle.resolver.crate.proofs.Telling use drawing, chain, chained, ended, leaves, same, tells
 from Rattle.resolver.specs use
     accepts, asks, dials, is_success, ledger_of, put, reads, replies, reports, uses_of, writes, looks, Keeps, as_came,
     came_if, is_same, is_started, opened, server_at
@@ -264,8 +264,8 @@ pub hub-impl-Hub-W-get-moment-moment-always {𝓁} :
     → hub-impl-Hub-W-get-moment-moment-always-goal {𝓁}
 hub-impl-Hub-W-get-moment-moment-always generics known =
     let it = rw known.in_ok-receive.is at known.receive.ensures.io in
-    own_steps λ _ rolls. chained
-        (got_some known.args.self.old known.args.number known.in-Asked.field-0 known.in-Asked.field-1 it.call it.is_next it.is_call (use_is known.args.self.old.table known.args.number known.at-token.ensures.value known.in-Some.is known.in-Asked.is)) (leaves rolls)
+    own_steps λ _ it'. chained
+        (got_some known.args.self.old known.args.number known.in-Asked.field-0 known.in-Asked.field-1 it.call it.is_next it.is_call (use_is known.args.self.old.table known.args.number known.at-token.ensures.value known.in-Some.is known.in-Asked.is)) (drawing it')
 
 pub hub-impl-Hub-W-get-returns-in_err-moment {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -661,7 +661,7 @@ pub hub-impl-Hub-W-rest-moment-moment-always {𝓁} :
     → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
     → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
     → hub-impl-Hub-W-rest-moment-moment-always-goal {𝓁}
-hub-impl-Hub-W-rest-moment-moment-always generics known = own_steps λ _ it. leaves it
+hub-impl-Hub-W-rest-moment-moment-always generics known = own_steps λ _ it. drawing it
 
 pub hub-impl-Hub-W-rest-returns-in_err-moment {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄

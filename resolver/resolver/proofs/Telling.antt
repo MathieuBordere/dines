@@ -8,8 +8,9 @@ from Rattle.config.types use collected-Config as Config
 from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.resolver.crate.proofs.Tables use front_is
 from Rattle.resolver.specs use
-    Exchange, Fits, Hub, Keeps, Leaves, Ledger, Passes, Place, Rolled, Steps, Story, Telling, Tells, Told, after_event,
-    answer_of, as_came, does, goes_with, is_quietly, ledger_of, then, stays, uses_of, without_broken, without_first
+    Exchange, Fits, Hub, Keeps, Leaves, Ledger, Passes, Place, Drawing, Drawn, Steps, Story, Telling, Tells, Told,
+        after_event,
+    answer_of, as_came, does, draws, goes, has_number, ledger_of, then, stays, uses_of, without_broken, without_first
 use Rattle.resolver.specs as specs
 from Rattle.resolver.types use hub-Answer as Answer
 from Rattle.lookup.types use query-Query as Query, question-Moment as Moment
@@ -21,18 +22,11 @@ from Rattle.serve.types use
     server-Actions as Actions, server-Datagram,
     server-Server, watch-Report as Report, server-Event as Event, server-Outcome as Outcome
 from native.List use drop, get_elem?
-from std.Bool use Bool, true
+from std.Bool use Bool, cond, true
 from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
--- A random number is one more call that changes nothing.
-pub rolled_on : {number : ℕ} {first now : List Exchange} → Rolled number first now → Leaves first now
-rolled_on {number} {first} it ledger path listen =
-    subst (λ calls. Steps path listen first ledger calls ledger) it.is_next
-      (then it.call (it.before ledger path listen)
-        (is_quietly (subst (λ r. specs.is_quiet r.name ≡ true) (sym it.rolls.0) refl)))
 
 mod _ {W : Type 0} where
   -- What the hub holds when the server gets an event, apart from what the event itself takes.
@@ -113,18 +107,19 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
 
     pub passes_on : {first last : List Exchange} {history : History} {before after : State W} {ledger : Ledger}
         {random : ℕ} {event : Event} {outcome : Outcome} {seen : Seen}
-        → Story W settings Happens size path config first history before ledger → Rolled random first last
+        → Story W settings Happens size path config first history before ledger → ledger.drawn ≡ none
+        → Drawn random first last
         → Step W settings Happens before after event outcome seen → IsWithin size after
-        → Fits ledger (some random) seen.what
+        → Fits (record ledger { drawn = some random }) seen.what
         → Story W settings Happens size path config last
           (record { what = seen.what; actions = seen.actions; memory = after.office.memory } ∷ history) after
-          (after_event ledger seen.what seen.actions)
-    passes_on {history} {after} {ledger} {random} {event} {outcome} {seen} story rolled step within fits =
+          (after_event (record ledger { drawn = some random }) event seen.what seen.actions)
+    passes_on {history} {after} {ledger} {random} {event} {outcome} {seen} story unused drawn step within fits =
         subst (λ calls. Story W settings Happens size path config calls
             (record { what = seen.what; actions = seen.actions; memory = after.office.memory } ∷ history) after
-            (after_event ledger seen.what seen.actions)) rolled.is_next
-          (goes_with rolled.call random event outcome
-              (carry story (rolled.before ledger path config.listen)) rolled.rolls
+            (after_event (record ledger { drawn = some random }) event seen.what seen.actions)) drawn.is_next
+          (goes event outcome
+            (does drawn.call (carry story (drawn.before ledger path config.listen)) (draws random drawn.is_draw unused))
             step within fits)
 
   -- ---- Whole methods
@@ -143,6 +138,19 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
   pub tells : {before after : Hub W} {first now : List Exchange} → Keeps W settings Happens size before first after now
       → Tells W settings Happens size before first now
   tells keeps path config it = told (keeps path config it)
+
+  -- While a random number is drawn.
+  pub drawing : {hub : Hub W} {first now : List Exchange} → Drawing first now
+      → Tells W settings Happens size hub first now
+  drawing {hub} (inl it) = tells (same it)
+  drawing {hub} (inr (number, it)) = λ path config before. 
+      let drawn = record (ledger_of W hub before.text before.is_whole before.heard) { drawn = some number } in
+      record {
+      history = before.history; now = _; ledger = _;
+      story = subst (λ calls. Story W settings Happens size path config calls before.history (state W hub.server) drawn)
+          it.is_next
+        (does it.call (carry before.story (it.before _ path config.listen)) (draws number it.is_draw refl));
+    }
 
   pub leaves : {hub : Hub W} {first now : List Exchange} → Leaves first now
       → Tells W settings Happens size hub first now
@@ -165,32 +173,36 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
   -- ---- Events
 
   pub afterwards : {before between after : Hub W} {event : Event} {answer : Answer} (text : List ℕ) (is_whole : Bool)
-      (heard : Option specs.Heard) (it : Passes W settings Happens size between event after answer)
+      (heard : Option specs.Heard) (drawn : Option ℕ) → cond (has_number event) none drawn ≡ none
+      → (it : Passes W settings Happens size between event after answer)
       → IsBefore before between it.seen.what
-      → after_event (ledger_of W before text is_whole heard) it.seen.what it.seen.actions ≡ ledger_of W after text is_whole none
-  afterwards {before} {between} {after} text is_whole heard it kept i = record {
+      → after_event (record (ledger_of W before text is_whole heard)
+      { drawn = drawn }) event it.seen.what it.seen.actions
+        ≡ ledger_of W after text is_whole none
+  afterwards {before} {between} {after} text is_whole heard drawn used it kept i = record {
       uses = (sym (ap uses_of (it.same.0 ∙ kept.table))) i; text = text; is_whole = is_whole;
       now = some ((sym (it.same.1 ∙ kept.now)) i); calendar = some ((sym (it.same.2 ∙ kept.calendar)) i);
       left = (sym (ap (map as_came) it.same.3 ∙ kept.waiting)) i;
       owed = (sym (it.owed ∙ ap (◌++ it.seen.actions.datagrams) kept.datagrams)) i;
       unsent = (sym (it.unsent ∙ ap (◌++ it.seen.actions.queries) kept.queries)) i;
       unsaid = (sym (it.unsaid ∙ ap (◌++ it.seen.actions.reports) kept.reports)) i;
-      heard = none;
+      heard = none; drawn = used i;
     }
 
   -- `fits` may use that the hub's ledger is the one of the story.
   unfoldable pub with_random : {before between after : Hub W} {first now : List Exchange} {random : ℕ} {event : Event}
       {answer : Answer}
       {path : List ℕ} {config : Config}
-      → (it : Told W settings Happens size path config before first) → Rolled random first now
+      → (it : Told W settings Happens size path config before first) → Drawn random first now
+      → has_number event ≡ true
       → (step : Passes W settings Happens size between event after answer) → IsBefore before between step.seen.what
-      → Fits (ledger_of W before it.text it.is_whole it.heard) (some random) step.seen.what
+      → Fits (record (ledger_of W before it.text it.is_whole it.heard) { drawn = some random }) step.seen.what
       → Told W settings Happens size path config after now
-  with_random {before} {after} {now} {event} {path} {config} it rolled step kept fits = record {
+  with_random {before} {after} {now} {random} {event} {path} {config} it drawn numbered step kept fits = record {
       text = it.text; is_whole = it.is_whole; heard = none; history = _;
       story = subst (Story W settings Happens size path config now _ (state W after.server))
-        (afterwards it.text it.is_whole it.heard step kept)
-        (passes_on it.story rolled
+        (afterwards it.text it.is_whole it.heard (some random) (ap (λ b. cond b none (some random)) numbered) step kept)
+        (passes_on it.story refl drawn
           (subst (λ s. Step W settings Happens (state W s)
               (state W after.server) event step.outcome step.seen) kept.server
             step.is_step)
@@ -254,14 +266,15 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
   -- The first packet that waited.
   pub packet_passed : (before : Hub W) (from : Place) (packet : _) (others : List (Place × List ℕ)) (bytes : ℕ)
       {after : Hub W} {answer : Answer} {first now : List Exchange} (moment : Moment)
-      → (moment.now ≡ before.now) × (moment.calendar ≡ before.calendar) × Rolled moment.random first now
+      → (moment.now ≡ before.now) × (moment.calendar ≡ before.calendar) × Drawn moment.random first now
       → get_elem? before.waiting 0 ≡ some (from, packet.now) → others ≡ drop 1 before.waiting
       → Passes W settings Happens size (record before { waiting = others; bytes = bytes })
       (Packet moment from packet) after
         answer
       → Keeps W settings Happens size before first after now
-  packet_passed before from packet others bytes moment (now, calendar, rolled) first rest step path config it =
+  packet_passed before from packet others bytes moment (now, calendar, drawn) first rest step path config it =
       let what = packet_seen step.is_step in
-      with_random it rolled step (packet_before others bytes what rest)
-        (subst (Fits (ledger_of W before it.text it.is_whole it.heard) (some moment.random)) (sym what)
+      with_random it drawn refl step (packet_before others bytes what rest)
+        (subst (Fits (record (ledger_of W before it.text it.is_whole it.heard) { drawn = some moment.random }))
+            (sym what)
           ((ap some (sym now), ap some (sym calendar), refl), _, ap (map as_came) (front_is before.waiting first)))

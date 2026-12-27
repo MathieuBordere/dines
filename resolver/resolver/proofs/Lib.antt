@@ -12,6 +12,7 @@ pub mod Others
 pub mod Passing
 pub mod Queries
 pub mod Singles
+mod Standard
 pub mod Starts
 pub mod Stepping
 pub mod Tables

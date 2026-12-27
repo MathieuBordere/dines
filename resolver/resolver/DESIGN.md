@@ -26,14 +26,15 @@ And it never panics.
 
 - **What goes over TCP** is the second stage. Until then the run may have events about connections that never happened. The seven points hold anyway, but "the client" of a reply over TCP, and "the server said so" for data over TCP, are only as true as the tested code. The latter also reaches clients over UDP, through the cache. Signatures still protect signed zones.
 - That the program gets on: Linux may let a call wait, and a program that is always busy never waits. So this is no promise that a reply comes, only that nobody waits too long whenever the program is idle.
-- That Linux delivers what is sent, writes all of a line, or tells of all that came in.
+- That Linux delivers what is sent, writes all of a line, or tells of all that came in. A packet for which it gives no internet address as its sender is dropped.
 - That each query is tried. A program that reports all of them as failed would pass.
 - That the socket of each finished query is closed, or that sockets have the right options.
 - At which moment a signature was valid: only that it was at some moment. Only the first theorem says which. The settings of the proof are fixed before the clocks are read.
 - What the other lines in the log say, or that somebody reads them.
 - That the program starts, or ends after SIGTERM. While it starts, the claim doesn't yet say that the address it listens on is the one in the file.
 - When a query counts as failed after it was sent. The run may hear that at any time.
-- Which descriptors get closed: `close` is always allowed, and the claim then forgets the use of that number. Descriptors from 4,096 on are refused, and the one for signals isn't followed, because the program only gives it to `epoll`.
+- That each random number is worth something. No number is drawn before the last one is used, for a port or by an event. But a program that dislikes one could waste it on an event in which nothing happens.
+- Which descriptors get closed: `close` is always allowed, and the claim then forgets the use of that number, but for 0, 1 and 2. [`Standard.antt`](proofs/Standard.antt) shows that those never become anything else. Descriptors from 4,096 on are refused, and the one for signals isn't followed, because the program only gives it to `epoll`.
 - Rattle's own calls for memory. They aren't in its list of calls.
 
 ## The trial
@@ -67,7 +68,7 @@ Nothing of this is visible to the tests: all 304 frozen tests and `resolvertest`
 The design was to compare lists: all packets that came in with all packets of the run. What is proven is one **story** instead, which says the same and more, because it also fixes the order:
 
 - [`Ledgers.antt`](specs/Ledgers.antt) lists the system calls that the program may make. A ledger holds what is known after some calls: the use of each descriptor, the clocks, the packets that the server didn't get yet, and what it wants to be sent or logged. For each call, `Allowed` says when it may happen and how it changes the ledger. For example, `sendto` on the listening socket is only allowed for the first reply in the ledger, and removes it.
-- [`Stories.antt`](specs/Stories.antt) puts the calls and the steps of the server in one order. A step is only allowed with what the ledger has: its first packet, its clocks, and a random number that was just taken. `epoll_wait` with a time above 0 is only allowed when nothing is left.
+- [`Stories.antt`](specs/Stories.antt) puts the calls and the steps of the server in one order. A step is only allowed with what the ledger has: its first packet, its clocks, and the random number that was drawn last and not used yet. `epoll_wait` with a time above 0 is only allowed when nothing is left.
 - `Claim` is the theorem: after each call, there is a story of exactly the calls so far, and the first theorem holds for its run. Before the server is there, the calls are only those of the start.
 - [`Hubs.antt`](specs/Hubs.antt) isn't part of the claim. It says what the functions of `hub.rt` promise to each other.
 - [`Guarantee.antt`](proofs/Guarantee.antt) pins what the verdict about the executable says: this claim after each call, and no panics.

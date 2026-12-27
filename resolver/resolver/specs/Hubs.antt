@@ -15,7 +15,7 @@ from Rattle.serve.types use
 from std.Bool use Bool, true
 from std.List use List, map, ◌++◌
 from std.Logic use ◌⊎◌
-from std.Option use Option, some
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 abbrev pub as_came : Place × List ℕ → Came
@@ -46,6 +46,7 @@ mod _ (W : Type 0) where
   ledger_of hub text is_whole heard = record {
       uses = uses_of hub.table; text = text; is_whole = is_whole; now = some hub.now; calendar = some hub.calendar;
       left = map as_came hub.waiting; owed = hub.datagrams; unsent = hub.queries; unsaid = hub.reports; heard = heard;
+      drawn = none;
     }
 
 mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ) where

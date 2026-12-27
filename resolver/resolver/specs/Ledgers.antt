@@ -1,6 +1,6 @@
 -- Which system calls the program may make, and what each of them changes. `Stories` ties them to the server.
 
-from Prim.Native.Nat use max, min, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Prim.Native.Nat use max, min, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Prim.Native.String use String
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Numbers.Decimal use of_natural
@@ -40,6 +40,9 @@ opened (pos number) it uses =
     cond (ltb number 4096) (elim (uses number) [ some _ ↦ uses | none ↦ put number (some it) uses ]) uses
 opened (negsuc _) _ uses = uses
 
+abbrev pub closed : ℕ → Uses → Uses
+closed number uses = cond (ltb number 3) uses (put number none uses)
+
 -- The same, as the program keeps it.
 abbrev pub uses_of : table-Table → Uses
 uses_of table number = get_or table.uses number none
@@ -68,11 +71,14 @@ pub record Ledger : Type 0 where
   pub unsaid : List Report
   -- What a name server just sent, and to which descriptor.
   pub heard : Option Heard
+  -- A random number that wasn't used yet.
+  pub drawn : Option ℕ
 
 abbrev pub at_first : Ledger
 at_first = record {
     uses = λ number. cond (ltb number 3) (some Standard) none; text = []; is_whole = false; now = none; calendar = none;
     left = []; owed = []; unsent = []; unsaid = []; heard = none;
+    drawn = none;
   }
 
 -- ---- What the calls bring
@@ -89,6 +95,11 @@ is_started (negsuc n) = eqb n 114
 abbrev pub is_end : ℤ → Bool
 is_end (pos zero) = true
 is_end _ = false
+
+-- Whether `getrandom` gave all 8 bytes.
+abbrev pub is_drawn : ℤ → Bool
+is_drawn (pos count) = eqb count 8
+is_drawn (negsuc _) = false
 
 abbrev pub received : Exchange → (index : ℕ) → (buffer : List ℕ) → List ℕ
 received call index buffer = filled buffer (get_or call.received index [])
@@ -131,6 +142,12 @@ abbrev pub heard_from : (number token : ℕ) → Address → Exchange → ℤ �
 heard_from number token address call (pos _) = heard_if number token address (sender call) (bytes_read call)
 heard_from _ _ _ _ (negsuc _) = none
 
+-- This call gave a random number.
+abbrev pub Draws : Exchange → ℕ → Type 0
+Draws call number =
+    (call.request ≡ request "getrandom" [ 8, 0 ] []) × (is_drawn call.result ≡ true)
+    × (number ≡ of_little_endian (received call 0 (replicate 8 0)))
+
 -- ---- The log
 
 abbrev pub starts_with : (part text : List ℕ) → Bool
@@ -154,7 +171,7 @@ line_of InvalidKeys = log-INVALID_KEYS ++ [ 10 ]
 -- They bring nothing in and send nothing out.
 abbrev pub is_quiet : String → Bool
 is_quiet name =
-    is_named "epoll_ctl_add" name || is_named "epoll_ctl_mod" name || is_named "getrandom" name || is_named "listen" name
+    is_named "epoll_ctl_add" name || is_named "epoll_ctl_mod" name || is_named "listen" name
     || is_named "prlimit64" name || is_named "rt_sigprocmask_block" name || is_named "setsockopt_nodelay" name
     || is_named "setsockopt_reuseaddr" name || is_named "signalfd4" name
 
@@ -165,12 +182,11 @@ IsConnection it = (it ≡ some Guest) ⊎ (it ≡ some Line)
 pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchange) : Ledger → Type 0 where
   is_quietly : is_quiet one.request.name ≡ true → Allowed path listen now one now
 
-  -- The file with the settings.
-  opens_settings : one.request ≡ request "openat" [ 0xffff_ff9c, 0x8_0100, 0 ] [ path ++ [ 0 ] ]
-      → Allowed path listen now one
-          (record now { uses = opened one.result Settings now.uses; text = []; is_whole = false })
+  -- The file with the settings is opened before anything else happened, and read once.
+  opens_settings : now ≡ at_first → one.request ≡ request "openat" [ 0xffff_ff9c, 0x8_0100, 0 ] [ path ++ [ 0 ] ]
+      → Allowed path listen now one (record now { uses = opened one.result Settings now.uses })
   reads_settings : (number size : ℕ) → one.request ≡ request "read" [ number, size ] []
-      → now.uses number ≡ some Settings
+      → now.uses number ≡ some Settings → now.is_whole ≡ false
       → Allowed path listen now one (record now { text = now.text ++ bytes_read one; is_whole = is_end one.result })
 
   -- Descriptors.
@@ -183,8 +199,9 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
   accepts : (number : ℕ) (sent : List (List ℕ)) → one.request ≡ request "accept4" [ number, 1, 0x8_0800 ] sent
       → now.uses number ≡ some Door
       → Allowed path listen now one (record now { uses = opened one.result Guest now.uses })
+  -- 0, 1 and 2 keep their use, so none of them can become a socket for UDP. `write` goes to 1.
   closes : (number : ℕ) → one.request ≡ request "close" [ number ] []
-      → Allowed path listen now one (record now { uses = put number none now.uses })
+      → Allowed path listen now one (record now { uses = closed number now.uses })
 
   -- The clocks: 1 is the monotonic one, and 0 the calendar.
   reads_clock : one.request ≡ request "clock_gettime" [ 1 ] [] → is_success one.result ≡ true
@@ -193,6 +210,12 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
   reads_calendar : one.request ≡ request "clock_gettime" [ 0 ] [] → is_success one.result ≡ true
       → Allowed path listen now one (record now { calendar = some (seconds (received one 0 (replicate 16 0))) })
   reads_no_clock : (clock : ℕ) → one.request ≡ request "clock_gettime" [ clock ] [] → is_success one.result ≡ false
+      → Allowed path listen now one now
+
+  -- A random number is used, for a port or by an event, before there is another one.
+  draws : (number : ℕ) → Draws one number → now.drawn ≡ none
+      → Allowed path listen now one (record now { drawn = some number })
+  draws_nothing : one.request ≡ request "getrandom" [ 8, 0 ] [] → is_drawn one.result ≡ false
       → Allowed path listen now one now
 
   -- Whether something happened, without waiting. `Stories` says when the program may wait.
@@ -220,7 +243,16 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
       → now.uses number ≡ some Desk → now.owed ≡ reply ∷ others → place_of place ≡ some reply.to
       → Allowed path listen now one (record now { owed = others })
 
-  -- A query over UDP. `Stories` says how its socket gets a random port, and any port will do after ten of them.
+  -- A query over UDP. Its socket gets a random port, and any port will do after ten of them were refused.
+  takes_port : (number refused random : ℕ) (place : List ℕ) (it : Place)
+      → one.request ≡ request "bind" [ number, 1, length place ] [ place ]
+      → now.uses number ≡ some (Datagram refused) → now.drawn ≡ some random → place_of place ≡ some it
+      → IsAnywhere (1024 + random % 64512) it
+      → Allowed path listen now one
+          (record now {
+            uses = put number (some (cond (is_success one.result) Bound (Datagram (refused + 1)))) now.uses;
+            drawn = none;
+          })
   binds_any : (number refused : ℕ) (place : List ℕ) (it : Place)
       → one.request ≡ request "bind" [ number, 1, length place ] [ place ]
       → now.uses number ≡ some (Datagram refused) → 10 ≤ refused → place_of place ≡ some it → IsAnywhere 0 it
@@ -283,6 +315,18 @@ Leaves first now = (ledger : Ledger) → Does ledger first ledger now
 
 -- ---- What the functions that make one of these calls promise
 
+-- What `system::roll` gives: some calls that change nothing, and then a random number.
+pub record Drawn (number : ℕ) (first now : List Exchange) : Type 0 where
+  pub middle : List Exchange
+  pub before : Leaves first middle
+  pub call : Exchange
+  pub is_next : middle ++ [ call ] ≡ now
+  pub is_draw : Draws call number
+
+-- The same, in the middle of it.
+abbrev pub Drawing : (first now : List Exchange) → Type 0
+Drawing first now = Leaves first now ⊎ ((number : ℕ) × Drawn number first now)
+
 -- Only the uses of descriptors change.
 abbrev pub Turns : (before : Uses) (first : List Exchange) (after : Uses) → List Exchange → Type 0
 Turns before first after now =
@@ -305,12 +349,12 @@ TurningAt listen before first now = (after : Uses) × TurnsAt listen before firs
 abbrev pub Loads : (path : List ℕ) (before : Uses) (text : List ℕ) (first : List Exchange) (after : Uses)
     → List Exchange → Type 0
 Loads path before text first after now =
-    (ledger : Ledger) → ledger.uses ≡ before → ledger.text ≡ [] → (listen : Place)
+    (ledger : Ledger) → ledger.uses ≡ before → ledger ≡ at_first → (listen : Place)
     → Steps path listen first ledger now (record ledger { uses = after; text = text; is_whole = true })
 
 abbrev pub Loading : (path : List ℕ) (before : Uses) (first now : List Exchange) → Type 0
 Loading path before first now =
-    (ledger : Ledger) → ledger.uses ≡ before → ledger.text ≡ [] → (listen : Place)
+    (ledger : Ledger) → ledger.uses ≡ before → ledger ≡ at_first → (listen : Place)
     → (after : Ledger) × Steps path listen first ledger now after
 
 -- The monotonic clock showed this time, or the calendar.

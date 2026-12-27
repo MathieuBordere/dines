@@ -11,9 +11,10 @@ from Rattle.resolver.crate.needs use
     system-roll-returns-in_8-goal, system-roll-returns-in_default-goal, system-subscribe-new-always-goal,
     system-subscribe-returns-goal
 from Rattle.resolver.crate.proofs.Filling use fills, front_of, second, third, whole
-from Rattle.resolver.crate.proofs.Stepping use both, nothing, quietly, still, still_then, turns
+from Rattle.resolver.crate.proofs.Stepping use once, both, nothing, quietly, still, still_then, turns
 from Rattle.resolver.specs use
-    Exchange, Fails, Leaves, Receives, Turning, Uses, closes, filled, is_success, place_in, put
+    Drawing, is_drawn, draws_nothing, Exchange, Fails, Leaves, Receives, Turning, Uses, closed, closes, filled,
+    is_success, place_in
 from Rattle.std.specs.System.Linux use Appends, request
 from Rattle.std.specs.System.Signals use
     BacksOut, IsSubscribing, OpensAndAsks, has_asked, has_backed_out, has_opened, not_blocked, not_opened, too_late
@@ -24,10 +25,9 @@ from RattleDenotation.Platform use SystemRequest
 from RattleIntegers.Integer use negsuc, pos, positive_part, ℤ
 from RattleStatements.Proofs.OwnCalls use own_steps
 from native.List use get_or, replicate, take
-from std.Bool use false
+from std.Bool use Bool, true, false
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {signals : List Signal} {first : List Exchange} where
@@ -38,7 +38,7 @@ mod _ {signals : List Signal} {first : List Exchange} where
   backed_out : {now : List Exchange} {error : ℕ} → BacksOut signals first now error → (uses : Uses)
       → Turning uses first now
   backed_out (file, _, asked, it) uses =
-      (_, still_then (both_asked asked) (turns {uses = uses} (put file none) it λ _ _ _. closes file it.is_call.0))
+      (_, still_then (both_asked asked) (turns {uses = uses} (closed file) it λ _ _ _. closes file it.is_call.0))
 
   subscribing : {now : List Exchange} → IsSubscribing signals first now → (uses : Uses) → Turning uses first now
   subscribing (has_opened it) uses = (uses, still (quietly it refl))
@@ -66,15 +66,42 @@ system-subscribe-returns known = record { plain = tt; io = elim known.match-new.
 pub system-roll-loop-bytes-init {𝓁} : system-roll-loop-bytes-init-goal {𝓁}
 system-roll-loop-bytes-init known = nothing
 
+not_drawn : (result : ℤ) → is_success result ≡ false → is_drawn result ≡ false
+not_drawn (pos _) never = cc only never
+not_drawn (negsuc _) _ = refl
+
+-- Whatever the program does with it afterwards.
+drawn_or_not : {first middle now : List Exchange} → Leaves first middle
+    → Appends (request "getrandom" [ 8, 0 ] []) middle now → Drawing first now
+drawn_or_not {first} {middle} {now} before it = go (is_drawn it.call.result) refl
+  where
+    go : (test : Bool) → is_drawn it.call.result ≡ test → Drawing first now
+    go true is = inr (_, record {
+          middle = middle; before = before; call = it.call; is_next = it.is_next; is_draw = (it.is_call.0, is, refl);
+        })
+    go false is = inl (both before (λ _ _ _. once it (draws_nothing it.is_call.0 is)))
+
 pub system-roll-getrandom-always {𝓁} : system-roll-getrandom-always-goal {𝓁}
-system-roll-getrandom-always known = own_steps λ _ it. both known.loop-bytes.invariant (quietly it refl)
+unfolding replicate
+system-roll-getrandom-always known = own_steps λ _ it. drawn_or_not known.loop-bytes.invariant it
 
 pub system-roll-returns-in_default {𝓁} : system-roll-returns-in_default-goal {𝓁}
+unfolding replicate
 system-roll-returns-in_default known =
-    record { plain = tt; io = both known.loop-bytes.invariant (quietly known.getrandom.ensures.io.0 refl) }
+    let (it, gave) = known.getrandom.ensures.io in
+    record { plain = tt; io = both known.loop-bytes.invariant (λ _ _ _. once it (draws_nothing it.is_call.0
+        (ap is_drawn (sym gave.0)
+            ∙ not_drawn known.getrandom.result (rw known.in-Err.is at known.checked.ensures.value)))) }
 
 pub system-roll-loop-bytes-preserved {𝓁} : system-roll-loop-bytes-preserved-goal {𝓁}
-system-roll-loop-bytes-preserved known = both known.loop-bytes.invariant (quietly known.getrandom.ensures.io.0 refl)
+unfolding replicate
+system-roll-loop-bytes-preserved known =
+    let (it, gave) = known.getrandom.ensures.io in
+    both known.loop-bytes.invariant (λ _ _ _. once it (draws_nothing it.is_call.0
+        (ap is_drawn (sym gave.0) ∙ elim known.match-checked.branch [
+          | inl way ↦ ap is_drawn (rw way.in-Ok.is at known.checked.ensures.value) ∙ grind only (way.in_default.is)
+          | inr way ↦ not_drawn known.getrandom.result (rw way.in-Err.is at known.checked.ensures.value)
+        ])))
 
 pub system-roll-returns-in_8 {𝓁} : system-roll-returns-in_8-goal {𝓁}
 unfolding replicate
@@ -84,7 +111,8 @@ system-roll-returns-in_8 known =
       plain = tt;
       io = record {
         middle = known.loop-bytes.io; before = known.loop-bytes.invariant; call = it.call; is_next = it.is_next;
-        rolls = (it.is_call.0, sym gave.0 ∙ rw known.in-Ok.is at known.checked.ensures.value ∙ ap pos known.in_8.is,
+        is_draw = (it.is_call.0,
+          ap is_drawn (sym gave.0 ∙ rw known.in-Ok.is at known.checked.ensures.value ∙ ap pos known.in_8.is),
           known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian (whole _ _ _ gave.1.0.1 gave.1.1.0));
       };
     }

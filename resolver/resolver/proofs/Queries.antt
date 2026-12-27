@@ -27,7 +27,7 @@ from Rattle.resolver.crate.proofs.Calling use
     at_least_nothing, by_call, port_tried, to_place, trying, trying_port, turned, turning, use_is
 from Rattle.resolver.crate.proofs.Passing use broken_passed, gone, message_passed, next_passed, noted
 from Rattle.resolver.crate.proofs.Tables use front_is
-from Rattle.resolver.crate.proofs.Telling use ended, leaves, same
+from Rattle.resolver.crate.proofs.Telling use drawing, ended, leaves, same
 from Rattle.resolver.specs use IsAnywhere, binds_any, is_success, joins, ledger_of, put, uses_of
 from Rattle.resolver.types use Bound, Datagram, Joined
 from RattleStatements.Proofs.OwnCalls use own_steps
@@ -55,7 +55,7 @@ pub hub-impl-Hub-W-broken-moment-moment-always {𝓁} :
     → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
     → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
     → hub-impl-Hub-W-broken-moment-moment-always-goal {𝓁}
-hub-impl-Hub-W-broken-moment-moment-always generics known = own_steps λ _ it. leaves it
+hub-impl-Hub-W-broken-moment-moment-always generics known = own_steps λ _ it. drawing it
 
 pub hub-impl-Hub-W-broken-returns-in_err-moment {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -95,7 +95,7 @@ pub hub-impl-Hub-W-next-moment-moment-always {𝓁} :
     → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
     → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
     → hub-impl-Hub-W-next-moment-moment-always-goal {𝓁}
-hub-impl-Hub-W-next-moment-moment-always generics known = own_steps λ _ it. leaves it
+hub-impl-Hub-W-next-moment-moment-always generics known = own_steps λ _ it. drawing it
 
 pub hub-impl-Hub-W-next-returns-in_err-moment {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -126,7 +126,7 @@ pub hub-impl-Hub-W-pass_message-moment-moment-always {𝓁} :
     → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
     → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
     → hub-impl-Hub-W-pass_message-moment-moment-always-goal {𝓁}
-hub-impl-Hub-W-pass_message-moment-moment-always generics known = own_steps λ _ it. leaves it
+hub-impl-Hub-W-pass_message-moment-moment-always generics known = own_steps λ _ it. drawing it
 
 pub hub-impl-Hub-W-pass_message-returns-in_err-moment {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -252,7 +252,7 @@ pub hub-impl-Hub-W-take_port-roll-always {𝓁} :
     → ⦃the-log-Log-read : log-Log-read-Hidden {𝓁}⦄
     → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
     → hub-impl-Hub-W-take_port-roll-always-goal {𝓁}
-hub-impl-Hub-W-take_port-roll-always generics known = own_steps λ _ it. leaves it
+hub-impl-Hub-W-take_port-roll-always generics known = own_steps λ _ it. drawing it
 
 pub hub-impl-Hub-W-take_port-returns-in_err-roll {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄

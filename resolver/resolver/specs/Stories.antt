@@ -1,72 +1,65 @@
 -- The theorem about `main`: its system calls and a run of the server are one story. `docs/THEOREM.md` has the same in
 -- plain language.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.cache.specs.Store use Memory
 from Rattle.config.specs.Entries use AreOnce, AreRead, IsMade
 from Rattle.config.specs.Text use lines
 from Rattle.config.types use collected-Config as Config, entry-Entry as Entry
-from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.dnssec.types use settings-Settings as Settings
 from Rattle.lookup.specs.Questions use Question
 from Rattle.lookup.types use query-Query as Query, question-Moment as Moment
 from Rattle.resolver.specs.Ledgers use
-    Allowed, Came, Exchange, Leaves, Ledger, Steps, at_first, is_success, put, received
-from Rattle.resolver.specs.Places use IsAnywhere, Place, place_of
-from Rattle.resolver.types use Asked, Bound, Datagram
+    Allowed, Came, Exchange, Ledger, Steps, at_first
+from Rattle.resolver.specs.Places use Place
+from Rattle.resolver.types use Asked
 from Rattle.serve.specs.Promises use InOrder, Promise
 from Rattle.serve.specs.Runs use
     Happening, History, IsNew, IsWithin, Seen, Step, arrived, broke, came, checked, connected, rested, took, woke, wrote
 from Rattle.serve.specs.States use State
-from Rattle.serve.types use server-Actions as Actions, server-Event as Event, server-Outcome as Outcome
+from Rattle.serve.types use
+    Arrived, Broken, Next, Packet, server-Actions as Actions, server-Event as Event, server-Outcome as Outcome
 from Rattle.std.specs.System.Linux use request
-from RattleIntegers.Integer use pos
 from native.Bool use eqb
-from native.List use drop, length, replicate
-from std.Bool use cond, true
+from native.List use drop
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use Lift, ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- ---- An event
 
--- This call gave a random number.
-abbrev pub Rolls : Exchange → ℕ → Type 0
-Rolls call number =
-    (call.request ≡ request "getrandom" [ 8, 0 ] []) × (call.result ≡ pos 8)
-    × (number ≡ of_little_endian (received call 0 (replicate 8 0)))
-
--- What `system::roll` gives: some calls that change nothing, and then such a one.
-pub record Rolled (number : ℕ) (first now : List Exchange) : Type 0 where
-  pub middle : List Exchange
-  pub before : Leaves first middle
-  pub call : Exchange
-  pub is_next : middle ++ [ call ] ≡ now
-  pub rolls : Rolls call number
-
-abbrev pub IsNow : Ledger → (random : Option ℕ) → Moment → Type 0
-IsNow ledger random moment =
-    (ledger.now ≡ some moment.now) × (ledger.calendar ≡ some moment.calendar) × (random ≡ some moment.random)
+abbrev pub IsNow : Ledger → Moment → Type 0
+IsNow ledger moment =
+    (ledger.now ≡ some moment.now) × (ledger.calendar ≡ some moment.calendar) × (ledger.drawn ≡ some moment.random)
 
 -- When the server may get this event. Those of connections say nothing about TCP.
-abbrev pub Fits : Ledger → (random : Option ℕ) → Happening → Type 0
-Fits ledger random (came moment from packet) =
-    IsNow ledger random moment × (others : List Came) × (ledger.left ≡ record { from = from; packet = packet } ∷ others)
-Fits ledger random (arrived moment origin packet) =
-    IsNow ledger random moment
+abbrev pub Fits : Ledger → Happening → Type 0
+Fits ledger (came moment from packet) =
+    IsNow ledger moment × (others : List Came) × (ledger.left ≡ record { from = from; packet = packet } ∷ others)
+Fits ledger (arrived moment origin packet) =
+    IsNow ledger moment
     × ((origin.tcp ≡ true)
       ⊎ ((number : ℕ) × (ledger.heard ≡ some (record { number = number; origin = origin; packet = packet }))
         × (ledger.uses number ≡ some (Asked origin.token origin.address))))
-Fits ledger random (broke moment _) = IsNow ledger random moment
-Fits ledger random (took moment _ _) = IsNow ledger random moment
-Fits ledger random (checked moment) = IsNow ledger random moment
-Fits ledger random (woke moment) = IsNow ledger random moment
-Fits ledger _ (connected now _ _) = ledger.now ≡ some now
-Fits ledger _ (wrote now _ _) = ledger.now ≡ some now
-Fits ledger _ (rested now) = ledger.now ≡ some now
-Fits _ _ _ = Unit
+Fits ledger (broke moment _) = IsNow ledger moment
+Fits ledger (took moment _ _) = IsNow ledger moment
+Fits ledger (checked moment) = IsNow ledger moment
+Fits ledger (woke moment) = IsNow ledger moment
+Fits ledger (connected now _ _) = ledger.now ≡ some now
+Fits ledger (wrote now _ _) = ledger.now ≡ some now
+Fits ledger (rested now) = ledger.now ≡ some now
+Fits _ _ = Unit
+
+-- Whether an event has a random number, which can't be used again then.
+abbrev pub has_number : Event → Bool
+has_number (Packet _ _ _) = true
+has_number (Arrived _ _ _) = true
+has_number (Broken _ _) = true
+has_number (Next _) = true
+has_number _ = false
 
 abbrev pub without_first : Happening → List Came → List Came
 without_first (came _ _ _) left = drop 1 left
@@ -81,11 +74,11 @@ abbrev pub without_broken : Happening → List Query → List Query
 without_broken (broke _ token) unsent = without token unsent
 without_broken _ unsent = unsent
 
-abbrev pub after_event : Ledger → Happening → Actions → Ledger
-after_event ledger what actions = record ledger {
+abbrev pub after_event : Ledger → Event → Happening → Actions → Ledger
+after_event ledger event what actions = record ledger {
     left = without_first what ledger.left; owed = ledger.owed ++ actions.datagrams;
     unsent = without_broken what ledger.unsent ++ actions.queries; unsaid = ledger.unsaid ++ actions.reports;
-        heard = none;
+    heard = none; drawn = cond (has_number event) none ledger.drawn;
   }
 
 -- ---- The start
@@ -127,30 +120,12 @@ mod _ (W : Type 0) (settings : Settings) (Happens : ℕ → Type 0) (size : ℕ)
         (number most milliseconds : ℕ) → Story earlier history now ledger
         → one.request ≡ request "epoll_wait" [ number, most, milliseconds ] []
         → MayWait history now ledger milliseconds → Story (earlier ++ [ one ]) history now ledger
-    -- Each random number is used once: for a port or for an event.
-    takes_port : {earlier : List Exchange} {history : History} {now : State W} {ledger : Ledger} (roll one : Exchange)
-        (random number refused : ℕ) (place : List ℕ) (it : Place) → Story earlier history now ledger
-        → Rolls roll random → one.request ≡ request "bind" [ number, 1, length place ] [ place ]
-        → ledger.uses number ≡ some (Datagram refused) → place_of place ≡ some it
-        → IsAnywhere (1024 + random % 64512) it
-        → Story ((earlier ++ [ roll ]) ++ [ one ]) history now
-            (record ledger {
-              uses = put number
-                (some (cond (is_success one.result) Bound (Datagram (refused + 1)))) ledger.uses
-            })
     goes : {earlier : List Exchange} {history : History} {before after : State W} {ledger : Ledger} {seen : Seen}
         (event : Event) (outcome : Outcome) → Story earlier history before ledger
-        → Step W settings Happens before after event outcome seen → IsWithin size after → Fits ledger none seen.what
+        → Step W settings Happens before after event outcome seen → IsWithin size after → Fits ledger seen.what
         → Story earlier
             (record { what = seen.what; actions = seen.actions; memory = after.office.memory } ∷ history) after
-            (after_event ledger seen.what seen.actions)
-    goes_with : {earlier : List Exchange} {history : History} {before after : State W} {ledger : Ledger} {seen : Seen}
-        (roll : Exchange) (random : ℕ) (event : Event) (outcome : Outcome) → Story earlier history before ledger
-        → Rolls roll random → Step W settings Happens before after event outcome seen → IsWithin size after
-        → Fits ledger (some random) seen.what
-        → Story (earlier ++ [ roll ])
-            (record { what = seen.what; actions = seen.actions; memory = after.office.memory } ∷ history) after
-            (after_event ledger seen.what seen.actions)
+            (after_event ledger event seen.what seen.actions)
 
 -- ---- The claim
 

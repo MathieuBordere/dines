@@ -1,0 +1,121 @@
+-- The descriptors 0, 1 and 2 never get another use, whatever the claim allows. So the program can't make 1, where its
+-- log goes, a socket for UDP that it may bind, connect or send with.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Standard ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.config.types use collected-Config as Config
+from Rattle.dnssec.types use settings-Settings as Settings
+from Rattle.resolver.specs use
+    Allowed, Exchange, Ledger, Place, Starting, Story, Uses, accepts, asks, binds_any, binds_desk, binds_door, closes,
+    dials, does, draws, draws_nothing, gets, goes, hears, is_quietly, is_started, is_success, joins, looks, opened,
+    opens, opens_datagram, opens_poll, opens_settings, opens_stream, put, reads, reads_calendar, reads_clock,
+    reads_no_clock, reads_settings, replies, reports, says, stays, takes_port, then, waits, writes
+use Rattle.resolver.types as types
+from Rattle.resolver.types use table-Use as Use
+from Rattle.serve.specs.Runs use History
+from Rattle.serve.specs.States use State
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {number : ℕ} where
+  abbrev Stays : Uses → Type 0
+  Stays uses = uses number ≡ some types.Standard
+
+  other_put : (uses : Uses) (other : ℕ) (what was : Option Use) → uses other ≡ was → (was ≡ some types.Standard → ⊥)
+      → Stays uses → Stays (put other what uses)
+  other_put uses other what was is never stays_ = go (eqb number other) refl
+    where
+      go : (same : Bool) → eqb number other ≡ same → cond same what (uses number) ≡ some types.Standard
+      go true same = absurd (never (sym is ∙ ap uses (sym (grind only same)) ∙ stays_))
+      go false _ = stays_
+
+  if_worked : (test : Bool) {one two : Uses} → Stays one → Stays two → Stays (cond test one two)
+  if_worked true one _ = one
+  if_worked false _ two = two
+
+  new_one : (result : ℤ) (what : Use) (uses : Uses) → Stays uses → Stays (opened result what uses)
+  new_one (negsuc _) _ _ stays_ = stays_
+  new_one (pos other) what uses stays_ = go (ltb other 4096) (uses other) refl
+    where
+      go : (test : Bool) (was : Option Use) → uses other ≡ was
+          → cond test (elim was [ some _ ↦ uses | none ↦ put other (some what) uses ]) uses number ≡ some types.Standard
+      go false _ _ = stays_
+      go true (some _) _ = stays_
+      go true none is = other_put uses other (some what) none is (λ never. cc only never) stays_
+
+  mod _ (small : number < 3) where
+    allowed_keeps : {path : List ℕ} {listen : Place} {before : Ledger} {one : Exchange} {after : Ledger}
+        → Allowed path listen before one after → Stays before.uses → Stays after.uses
+    allowed_keeps (is_quietly _) stays_ = stays_
+    allowed_keeps {before} {one} (opens_settings _ _) stays_ = new_one one.result types.Settings before.uses stays_
+    allowed_keeps (reads_settings _ _ _ _ _) stays_ = stays_
+    allowed_keeps {before} {one} (opens_poll _) stays_ = new_one one.result types.Poll before.uses stays_
+    allowed_keeps {before} {one} (opens_datagram _ _) stays_ = new_one one.result (types.Datagram 0) before.uses stays_
+    allowed_keeps {before} {one} (opens_stream _ _) stays_ = new_one one.result types.Stream before.uses stays_
+    allowed_keeps {before} {one} (accepts _ _ _ _) stays_ = new_one one.result types.Guest before.uses stays_
+    allowed_keeps {before} (closes other _) stays_ = go (ltb other 3) refl
+      where
+        go : (test : Bool) → ltb other 3 ≡ test → Stays (cond test before.uses (put other none before.uses))
+        go true _ = stays_
+        go false is = go_on (eqb number other) refl
+          where
+            go_on : (same : Bool) → eqb number other ≡ same → cond same none (before.uses number) ≡ some types.Standard
+            go_on true same = absurd (grind only (same, is, small))
+            go_on false _ = stays_
+    allowed_keeps (reads_clock _ _) stays_ = stays_
+    allowed_keeps (reads_calendar _ _) stays_ = stays_
+    allowed_keeps (reads_no_clock _ _ _) stays_ = stays_
+    allowed_keeps (draws _ _ _) stays_ = stays_
+    allowed_keeps (draws_nothing _ _) stays_ = stays_
+    allowed_keeps (looks _ _ _) stays_ = stays_
+    allowed_keeps {before} {one} (binds_desk other _ _ is _) stays_ = if_worked (is_success one.result)
+        (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
+    allowed_keeps {before} {one} (binds_door other _ _ is _) stays_ = if_worked (is_success one.result)
+        (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
+    allowed_keeps (hears _ _ _ _) stays_ = stays_
+    allowed_keeps (replies _ _ _ _ _ _ _ _) stays_ = stays_
+    allowed_keeps {before} (takes_port other _ _ _ _ _ is _ _ _) stays_ =
+        other_put before.uses other _ _ is (λ never. cc only never) stays_
+    allowed_keeps {before} {one} (binds_any other _ _ _ _ is _ _ _) stays_ = if_worked (is_success one.result)
+        (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
+    allowed_keeps {before} {one} (joins other _ _ _ _ is _ _ _) stays_ = if_worked (is_success one.result)
+        (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
+    allowed_keeps {before} {one} (asks other _ query others _ is _ _) stays_ = go (is_success one.result)
+      where
+        new : Uses
+        new = put other (some (types.Asked query.token query.address)) before.uses
+        go : (test : Bool) → Stays (cond test (record before { uses = new; unsent = others }) before).uses
+        go true = other_put before.uses other _ _ is (λ never. cc only never) stays_
+        go false = stays_
+    allowed_keeps (gets _ _ _ _ _) stays_ = stays_
+    allowed_keeps {before} {one} (dials other _ _ others _ is _ _ _) stays_ = go (is_started one.result)
+      where
+        go : (test : Bool)
+            → Stays (cond test (record before
+            { uses = put other (some types.Line) before.uses; unsent = others }) before).uses
+        go true = other_put before.uses other _ _ is (λ never. cc only never) stays_
+        go false = stays_
+    allowed_keeps (reads _ _ _ _) stays_ = stays_
+    allowed_keeps (writes _ _ _ _) stays_ = stays_
+    allowed_keeps (reports _ _ _ _) stays_ = stays_
+    allowed_keeps (says _ _ _) stays_ = stays_
+
+    starting_keeps : {path : List ℕ} {listen : Place} {calls : List Exchange} {ledger : Ledger}
+        → Starting path listen calls ledger → Stays ledger.uses
+    starting_keeps stays = 
+        let is_small : ltb number 3 ≡ true = grind only small in ap (λ b. cond b (some types.Standard) none) is_small
+    starting_keeps (then _ earlier allowed) = allowed_keeps allowed (starting_keeps earlier)
+
+    pub stays_standard : {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ} {path : List ℕ}
+        {config : Config} {calls : List Exchange} {history : History} {now : State W} {ledger : Ledger}
+        → Story W settings Happens size path config calls history now ledger → Stays ledger.uses
+    stays_standard (opens begun _ _ _ _ _ _ _ _ _ _) = starting_keeps begun
+    stays_standard (does _ earlier allowed) = allowed_keeps allowed (stays_standard earlier)
+    stays_standard (waits _ _ _ _ earlier _ _) = stays_standard earlier
+    stays_standard (goes _ _ earlier _ _ _) = stays_standard earlier

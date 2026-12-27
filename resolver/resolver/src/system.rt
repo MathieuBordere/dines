@@ -129,6 +129,10 @@ impl Table {
         always io { specs.Own (specs.Turning (specs.uses_of self.old) io.old) io.log }
         ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
     {
+        // The standard ones stay open, because Linux could give their numbers to a socket.
+        if number <= 2 {
+            return;
+        }
         // Everything else asks the table before it uses a descriptor.
         unsafe { linux::close(number) };
         self.put(number, None);
@@ -254,8 +258,8 @@ fn seconds(bytes: &[u8; 16]) -> u64
 
 /// A number from the kernel's random generator, for one use (N3).
 pub fn roll() -> Result<u64, i32>
-    always io { specs.Own (specs.Leaves io.old) io.log }
-    ensures io { elim result [ Ok number ↦ specs.Rolled number io.old io.new | Err _ ↦ specs.Leaves io.old io.new ] }
+    always io { specs.Own (specs.Drawing io.old) io.log }
+    ensures io { elim result [ Ok number ↦ specs.Drawn number io.old io.new | Err _ ↦ specs.Leaves io.old io.new ] }
 {
     loop {
         let mut bytes = [0; 8];

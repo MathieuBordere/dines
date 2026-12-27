@@ -12,7 +12,8 @@ from Rattle.resolver.crate.proofs.Stepping use in_turn, nothing, once
 from Rattle.resolver.specs use
     Allowed, Claim, Exchange, Fits, GoesOn, Hub, IsReadFrom, Leaves, Ledger, Place, Starting, Steps, Story, Told,
     Turns, TurnsAt, Uses, accepts, asks, at_first, binds_any, binds_desk, binds_door, closes, dials, does, gets, goes,
-    goes_with, hears, is_quietly, is_started, is_success, joins, later, ledger_of, looks, milliseconds, opens,
+    draws, draws_nothing, hears, is_quietly, is_end, is_started, is_success, joins, later, ledger_of, looks,
+        milliseconds, opens,
     opens_datagram, opens_poll, opens_settings, opens_stream, reads, reads_calendar, reads_clock, reads_no_clock,
     reads_settings, received, replies, reports, says, server_at, takes_port, then, stays, uses_of, waits, writes
 from Rattle.serve.specs.Promises use InOrder, Promise, time_of
@@ -72,6 +73,10 @@ ends_with {listen} {first} {now} {before} is = subst (λ u. TurnsAt listen befor
 pub no_bytes : (call : Exchange) → call.result ≡ pos 0 → bytes_read call ≡ []
 no_bytes call is = ap (λ r. take (elim r [ pos count ↦ count | _ ↦ 0 ]) (get_or call.received 0 [])) is
 
+pub not_at_end : (result : ℤ) → is_success result ≡ false → is_end result ≡ false
+not_at_end (pos _) never = cc only never
+not_at_end (negsuc _) _ = refl
+
 pub nothing_read : (call : Exchange) → is_success call.result ≡ false → bytes_read call ≡ []
 nothing_read call = go call.result
   where
@@ -104,17 +109,17 @@ later_on (last ∷ before) {time} {now} less it = go (time_of last.what) (λ it.
     go (some _) _ (early, it) = (omega (early, less), it)
 
 -- The clock shows the time of an event when it happens.
-timely : (ledger : Ledger) {random : Option ℕ} (last : runs.Entry) {time : ℕ} (history : History)
-    → Fits ledger random last.what → ledger.now ≡ some time → InOrder history time → InOrder (last ∷ history) time
+timely : (ledger : Ledger) (last : runs.Entry) {time : ℕ} (history : History)
+    → Fits ledger last.what → ledger.now ≡ some time → InOrder history time → InOrder (last ∷ history) time
 unfolding InOrder
-timely ledger {random} last {time} history fits now it = go last.what fits
+timely ledger last {time} history fits now it = go last.what fits
   where
     then_now : {ledger : Ledger} {at : ℕ} → ledger.now ≡ some at → ledger.now ≡ some time → (at ≤ time)
         × InOrder history at
     then_now at_is now_is =
         let same = some_inj.0 (sym at_is ∙ now_is) in
         (omega same, subst (InOrder history) (sym same) it)
-    go : (what : Happening) → Fits ledger random what
+    go : (what : Happening) → Fits ledger what
         → elim (time_of what) [ none ↦ InOrder history time | some at ↦ (at ≤ time) × InOrder history at ]
     go (came _ _ _) fits = then_now {ledger = ledger} fits.0.0 now
     go (arrived _ _ _) fits = then_now {ledger = ledger} fits.0.0 now
@@ -135,9 +140,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
   run_of (opens _ _ _ _ _ _ _ _ _ new within) = runs.begins new within
   run_of (does _ earlier _) = run_of earlier
   run_of (waits _ _ _ _ earlier _ _) = run_of earlier
-  run_of (takes_port _ _ _ _ _ _ _ earlier _ _ _ _ _) = run_of earlier
   run_of (goes event outcome earlier step within _) = runs.goes event outcome (run_of earlier) step within
-  run_of (goes_with _ _ event outcome earlier _ step within _) = runs.goes event outcome (run_of earlier) step within
 
   -- ---- Time
 
@@ -148,8 +151,8 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       → before.now ≡ some time
       → Allowed path listen before one after → Clock after time
   clock_goes_on time is (is_quietly _) = (time, is, omega)
-  clock_goes_on time is (opens_settings _) = (time, is, omega)
-  clock_goes_on time is (reads_settings _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (opens_settings _ _) = (time, is, omega)
+  clock_goes_on time is (reads_settings _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (opens_poll _) = (time, is, omega)
   clock_goes_on time is (opens_datagram _ _) = (time, is, omega)
   clock_goes_on time is (opens_stream _ _) = (time, is, omega)
@@ -160,6 +163,9 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       (max time new, ap (λ t. later t new) is, omega)
   clock_goes_on time is (reads_calendar _ _) = (time, is, omega)
   clock_goes_on time is (reads_no_clock _ _ _) = (time, is, omega)
+  clock_goes_on time is (draws _ _ _) = (time, is, omega)
+  clock_goes_on time is (draws_nothing _ _) = (time, is, omega)
+  clock_goes_on time is (takes_port _ _ _ _ _ _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (looks _ _ _) = (time, is, omega)
   clock_goes_on time is (binds_desk _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (binds_door _ _ _ _ _) = (time, is, omega)
@@ -187,12 +193,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       let (now, now_is, less) = clock_goes_on time is allowed in
       (now, now_is, later_on history less it)
   ordered (waits _ _ _ _ earlier _ _) = ordered earlier
-  ordered (takes_port _ _ _ _ _ _ _ earlier _ _ _ _ _) = ordered earlier
   ordered (goes {history} {after} {ledger} {seen} _ _ earlier _ _ fits) =
-      let (time, is, it) = ordered earlier in
-      (time, is, timely ledger
-          (record { what = seen.what; actions = seen.actions; memory = after.office.memory }) history fits is it)
-  ordered (goes_with {history} {after} {ledger} {seen} _ _ _ _ earlier _ _ _ fits) =
       let (time, is, it) = ordered earlier in
       (time, is, timely ledger
           (record { what = seen.what; actions = seen.actions; memory = after.office.memory }) history fits is it)
