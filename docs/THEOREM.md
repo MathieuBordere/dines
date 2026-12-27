@@ -95,4 +95,4 @@ The [main README](../README.md#what-isnt-proven) has the whole list, with why an
 |---|---|---|---|
 | First theorem | 1,700 to 2,700 | 1 to 1.5 | 4,700 lines, 2.25 hours |
 | Second theorem, first stage, with new code for the sockets | 3,500 to 6,000 | 2 to 3 | 5,000 lines, 1.25 hours |
-| Second theorem, TCP | 1,500 to 2,500 | 0.75 to 1.25 | 1,700 lines, 0.5 hours before the review |
+| Second theorem, TCP | 1,500 to 2,500 | 0.75 to 1.25 | 1,700 lines, 0.9 hours |

@@ -98,7 +98,7 @@ About **26 hours** of Claude's working time, and between 12 and 46. That include
 - **Network and operation, measured:** about 80 minutes with four reviews, for about 3,400 lines of code and 2,800 of specifications and proofs. That includes passing the frozen tests, of which only two failed at first. The loop around the sockets was only tested then.
 - **The first theorem of step 5, measured:** about 2 hours and 15 minutes with two reviews, for about 4,700 lines of specifications and proofs. That includes new promises in four crates.
 - **The second theorem of step 5, measured:** about 1 hour and 15 minutes with two reviews, for about 5,000 lines of specifications and proofs, and a new loop around the sockets. The design came before that.
-- **The same for TCP, measured:** about half an hour before the review, for about 1,700 more lines of specifications and proofs.
+- **The same for TCP, measured:** about 55 minutes with three reviews, for about 1,700 more lines of specifications and proofs.
 - **In Go, without proofs,** the same code would take about 8 hours, tests and reviews included. It needs no crypto of its own.
 
 ## Limits and risks

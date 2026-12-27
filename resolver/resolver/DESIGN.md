@@ -123,4 +123,4 @@ Nothing of this is visible from outside.
 
 ### Effort
 
-The guess was 1,500 to 2,500 more lines of specifications and proofs, and 45 to 75 minutes with the reviews. It took about 1,700, and half an hour before the review.
+The guess was 1,500 to 2,500 more lines of specifications and proofs, and 45 to 75 minutes with the reviews. It took about 1,700, and 55 minutes with three reviews.
