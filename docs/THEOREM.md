@@ -96,5 +96,5 @@ The [main README](../README.md#what-isnt-proven) has the whole list, with why an
 | | Guess: lines of specifications and proofs | Hours | Measured |
 |---|---|---|---|
 | First theorem | 1,700 to 2,700 | 1 to 1.5 | 4,700 lines, 2.25 hours |
-| Second theorem, first stage, with new code for the sockets | 3,500 to 6,000 | 2 to 3 | 4,750 lines, see the [plan](PLAN.md#effort) |
+| Second theorem, first stage, with new code for the sockets | 3,500 to 6,000 | 2 to 3 | 5,000 lines, 1.25 hours |
 | Second theorem, TCP | Not guessed yet | | |

@@ -86,4 +86,4 @@ In the code, [`hub.rt`](src/hub.rt) holds the server and the ledger, and makes n
 
 ## Effort
 
-The guess was 3,500 to 6,000 lines of specifications and proofs, and 2 to 3 hours with the reviews. It took 4,750 lines, for 1,940 lines of code with contracts. PLAN.md has the measured time.
+The guess was 3,500 to 6,000 lines of specifications and proofs, and 2 to 3 hours with the reviews. It took about 5,000 lines, for 1,950 lines of code with contracts, and about 1 hour and 15 minutes with two reviews.
