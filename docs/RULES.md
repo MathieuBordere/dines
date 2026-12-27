@@ -1,6 +1,6 @@
 # Rules
 
-What the resolver guarantees, in plain language. This is a draft for step 2 of the [plan](PLAN.md). The owner approves the rules, because the proofs rely on them and on nothing else. The formal version of each rule comes after the trial of Rattle, when we know what it can express well.
+What the resolver guarantees, in plain language. This is a draft for step 2 of the [plan](PLAN.md). The owner approves the rules, because the proofs rely on them and on nothing else. Their formal version is in the `specs` folders of the [resolver](../resolver/README.md).
 
 These rules say what must never go wrong. That the resolver finds answers, and is fast enough, is left to the tests. Where the [contract](CONTRACT.md) says more, the contract holds too.
 

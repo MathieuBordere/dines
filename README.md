@@ -1,20 +1,35 @@
 <h1><img src="docs/logo.svg" alt="dines" width="264"></h1>
 
-An attempt at a formally verified DNS resolver: recursive, DNSSEC-validating, written from scratch, for a home network.
+A recursive DNS resolver that validates DNSSEC, with machine-checked proofs that it keeps its main rules. Written from scratch for a home network, in [Rattle](https://github.com/anthropics/rattle), a language that looks like Rust and has proofs down to the program's bytes.
 
-The aim is a machine-checked proof that the program keeps its main rules. For example, it never crashes on a packet, never returns expired data, and only calls an answer secure if the chain of signatures is complete and valid. The [plan](docs/PLAN.md) lists what is proven for each part.
+> [!WARNING]
+> This is an experiment, and not in use anywhere yet. Rattle itself is an unmaintained research preview without a security audit.
 
-The language is [Rattle](https://github.com/anthropics/rattle), which looks like Rust and has proofs down to the program's bytes. Its proofs are checked by AnTT.
+## What is proven
 
-**Status:** the test suite is finished and frozen. The [trial](trial/README.md) of Rattle succeeded, so the [resolver](resolver/README.md) is being written in it. The program is complete and serves clients. It passes all 304 frozen tests. Each part is proven, and so are two [theorems](docs/THEOREM.md) that join them, down to the system calls. See [what isn't proven](#what-isnt-proven).
+Two [theorems](docs/THEOREM.md) join the proofs of all parts, for any configuration that the program accepts, and for whatever clients and name servers send. Among other things, they say:
 
-## Rules
+- **No crashes:** the program never panics.
+- **Secure means secure:** an answer only gets the AD flag if a complete chain of valid signatures leads to it from a trust anchor. Data that fails validation only reaches clients that switch checking off.
+- **Right replies:** each reply goes out at most once, to the client that asked, with what was found for its question. Clients outside the access list get nothing.
+- **Bounded work:** one question causes at most 150 queries, and none goes to a forbidden address.
+- **On time:** whenever the program waits for something to happen, no question that it took up has been open for 13 seconds.
 
-- Proofs show that the program follows its written rules, not that the rules are right. So the owner approves the rules, and the tests check them independently.
-- The resolver uses only the standard library of its language.
-- The tests were written first and are frozen, so the resolver has to fit the tests and not the other way around. If a frozen test looks wrong, work stops until the owner decides.
+The second theorem ties all this to the system calls of the program. There are about 15,000 lines of Rattle, and 36,000 of specifications and proofs. Everything is proven without axioms.
 
 ## What isn't proven
+
+In short:
+
+- **That it finds an answer that exists.** SERVFAIL is always allowed.
+- **That it gets on and keeps its connections,** how fast it is, and that it has enough memory.
+- **That the [rules](docs/RULES.md) say what the RFCs mean.** Proofs only show that the program follows them.
+- **What the proofs build on:** the cryptography itself, Rattle, Linux and the hardware.
+
+Tests cover most of this, but never show that there are no mistakes.
+
+<details>
+<summary><b>The whole list</b>, with the reasons and the tests</summary>
 
 What the two [theorems](docs/THEOREM.md) say is proven, without axioms: one about the server for any series of events, and one that ties its events and replies to the system calls of the program. This is the whole list of what they leave out or assume. Tests can find mistakes there, but never show that there are none.
 
@@ -70,23 +85,40 @@ These are tested too, by the same tests.
 | It has enough memory. The cache's limit is proven, without what the allocator adds. If memory or stack run out, the program ends. | Rattle doesn't model it | Frozen tests measure it |
 | Reading a configuration ends, a right one is accepted, and a wrong one stops the program with the right message. It is proven that reading never panics, and what an accepted one means. | Rattle's library doesn't promise that its reader for addresses ends. The rest wasn't tried. | `configtest`, and the frozen tests |
 
+</details>
+
 The lists in the [resolver's README](resolver/README.md) have more detail on each part.
 
-## Documents
+## How it was checked otherwise
 
-| | |
-|---|---|
-| [Plan](docs/PLAN.md) | The design, what will be proven, and in which order |
-| [Theorem](docs/THEOREM.md) | What is proven about the whole program, and what that assumes |
-| [Contract](docs/CONTRACT.md) | What the resolver must do, and how the tests start and configure it |
-| [Rules](docs/RULES.md) | What the proofs will guarantee, in plain language. A draft, of which the decisions are approved |
-| [Test plan](docs/TESTPLAN.md) | What is tested, how the tests themselves are checked, and what is frozen |
-| [Environment](docs/ENVIRONMENT.md) | Where the resolver will run |
-| [Scenarios](testdata/scenarios/README.md) | Where the imported tests come from, and which were left out |
+- **Frozen tests:** all 304 pass. They were written before the resolver, checked on Unbound and Knot Resolver, and can't be changed without the owner. They run the real program against a simulated internet, with attacks such as spoofing, KeyTrap and NXNSAttack.
+- **The real internet:** of [4,111 questions](resolver/README.md#comparison-with-unbound) about real domains, Unbound answered none that this resolver failed.
+- **Reviews:** Claude wrote the code, the proofs and the tests. Another AI, Google's `agy`, [reviews](review/INSTRUCTIONS.md) each finished piece. The owner approves the rules that the proofs rely on, and the choices that the RFCs leave open.
+
+## Trying it
+
+This needs x86-64 Linux, [Bazelisk](https://bazel.build/install/bazelisk) installed as `bazel`, and Rattle's repository in `rattle`, beside this one. [Build Rattle's compiler](https://github.com/anthropics/rattle/blob/main/rattle/README.md#building-from-source) first, which takes hours. This project uses its commit `3237c14`.
+
+Then build the resolver, which also checks all its proofs, and start it with the addresses and keys of the root:
+
+```sh
+cd resolver
+bazel build //resolver
+{ echo 'listen 127.0.0.1:5300'; echo 'allow 127.0.0.0/8'; cat compare/root.conf; } > /tmp/dines.conf
+bazel-bin/resolver/resolver /tmp/dines.conf
+```
+
+And in another terminal:
+
+```sh
+dig @127.0.0.1 -p 5300 +dnssec example.com
+```
+
+The [contract](docs/CONTRACT.md#configuration) lists all settings. If every lookup fails, your network may redirect DNS to a resolver of its own.
 
 ## Running the tests
 
-This needs Docker and Go, because the test suite is written in Go. The resolver can be in any language. The tests run in containers without a network, against a simulated internet.
+This needs Docker and Go. The tests run in containers without a network, and take any resolver that follows the [contract](docs/CONTRACT.md), in any language.
 
 ```sh
 ./test.sh -resolver PROGRAM              # test a resolver
@@ -96,23 +128,38 @@ This needs Docker and Go, because the test suite is written in Go. The resolver 
 ./frozen.sh                              # check that nothing frozen has changed
 ```
 
-Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux program for the processor of the Docker host. The full suite takes about 7 minutes on the two reference resolvers.
+Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux program for the processor of the Docker host, such as `resolver/bazel-bin/resolver/resolver`. The full suite takes about 7 minutes on the two reference resolvers. The [resolver's README](resolver/README.md#running-it) has the tests of its parts.
+
+## Documents
+
+| | |
+|---|---|
+| [Resolver](resolver/README.md) | Its parts, and what is proven, tested and left open for each |
+| [Theorem](docs/THEOREM.md) | What is proven about the whole program, and what that assumes |
+| [Rules](docs/RULES.md) | What the proofs rely on, in plain language |
+| [Contract](docs/CONTRACT.md) | What the resolver must do, and how to configure it |
+| [Plan](docs/PLAN.md) | The design, the order of work, and how long it took |
+| [Test plan](docs/TESTPLAN.md) | What is tested, how the tests themselves are checked, and what is frozen |
+| [Environment](docs/ENVIRONMENT.md) | Where the resolver will run |
+| [Scenarios](testdata/scenarios/README.md) | Where the imported tests come from, and which were left out |
 
 ## Layout
 
 | Path | Contents | Frozen |
 |---|---|---|
-| `internal/dnstest` | The tests, the simulated internet and a small DNS library for them | Yes |
+| `resolver` | The resolver, its proofs and the tests of its parts | No |
+| `internal/dnstest` | The frozen tests, the simulated internet and a small DNS library for them | Yes |
 | `internal/faults` | The list of deliberate mistakes | Yes |
 | `cmd/harness` | Runs the tests inside a container | Yes |
 | `cmd/reference` | Makes Unbound and Knot Resolver follow the contract | Yes |
-| `docker` | The container image, and the program that simulates the calendar | Yes |
+| `docker` | The container image of the tests, and the program that simulates the calendar | Yes |
 | `testdata/scenarios` | Tests from Deckard and Unbound | Yes |
-| `resolver` | The resolver itself | No |
-| `trial` | Drafts that try out Rattle | No |
+| `trial` | Drafts that tried out Rattle | No |
 | `review` | Lets another AI review commits | No |
 | `docs` | The documents above; the contract and the test plan are frozen | Partly |
 
-## Licences
+## License
 
-Imported scenarios keep their own licences, next to the files in `testdata/scenarios`.
+Copyright 2026 Mathieu Bordere. Licensed under the [Apache License 2.0](LICENSE).
+
+Two folders have licenses of their own: the scenarios from [Deckard](testdata/scenarios/deckard) and [Unbound](testdata/scenarios/unbound). A built resolver also contains parts of Rattle's library, which has its own [license and notices](https://github.com/anthropics/rattle/blob/main/NOTICE).

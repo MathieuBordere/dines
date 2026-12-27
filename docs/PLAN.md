@@ -1,6 +1,6 @@
 # Plan
 
-Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. Status: the drafts of the [trial](../trial/README.md) (step 1) and of the [rules](RULES.md) (step 2) are written, and all proofs of the trial are done. On 25 December 2026 the owner decided to continue with Rattle, with the [estimate](#effort) below. Step 3 is done, and most of step 4: the [resolver](../resolver/README.md) runs and passes all 304 frozen tests. Of step 5, the first theorem is proven, and the second for UDP.
+Build the resolver in Rattle, a language with proofs down to the program's bytes. It must pass the frozen tests, and its main rules must be proven. After the [trial](../trial/README.md), the owner decided on 25 December 2026 to continue with Rattle, with the [estimate](#effort) below. Status: steps 1 to 3 and 5 are done, and step 4 but for what the [resolver's README](../resolver/README.md#crypto) takes from the literature. Of step 6, the comparison is done.
 
 ## Design
 - **A pure core and a thin shell.** The core (packets, cache, resolving, DNSSEC, crypto) is one function: a state and an event go in, a new state and a list of actions come out. Time, random numbers and packets, with their sender, are part of the event. That makes it provable without a model of the network. The access list, the root key warning and reading the configuration are in the core too.
