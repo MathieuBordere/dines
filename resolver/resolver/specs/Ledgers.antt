@@ -205,10 +205,11 @@ is_quiet name =
 pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchange) : Ledger → Type 0 where
   is_quietly : is_quiet one.request.name ≡ true → Allowed path listen now one now
 
-  -- The file with the settings is opened before anything else happened, and read once.
+  -- The file with the settings is opened before anything else happened, and read once. Without room for a byte, `read`
+  -- would give 0, as if that was the end.
   opens_settings : now ≡ at_first → one.request ≡ request "openat" [ 0xffff_ff9c, 0x8_0100, 0 ] [ path ++ [ 0 ] ]
       → Allowed path listen now one (record now { uses = opened one.result Settings now.uses })
-  reads_settings : (number size : ℕ) → one.request ≡ request "read" [ number, size ] []
+  reads_settings : (number size : ℕ) → one.request ≡ request "read" [ number, size ] [] → 0 < size
       → now.uses number ≡ some Settings → now.is_whole ≡ false
       → Allowed path listen now one (record now { text = now.text ++ bytes_read one; is_whole = is_end one.result })
 
@@ -374,7 +375,7 @@ pub data Brings (connections : List Connection) (now : Ledger) (one : Exchange) 
       → now.uses number ≡ some Door → now.has_standard ≡ true
       → Brings connections now one (record now { uses = opened one.result Guest now.uses })
           (guest_if (new_number one.result now.uses) (caller one))
-  listens : (number size connection left : ℕ) → one.request ≡ request "read" [ number, size ] []
+  listens : (number size connection left : ℕ) → one.request ≡ request "read" [ number, size ] [] → 0 < size
       → now.uses number ≡ some (Client connection left)
       → Brings connections now one now (piece_of connection (bytes_read one) one.result)
   -- All that waits for this client. The use of the descriptor then says how many bytes Linux left.

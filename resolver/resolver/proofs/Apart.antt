@@ -88,7 +88,7 @@ allowed_none : {path : List ℕ} {listen : Place} {before : Ledger} {one : Excha
 allowed_none (is_quietly _) = same
 allowed_none {before} {one} (opens_settings _ _) =
     open_none one.result types.Settings before.uses (λ _ _ never. cc only never)
-allowed_none (reads_settings _ _ _ _ _) = same
+allowed_none (reads_settings _ _ _ _ _ _) = same
 allowed_none {before} {one} (opens_poll _) = open_none one.result types.Poll before.uses (λ _ _ never. cc only never)
 allowed_none {before} {one} (opens_datagram _ _ _) =
     open_none one.result (types.Datagram 0) before.uses (λ _ _ never. cc only never)
@@ -144,7 +144,7 @@ brought_none : {connections : List Connection} {before : Ledger} {one : Exchange
     {given : Option Given} → Brings connections before one after given → NoneNew before.uses after.uses
 brought_none {before} {one} (accepts _ _ _ _) =
     open_none one.result types.Guest before.uses (λ _ _ never. cc only never)
-brought_none (listens _ _ _ _ _ _) = same
+brought_none (listens _ _ _ _ _ _ _) = same
 brought_none {before} {one} (offers number left _ it _ was _) = keeps
   where
     either : (other connection now : ℕ) (test : Bool) → eqb other number ≡ test

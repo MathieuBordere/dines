@@ -62,7 +62,7 @@ mod _ {number : ℕ} where
         → Allowed path listen before one after → Stays before.uses → Stays after.uses
     allowed_keeps (is_quietly _) stays_ = stays_
     allowed_keeps {before} {one} (opens_settings _ _) stays_ = new_one one.result types.Settings before.uses stays_
-    allowed_keeps (reads_settings _ _ _ _ _) stays_ = stays_
+    allowed_keeps (reads_settings _ _ _ _ _ _) stays_ = stays_
     allowed_keeps {before} {one} (opens_poll _) stays_ = new_one one.result types.Poll before.uses stays_
     allowed_keeps {before} {one} (opens_datagram _ _ _) stays_ =
         new_one one.result (types.Datagram 0) before.uses stays_
@@ -125,7 +125,7 @@ mod _ {number : ℕ} where
     brought_keeps : {connections : List Connection} {before : Ledger} {one : Exchange} {after : Ledger}
         {given : Option Given} → Brings connections before one after given → Stays before.uses → Stays after.uses
     brought_keeps {before} {one} (accepts _ _ _ _) stays_ = new_one one.result types.Guest before.uses stays_
-    brought_keeps (listens _ _ _ _ _ _) stays_ = stays_
+    brought_keeps (listens _ _ _ _ _ _ _) stays_ = stays_
     brought_keeps {before} (offers other _ _ _ _ is _) stays_ =
         other_put before.uses other _ _ is (λ never. cc only never) stays_
 

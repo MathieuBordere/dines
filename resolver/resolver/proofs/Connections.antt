@@ -476,6 +476,7 @@ pub hub-impl-Hub-W-listen-read-always {𝓁} :
 hub-impl-Hub-W-listen-read-always generics known =
     own_steps λ _ it. trying_to_give known.args.self.old it.0.call it.0.is_next (λ _ _ _. (_, _,
       listens known.args.number _ known.in-Client.field-0 known.in-Client.field-1 it.0.is_call.0
+        known.requires.plain.room
         (use_is known.args.self.old.table known.args.number known.at-connection.ensures.value known.in-Some.is
           known.in-Client.is)))
 
@@ -494,7 +495,7 @@ hub-impl-Hub-W-listen-returns generics known =
         → Owes generics.W.Value generics.W-World.settings generics.W-World.happens generics.W-World.cache_size
           before known.io.old before given known.read.io =
               λ given is. by_giving before before it.call given it.is_next refl (λ _ _ _. (_, _,
-        listens known.args.number _ connection known.in-Client.field-1 it.is_call.0
+        listens known.args.number _ connection known.in-Client.field-1 it.is_call.0 known.requires.plain.room
           (use_is before.table known.args.number known.at-connection.ensures.value known.in-Some.is known.in-Client.is),
         refl, is)) in
     record { plain = tt; io = elim known.after-match-checked.branch [

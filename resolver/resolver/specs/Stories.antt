@@ -204,6 +204,7 @@ IsNotServing path calls = Lift {0, 1} ((listen : Place) × (ledger : Ledger) × 
 abbrev pub Claim : (path : List ℕ) → List Exchange → Type 1
 Claim path calls = IsNotServing path calls ⊎ Serving path calls
 
--- The same at the end, when the server has all that the calls gave.
+-- What `start` promises when it returns: the server has all that the calls gave. So `main` can still write its last line,
+-- and `Claim` holds after that too.
 abbrev pub Finishes : (path : List ℕ) → List Exchange → Type 1
 Finishes path calls = IsNotServing path calls ⊎ ((it : Serving path calls) × (it.given ≡ none))

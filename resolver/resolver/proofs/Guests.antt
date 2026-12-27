@@ -44,7 +44,7 @@ brought_guest : {connections : List Connection} {before : Ledger} {one : Exchang
     {given : Option Given} → Brings connections before one after given → IsGuest given after.uses
 brought_guest {before} {one} (accepts _ _ _ _) =
     new_guest (new_number one.result before.uses) (caller one) before.uses
-brought_guest {one} {after} (listens _ _ connection _ _ _) =
+brought_guest {one} {after} (listens _ _ connection _ _ _ _) =
     (no_guest connection (bytes_read one) one.result after.uses).0
 brought_guest {one} {after} (offers _ _ _ it _ _ _) = (no_guest it.number [] one.result after.uses).1
 

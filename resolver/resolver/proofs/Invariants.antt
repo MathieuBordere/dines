@@ -9,7 +9,8 @@ from Rattle.resolver.crate.given use hub-append-given, system-impl-Table-load-gi
     hub-find-given, hub-impl-Hub-W-is_offered-given, talks-impl-Talks-reach-given
 from Rattle.resolver.specs use AreOffered, at_first, talks_of, Keeps, Leaves, Ledger, Place, Steps, contains,
     starts_with, uses_of
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.List use length
 from Rattle.cache.contracts use cache-Cache-read-Hidden
 from Rattle.lookup.contracts use log-Log-read-Hidden
 from Rattle.packet.contracts use name-Name-read-Hidden
@@ -136,7 +137,7 @@ mod _ {𝓁} ⦃the-queue : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
 -- What was read of the file so far. `number` is its descriptor.
 abbrev pub system-impl-Table-load {𝓁} : system-impl-Table-load-given {𝓁, _}
 system-impl-Table-load = record {
-  reading = λ now. (uses_of now.self.old now.number ≡ some Settings)
+  reading = λ now. (uses_of now.self.old now.number ≡ some Settings) × (0 < length now.buffer)
     × ((ledger : Ledger) → ledger.uses ≡ uses_of now.args.self.old → ledger ≡ at_first → (listen : Place)
       → Steps now.args.path.now listen now.io.old ledger now.io.now
         (record ledger { uses = uses_of now.self.old; text = now.text; is_whole = false }));

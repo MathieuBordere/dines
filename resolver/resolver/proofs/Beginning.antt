@@ -156,7 +156,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
       → Allowed path listen before one after → Clock after time
   clock_goes_on time is (is_quietly _) = (time, is, omega)
   clock_goes_on time is (opens_settings _ _) = (time, is, omega)
-  clock_goes_on time is (reads_settings _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (reads_settings _ _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (opens_poll _) = (time, is, omega)
   clock_goes_on time is (opens_datagram _ _ _) = (time, is, omega)
   clock_goes_on time is (opens_stream _ _ _) = (time, is, omega)
@@ -189,7 +189,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
   clock_stays : {connections : List Connection} {before : Ledger} {one : Exchange} {after : Ledger}
       {given : Option Given} → Brings connections before one after given → after.now ≡ before.now
   clock_stays (accepts _ _ _ _) = refl
-  clock_stays (listens _ _ _ _ _ _) = refl
+  clock_stays (listens _ _ _ _ _ _ _) = refl
   clock_stays (offers _ _ _ _ _ _ _) = refl
 
   pub ordered : {calls : List Exchange} {history : History} {now : State W} {ledger : Ledger} {given : Option Given}

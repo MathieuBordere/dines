@@ -566,6 +566,7 @@ impl<W: World> Hub<W> {
 
     /// Passes on what a client sent over its connection, or that this ended. If the connection failed, it is gone.
     pub fn listen(&mut self, number: u32, buffer: &mut [u8])
+        requires room { 0 < length buffer.old }
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old io.old) io.log
         }

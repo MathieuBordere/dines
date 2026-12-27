@@ -49,7 +49,8 @@ from Rattle.std.specs.System.Linux use is_string
 from RattleIntegers.Integer use pos
 from RattleStatements.Proofs.OwnCalls use own_steps
 from RattleGenerated.Prelude use Ok, ℕ
-from native.List use get_or, take
+from Prim.Native.Nat use ◌<◌
+from native.List use get_or, length-replicate, take
 from std.Bool use Bool, cond, false, true
 from std.List use [], append-nil, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -236,7 +237,9 @@ system-impl-Table-load-returns-in_err-number known =
 pub system-impl-Table-load-reading-init {𝓁} : system-impl-Table-load-reading-init-goal {𝓁}
 system-impl-Table-load-reading-init known =
     let (it, gave) = known.openat-answer.ensures.io in
-    (known.add-number.ensures.added _ known.in_ok-number.is, λ ledger same new listen.
+    (known.add-number.ensures.added _ known.in_ok-number.is,
+      subst (λ n. 0 < n) (sym (length-replicate {A = ℕ} 4096 0)) omega,
+      λ ledger same new listen.
       subst (λ after. Steps known.args.path.now listen known.io.old ledger known.openat-answer.io after)
         (λ i. record ledger {
           uses = (ap (opened it.call.result Settings) same
@@ -251,25 +254,28 @@ system-impl-Table-load-reading-init known =
 
 pub system-impl-Table-load-read-always {𝓁} : system-impl-Table-load-read-always-goal {𝓁}
 system-impl-Table-load-read-always known = own_steps λ _ it ledger same new listen.
-    let steps = known.reading.invariant.1 ledger same new listen in
+    let steps = known.reading.invariant.2 ledger same new listen in
     (_, in_turn steps (once it.0
-        (reads_settings known.in_ok-number.field-0 _ it.0.is_call.0 known.reading.invariant.0 refl)))
+        (reads_settings known.in_ok-number.field-0 _ it.0.is_call.0 known.reading.invariant.1 known.reading.invariant.0
+            refl)))
 
 pub system-impl-Table-load-returns-in_default {𝓁} : system-impl-Table-load-returns-in_default-goal {𝓁}
 system-impl-Table-load-returns-in_default known =
     let it = known.read.ensures.io.0 in
     record { plain = tt; io = λ ledger same new listen.
-      let steps = known.reading.invariant.1 ledger same new listen in
+      let steps = known.reading.invariant.2 ledger same new listen in
       (_, in_turn steps (once it
-          (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0 refl))) }
+          (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.1 known.reading.invariant.0
+              refl))) }
 
 pub system-impl-Table-load-reading-preserved {𝓁} : system-impl-Table-load-reading-preserved-goal {𝓁}
 system-impl-Table-load-reading-preserved known =
     let (it, gave) = known.read.ensures.io in
     let count : (n : ℕ) → known.checked.result ≡ Ok n → it.call.result ≡ pos n =
       λ _ is. sym gave.0 ∙ rw is at known.checked.ensures.value in
-    (known.reading.invariant.0, λ ledger same new listen.
-      let steps = known.reading.invariant.1 ledger same new listen in
+    (known.reading.invariant.0, subst (λ n. 0 < n) (sym gave.1.0.0) known.reading.invariant.1,
+        λ ledger same new listen.
+      let steps = known.reading.invariant.2 ledger same new listen in
       let not_yet : is_end it.call.result ≡ false = elim known.match-checked.branch [
           | inl way ↦ ap is_end (count _ way.in-Ok.is) ∙ (grind only (way.in_default.is))
           | inr way ↦ not_at_end it.call.result
@@ -290,7 +296,8 @@ system-impl-Table-load-reading-preserved known =
           | inr way ↦ way.text-is ∙ sym (append-nil _) ∙ ap (known.reading.text ++◌) (sym (nothing_read it.call
               (ap is_success (sym gave.0) ∙ rw way.in-Err.is at known.checked.ensures.value)))
         ])) (in_turn steps (once it
-            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0 refl)))))
+            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.1
+                known.reading.invariant.0 refl)))))
 
 pub system-impl-Table-load-close-always {𝓁} : system-impl-Table-load-close-always-goal {𝓁}
 system-impl-Table-load-close-always known =
@@ -301,14 +308,15 @@ system-impl-Table-load-close-always known =
         → Steps known.args.path.now listen known.io.old ledger known.read.io
           (record ledger { uses = uses_of known.borrow-add.new; text = known.reading.text;
               is_whole = true }) = λ ledger same new listen.
-      let steps = known.reading.invariant.1 ledger same new listen in
+      let steps = known.reading.invariant.2 ledger same new listen in
       subst (Steps known.args.path.now listen known.io.old ledger known.read.io)
         (λ i. record ledger {
           uses = uses_of known.borrow-add.new;
           text = (ap (known.reading.text ++◌) (no_bytes it.call is) ∙ append-nil _) i;
           is_whole = is_end (is i);
         }) (in_turn steps (once it
-            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0 refl))) in
+            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.1
+                known.reading.invariant.0 refl))) in
     own_steps λ _ last ledger same new listen. (_, in_turn (done ledger same new listen) (last _ _ listen).1)
 
 pub system-impl-Table-load-returns {𝓁} : system-impl-Table-load-returns-goal {𝓁}
@@ -320,14 +328,15 @@ system-impl-Table-load-returns known =
         → Steps known.args.path.now listen known.io.old ledger known.read.io
           (record ledger { uses = uses_of known.borrow-add.new; text = known.reading.text;
               is_whole = true }) = λ ledger same new listen.
-      let steps = known.reading.invariant.1 ledger same new listen in
+      let steps = known.reading.invariant.2 ledger same new listen in
       subst (Steps known.args.path.now listen known.io.old ledger known.read.io)
         (λ i. record ledger {
           uses = uses_of known.borrow-add.new;
           text = (ap (known.reading.text ++◌) (no_bytes it.call is) ∙ append-nil _) i;
           is_whole = is_end (is i);
         }) (in_turn steps (once it
-            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.0 refl))) in
+            (reads_settings known.in_ok-number.field-0 _ it.is_call.0 known.reading.invariant.1
+                known.reading.invariant.0 refl))) in
     record { plain = tt; io = λ ledger same new listen.
         subst (λ after. Steps known.args.path.now listen known.io.old ledger known.close.io after)
           (λ i. record ledger {
