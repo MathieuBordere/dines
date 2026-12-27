@@ -38,10 +38,10 @@ nothing _ _ _ = stays
 pub both : {first middle last : List Exchange} → Leaves first middle → Leaves middle last → Leaves first last
 both one other ledger path listen = in_turn (one ledger path listen) (other ledger path listen)
 
-pub speaks : {first now : List Exchange} {line : List ℕ}
+pub speaks : {first now : List Exchange} {line body : List ℕ}
     → Appends (request "write" [ 1, length line ] [ line ]) first now
-    → is_warning line ≡ false → Leaves first now
-speaks {line} it plain ledger path listen = once it (says line it.is_call.0 plain)
+    → line ≡ body ++ [ 10 ] → is_warning line ≡ false → Leaves first now
+speaks {line} {body} it ends plain ledger path listen = once it (says line body it.is_call.0 ends plain)
 
 pub quietly : {first now : List Exchange} {asked : SystemRequest} → Appends asked first now → is_quiet asked.name ≡ true
     → Leaves first now

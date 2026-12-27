@@ -20,8 +20,8 @@ pub enum Use {
     Guest,
     /// A connection that the server took, with its number, and how many bytes were left after it was last written to.
     Client(u64, u64),
-    /// New ones for UDP, for which so many ports were refused, and for TCP.
-    Datagram(u64),
+    /// New ones for UDP, whether for IPv4 and for how many ports were refused, and for TCP.
+    Datagram(bool, u64),
     Stream,
     /// For one query over UDP: it has its port, is connected, and has sent the query. The number is the query's token.
     Bound,

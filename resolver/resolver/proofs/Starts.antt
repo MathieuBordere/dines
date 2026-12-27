@@ -73,7 +73,7 @@ system-impl-Table-open_desk-bind-always known =
     own_steps λ _ it. (_, turns_once
     (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
     (anywhere known.open_datagrams-number.ensures.io) it
-    (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
+    (λ _ _ same. binds_desk known.in_ok-number.field-0 _ known.bytes-place.result
         (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
             known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
@@ -90,7 +90,7 @@ system-impl-Table-open_desk-returns-in_err-checked known =
         (uses_of known.borrow-open_datagrams.new)) failed)
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
           (anywhere known.open_datagrams-number.ensures.io) it
-          (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
+          (λ _ _ same. binds_desk known.in_ok-number.field-0 _ known.bytes-place.result
         (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
             known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same
@@ -107,7 +107,7 @@ system-impl-Table-open_desk-returns known =
         (uses_of known.borrow-open_datagrams.new)) worked ∙ sym known.put.ensures.value)
       (turns_once (λ uses. cond (is_success it.call.result) (put known.in_ok-number.field-0 (some Desk) uses) uses)
           (anywhere known.open_datagrams-number.ensures.io) it
-          (λ _ _ same. binds_desk known.in_ok-number.field-0 known.bytes-place.result
+          (λ _ _ same. binds_desk known.in_ok-number.field-0 _ known.bytes-place.result
         (it.is_call.0 ∙ to_place "bind" known.in_ok-number.field-0 _ _ _ known.len.ensures.value
             known.deref.ensures.value)
         (ap (λ u. u known.in_ok-number.field-0) same

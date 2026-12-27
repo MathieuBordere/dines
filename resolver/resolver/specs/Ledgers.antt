@@ -7,7 +7,7 @@ from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.lookup.types use query-Origin as Origin, query-Query as Query
 from Rattle.resolve.types use address-Address as Address
-from Rattle.resolver.specs.Places use IsAnywhere, Place, filled, is_same, place_in, place_of, server_at
+from Rattle.resolver.specs.Places use IsAnywhere, Place, family_of, filled, is_same, place_in, place_of, server_at
 from Rattle.resolver.types use
     Asked, Bound, Client, Datagram, Desk, Door, Guest, Joined, Line, Poll, Settings, Standard, Stream, log-INVALID_KEYS,
     log-OF_INVALID_KEYS, log-OF_UNKNOWN_KEY, log-UNKNOWN_KEY, table-Table, table-Use as Use, talks-Talk, talks-Talks
@@ -216,8 +216,9 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
   -- Descriptors.
   opens_poll : one.request ≡ request "epoll_create1" [ 0x8_0000 ] []
       → Allowed path listen now one (record now { uses = opened one.result Poll now.uses })
-  opens_datagram : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0802, 0 ] [] → now.has_standard ≡ true
-      → Allowed path listen now one (record now { uses = opened one.result (Datagram 0) now.uses })
+  opens_datagram : (is_four : Bool) → one.request ≡ request "socket" [ family_of is_four, 0x8_0802, 0 ] []
+      → now.has_standard ≡ true
+      → Allowed path listen now one (record now { uses = opened one.result (Datagram is_four 0) now.uses })
   opens_stream : (family : ℕ) → one.request ≡ request "socket" [ family, 0x8_0801, 0 ] [] → now.has_standard ≡ true
       → Allowed path listen now one (record now { uses = opened one.result Stream now.uses })
   -- 0, 1 and 2 keep their use, and once one of them is closed, there are no new sockets. `write` goes to 1.
@@ -248,8 +249,8 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
       → Allowed path listen now one now
 
   -- The sockets for clients.
-  binds_desk : (number : ℕ) (place : List ℕ)
-      → one.request ≡ request "bind" [ number, 1, length place ] [ place ] → now.uses number ≡ some (Datagram 0)
+  binds_desk : (number : ℕ) (is_four : Bool) (place : List ℕ)
+      → one.request ≡ request "bind" [ number, 1, length place ] [ place ] → now.uses number ≡ some (Datagram is_four 0)
       → place_of place ≡ some listen
       → Allowed path listen now one
           (record now { uses = cond (is_success one.result) (put number (some Desk) now.uses) now.uses })
@@ -269,18 +270,19 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
       → Allowed path listen now one (record now { owed = others })
 
   -- A query over UDP. Its socket gets a random port, and any port will do after ten of them were refused.
-  takes_port : (number refused random : ℕ) (place : List ℕ) (it : Place)
+  takes_port : (number : ℕ) (is_four : Bool) (refused random : ℕ) (place : List ℕ) (it : Place)
       → one.request ≡ request "bind" [ number, 1, length place ] [ place ]
-      → now.uses number ≡ some (Datagram refused) → now.drawn ≡ some random → place_of place ≡ some it
-      → IsAnywhere (1024 + random % 64512) it
+      → now.uses number ≡ some (Datagram is_four refused) → now.drawn ≡ some random → place_of place ≡ some it
+      → IsAnywhere is_four (1024 + random % 64512) it
       → Allowed path listen now one
           (record now {
-            uses = put number (some (cond (is_success one.result) Bound (Datagram (refused + 1)))) now.uses;
+            uses = put number (some (cond (is_success one.result) Bound (Datagram is_four (refused + 1)))) now.uses;
             drawn = none;
           })
-  binds_any : (number refused : ℕ) (place : List ℕ) (it : Place)
+  binds_any : (number : ℕ) (is_four : Bool) (refused : ℕ) (place : List ℕ) (it : Place)
       → one.request ≡ request "bind" [ number, 1, length place ] [ place ]
-      → now.uses number ≡ some (Datagram refused) → 10 ≤ refused → place_of place ≡ some it → IsAnywhere 0 it
+      → now.uses number ≡ some (Datagram is_four refused) → 10 ≤ refused → place_of place ≡ some it
+      → IsAnywhere is_four 0 it
       → Allowed path listen now one
           (record now { uses = cond (is_success one.result) (put number (some Bound) now.uses) now.uses })
   joins : (number : ℕ) (place : List ℕ) (query : Query) (others : List Query)
@@ -335,7 +337,8 @@ pub data Allowed (path : List ℕ) (listen : Place) (now : Ledger) (one : Exchan
   reports : (report : Report) (others : List Report)
       → one.request ≡ request "write" [ 1, length (line_of report) ] [ line_of report ]
       → now.unsaid ≡ report ∷ others → Allowed path listen now one (record now { unsaid = others })
-  says : (line : List ℕ) → one.request ≡ request "write" [ 1, length line ] [ line ]
+  -- It ends its line, so that two of them can't make up a warning together.
+  says : (line body : List ℕ) → one.request ≡ request "write" [ 1, length line ] [ line ] → line ≡ body ++ [ 10 ]
       → is_warning line ≡ false → Allowed path listen now one now
 
 -- ---- The calls for clients over TCP

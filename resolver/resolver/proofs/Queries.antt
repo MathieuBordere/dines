@@ -210,12 +210,13 @@ pub hub-impl-Hub-W-take_port-bind-always {𝓁} :
     → ⦃the-frames-Frames-read : frames-Frames-read-Hidden {𝓁}⦄
     → hub-impl-Hub-W-take_port-bind-always-goal {𝓁}
 hub-impl-Hub-W-take_port-bind-always generics known = own_steps λ _ it.
-    trying_port known.args.self.old known.args.number _ _ _ _ it.call
+    trying_port known.args.self.old known.args.number _ _ _ _ _ it.call
         (rw known.in_ok-roll.is at known.roll.ensures.io) it.is_next
       (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len.ensures.value known.deref.ensures.value)
-      (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+      (use_is known.args.self.old.table known.args.number known.at-is_four.ensures.value known.in-Some.is
           known.in-Datagram.is) known.bytes-place.ensures.place
-      (subst (λ p. IsAnywhere p known.anywhere.result) known.port.is known.anywhere.ensures.value)
+      (subst (λ p. IsAnywhere known.in-Datagram.field-0 p known.anywhere.result) known.port.is
+          known.anywhere.ensures.value)
 
 pub hub-impl-Hub-W-take_port-returns-then-refused-lt10 {𝓁} :
     ⦃the-collections-vec_deque-VecDeque-read : collections-vec_deque-VecDeque-read-Hidden {𝓁}⦄
@@ -229,20 +230,22 @@ hub-impl-Hub-W-take_port-returns-then-refused-lt10 generics known =
     let is_free : known.is_free.result ≡ is_success it.call.result =
       known.is_free.is ∙ at_least_nothing known.bind.result ∙ ap is_success gave.0 in
     let what : known.if-is_free.value ≡ cond (is_success it.call.result) Bound
-        (Datagram (known.in-Datagram.field-0 + 1)) =
+        (Datagram known.in-Datagram.field-0 (known.in-Datagram.field-1 + 1)) =
       elim known.if-is_free.branch [
         | inl way ↦ way.value-is
-            ∙ ap (λ b. cond b Bound (Datagram (known.in-Datagram.field-0 + 1))) (sym way.if-is_free.is ∙ is_free)
+            ∙ ap (λ b. cond b Bound (Datagram known.in-Datagram.field-0 (known.in-Datagram.field-1 + 1)))
+            (sym way.if-is_free.is ∙ is_free)
         | inr way ↦ way.value-is
-            ∙ ap (λ b. cond b Bound (Datagram (known.in-Datagram.field-0 + 1))) (sym way.if-is_free.is ∙ is_free)
+            ∙ ap (λ b. cond b Bound (Datagram known.in-Datagram.field-0 (known.in-Datagram.field-1 + 1)))
+            (sym way.if-is_free.is ∙ is_free)
       ] in
     record { plain = tt; io = ended known.end-self
-        (port_tried known.args.self.old _ known.args.number _ _ _ _ _ it.call
+        (port_tried known.args.self.old _ known.args.number _ _ _ _ _ _ it.call
         (rw known.in_ok-roll.is at known.roll.ensures.io) it.is_next
       (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len.ensures.value known.deref.ensures.value)
-      (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+      (use_is known.args.self.old.table known.args.number known.at-is_four.ensures.value known.in-Some.is
           known.in-Datagram.is) known.bytes-place.ensures.place
-      (subst (λ p. IsAnywhere p known.anywhere.result) known.port.is
+      (subst (λ p. IsAnywhere known.in-Datagram.field-0 p known.anywhere.result) known.port.is
           known.anywhere.ensures.value) what known.put.ensures.value) }
 
 pub hub-impl-Hub-W-take_port-bind-2-always {𝓁} :
@@ -254,9 +257,9 @@ pub hub-impl-Hub-W-take_port-bind-2-always {𝓁} :
     → hub-impl-Hub-W-take_port-bind-2-always-goal {𝓁}
 hub-impl-Hub-W-take_port-bind-2-always generics known =
     own_steps λ _ it. trying known.args.self.old it.call it.is_next (λ _ _ _ _ _. (_,
-      binds_any known.args.number known.in-Datagram.field-0 known.bytes-place-2.result known.anywhere-2.result
+      binds_any known.args.number known.in-Datagram.field-0 known.in-Datagram.field-1 known.bytes-place-2.result known.anywhere-2.result
         (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len-2.ensures.value known.deref-2.ensures.value)
-        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+        (use_is known.args.self.old.table known.args.number known.at-is_four.ensures.value known.in-Some.is
             known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place
             known.anywhere-2.ensures.value))
 
@@ -275,9 +278,9 @@ hub-impl-Hub-W-take_port-returns-in_err-checked generics known =
       io = ended known.end-self
           (by_call known.args.self.old known.args.self.old it.call it.is_next refl
           (λ text is_whole heard _ _. (heard, _,
-        binds_any known.args.number known.in-Datagram.field-0 known.bytes-place-2.result known.anywhere-2.result
+        binds_any known.args.number known.in-Datagram.field-0 known.in-Datagram.field-1 known.bytes-place-2.result known.anywhere-2.result
         (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len-2.ensures.value known.deref-2.ensures.value)
-        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+        (use_is known.args.self.old.table known.args.number known.at-is_four.ensures.value known.in-Some.is
             known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place
             known.anywhere-2.ensures.value,
         ap (λ b. record (ledger_of _ known.args.self.old text is_whole heard)
@@ -301,9 +304,9 @@ hub-impl-Hub-W-take_port-returns generics known =
           (by_call known.args.self.old
           (record known.args.self.old { table = known.borrow-put-2.new }) it.call it.is_next refl
         (λ text is_whole heard _ _. (heard, _,
-          binds_any known.args.number known.in-Datagram.field-0 known.bytes-place-2.result known.anywhere-2.result
+          binds_any known.args.number known.in-Datagram.field-0 known.in-Datagram.field-1 known.bytes-place-2.result known.anywhere-2.result
         (it.is_call.0 ∙ to_place "bind" known.args.number _ _ _ known.len-2.ensures.value known.deref-2.ensures.value)
-        (use_is known.args.self.old.table known.args.number known.at-refused.ensures.value known.in-Some.is
+        (use_is known.args.self.old.table known.args.number known.at-is_four.ensures.value known.in-Some.is
             known.in-Datagram.is) known.if-refused-lt10.is known.bytes-place-2.ensures.place
             known.anywhere-2.ensures.value,
           ap (λ b. record (ledger_of _ known.args.self.old text is_whole heard)

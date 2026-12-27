@@ -111,52 +111,58 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
 
   -- ---- A random port
 
-  port_story : (before : Hub W) (number refused random : ℕ) (place : List ℕ) (to : Place) {path : List ℕ}
+  port_story : (before : Hub W) (number : ℕ) (is_four : Bool) (refused random : ℕ) (place : List ℕ) (to : Place)
+      {path : List ℕ}
       {config : Config}
       {first middle now : List Exchange} (call : Exchange) (drawn : Drawn random first middle)
           → middle ++ [ call ] ≡ now
       → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
-      → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
-      → IsAnywhere (1024 + random % 64512) to → (told : Told W settings Happens size path config before none first)
+      → uses_of before.table number ≡ some (Datagram is_four refused) → place_of place ≡ some to
+      → IsAnywhere is_four (1024 + random % 64512) to
+      → (told : Told W settings Happens size path config before none first)
       → Story W settings Happens size path config now told.history (state W before.server)
         (record (ledger_of W before told.text told.is_whole told.heard) {
-          uses = put number (some (cond (is_success call.result) Bound (Datagram (refused + 1))))
+          uses = put number (some (cond (is_success call.result) Bound (Datagram is_four (refused + 1))))
               (uses_of before.table);
         }) none
-  port_story before number refused random place to {path} {config} call drawn is_next is uses there anywhere told =
+  port_story before number is_four refused random place to {path}
+      {config} call drawn is_next is uses there anywhere told =
       subst (λ calls. Story W settings Happens size path config calls told.history (state W before.server) _ none)
         (ap (◌++ [ call ]) drawn.is_next ∙ is_next)
         (does call (does drawn.call (carry told.story (drawn.before _ path config.listen))
             (draws random drawn.is_draw refl))
-          (takes_port number refused random place to is uses refl there anywhere))
+          (takes_port number is_four refused random place to is uses refl there anywhere))
 
-  pub trying_port : (before : Hub W) (number refused random : ℕ) (place : List ℕ) (to : Place)
+  pub trying_port : (before : Hub W) (number : ℕ) (is_four : Bool) (refused random : ℕ) (place : List ℕ) (to : Place)
       {first middle now : List Exchange} (call : Exchange) → Drawn random first middle → middle ++ [ call ] ≡ now
       → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
-      → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
-      → IsAnywhere (1024 + random % 64512) to → Tells W settings Happens size before first now
-  trying_port before number refused random place to call drawn is_next is uses there anywhere path config told =
+      → uses_of before.table number ≡ some (Datagram is_four refused) → place_of place ≡ some to
+      → IsAnywhere is_four (1024 + random % 64512) to → Tells W settings Happens size before first now
+  trying_port before number is_four refused random place to call drawn is_next is uses there anywhere path config told =
       record {
         history = told.history; now = _; ledger = _; given = none;
-        story = port_story before number refused random place to call drawn is_next is uses there anywhere told;
+        story = port_story before number is_four refused random place to call drawn is_next is uses there anywhere told;
       }
 
-  pub port_tried : (before : Hub W) (table : Table) (number refused random : ℕ) (place : List ℕ) (to : Place)
+  pub port_tried : (before : Hub W) (table : Table) (number : ℕ) (is_four : Bool) (refused random : ℕ) (place : List ℕ)
+      (to : Place)
       (what : Use)
       {first middle now : List Exchange} (call : Exchange) → Drawn random first middle → middle ++ [ call ] ≡ now
       → call.request ≡ request "bind" [ number, 1, length place ] [ place ]
-      → uses_of before.table number ≡ some (Datagram refused) → place_of place ≡ some to
-      → IsAnywhere (1024 + random % 64512) to → what ≡ cond (is_success call.result) Bound (Datagram (refused + 1))
+      → uses_of before.table number ≡ some (Datagram is_four refused) → place_of place ≡ some to
+      → IsAnywhere is_four (1024 + random % 64512) to
+      → what ≡ cond (is_success call.result) Bound (Datagram is_four (refused + 1))
       → uses_of table ≡ put number (some what) (uses_of before.table)
       → Keeps W settings Happens size before first (record before { table = table }) now
-  port_tried before table number refused random place to what {now} call drawn is_next is uses there anywhere now_is
+  port_tried before table number is_four refused random place to what
+      {now} call drawn is_next is uses there anywhere now_is
       after path config told =
       record {
         text = told.text; is_whole = told.is_whole; heard = told.heard; history = told.history;
         story = subst (λ u. Story W settings Happens size path config now told.history (state W before.server)
             (record (ledger_of W before told.text told.is_whole told.heard) { uses = u }) none)
           (ap (λ w. put number (some w) (uses_of before.table)) (sym now_is) ∙ sym after)
-          (port_story before number refused random place to call drawn is_next is uses there anywhere told);
+          (port_story before number is_four refused random place to call drawn is_next is uses there anywhere told);
       }
 
   -- ---- What came in

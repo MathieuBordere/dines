@@ -29,14 +29,15 @@ pub fn line(report: Report) -> Vec<u8>
     out
 }
 
-/// Any other line. If it looked like a report, somebody could take it for one.
-fn say(line: String)
+/// Any other line, without its end. If it looked like a report, somebody could take it for one.
+fn say(text: String)
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    let line = line.as_bytes();
-    if !contains(&OF_UNKNOWN_KEY, line) && !contains(&OF_INVALID_KEYS, line) {
-        linux::write(OUTPUT, line);
+    let mut line = text.as_bytes().to_vec();
+    line.push(b'\n');
+    if !contains(&OF_UNKNOWN_KEY, &line) && !contains(&OF_INVALID_KEYS, &line) {
+        linux::write(OUTPUT, &line);
     }
 }
 
@@ -75,28 +76,28 @@ pub fn start(listen: SocketAddr)
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    say(format!("level=INFO event=start listen={listen}\n"));
+    say(format!("level=INFO event=start listen={listen}"));
 }
 
 pub fn stop()
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    say(format!("level=INFO event=stop\n"));
+    say(format!("level=INFO event=stop"));
 }
 
 pub fn no_validation()
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    say(format!("level=WARN event=no-validation\n"));
+    say(format!("level=WARN event=no-validation"));
 }
 
 pub fn few_files(most: u64, wanted: u64)
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    say(format!("level=WARN event=few-open-files limit={most} wanted={wanted}\n"));
+    say(format!("level=WARN event=few-open-files limit={most} wanted={wanted}"));
 }
 
 /// Line 0 stands for the whole file.
@@ -104,7 +105,7 @@ pub fn mistake(mistake: Mistake)
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    say(format!("level=ERROR event=invalid-config line={} why=\"{}\"\n", mistake.line, mistake.why));
+    say(format!("level=ERROR event=invalid-config line={} why=\"{}\"", mistake.line, mistake.why));
 }
 
 /// `error` is a number of Linux.
@@ -112,12 +113,12 @@ pub fn failure(what: &str, error: i32)
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    say(format!("level=ERROR event={what} why=\"{}\"\n", io::Error::from_raw_os_error(error)));
+    say(format!("level=ERROR event={what} why=\"{}\"", io::Error::from_raw_os_error(error)));
 }
 
 pub fn usage()
     always io { specs.Own (specs.Leaves io.old) io.log }
     ensures io { specs.Leaves io.old io.new }
 {
-    say(format!("level=ERROR event=usage why=\"run it as: resolver CONFIG\"\n"));
+    say(format!("level=ERROR event=usage why=\"run it as: resolver CONFIG\""));
 }

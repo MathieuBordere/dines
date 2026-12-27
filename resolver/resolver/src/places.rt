@@ -71,7 +71,7 @@ pub fn server(address: Address) -> SocketAddr
 
 /// Every address of this machine.
 pub fn anywhere(is_four: bool, port: u16) -> SocketAddr
-    ensures { specs.IsAnywhere port result }
+    ensures { specs.IsAnywhere is_four port result }
 {
     if is_four {
         return SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from_bits(0), port));

@@ -168,13 +168,13 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
   clock_goes_on time is (reads_no_clock _ _ _) = (time, is, omega)
   clock_goes_on time is (draws _ _ _) = (time, is, omega)
   clock_goes_on time is (draws_nothing _ _) = (time, is, omega)
-  clock_goes_on time is (takes_port _ _ _ _ _ _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (takes_port _ _ _ _ _ _ _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (looks _ _ _) = (time, is, omega)
-  clock_goes_on time is (binds_desk _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (binds_desk _ _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (binds_door _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (hears _ _ _ _) = (time, is, omega)
   clock_goes_on time is (replies _ _ _ _ _ _ _ _) = (time, is, omega)
-  clock_goes_on time is (binds_any _ _ _ _ _ _ _ _ _) = (time, is, omega)
+  clock_goes_on time is (binds_any _ _ _ _ _ _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (joins _ _ _ _ _ _ _ _ _) = (time, is, omega)
   clock_goes_on {before} {one} time is (asks _ _ _ _ _ _ _ _) =
       (time, in_both (is_success one.result) refl ∙ is, omega)
@@ -184,7 +184,7 @@ mod _ {W : Type 0} {settings : Settings} {Happens : ℕ → Type 0} {size : ℕ}
   clock_goes_on time is (reads _ _ _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (writes _ _ _ _ _) = (time, is, omega)
   clock_goes_on time is (reports _ _ _ _) = (time, is, omega)
-  clock_goes_on time is (says _ _ _) = (time, is, omega)
+  clock_goes_on time is (says _ _ _ _ _) = (time, is, omega)
 
   clock_stays : {connections : List Connection} {before : Ledger} {one : Exchange} {after : Ledger}
       {given : Option Given} → Brings connections before one after given → after.now ≡ before.now

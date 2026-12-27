@@ -64,8 +64,8 @@ mod _ {number : ℕ} where
     allowed_keeps {before} {one} (opens_settings _ _) stays_ = new_one one.result types.Settings before.uses stays_
     allowed_keeps (reads_settings _ _ _ _ _ _) stays_ = stays_
     allowed_keeps {before} {one} (opens_poll _) stays_ = new_one one.result types.Poll before.uses stays_
-    allowed_keeps {before} {one} (opens_datagram _ _ _) stays_ =
-        new_one one.result (types.Datagram 0) before.uses stays_
+    allowed_keeps {before} {one} (opens_datagram is_four _ _) stays_ =
+        new_one one.result (types.Datagram is_four 0) before.uses stays_
     allowed_keeps {before} {one} (opens_stream _ _ _) stays_ = new_one one.result types.Stream before.uses stays_
     allowed_keeps {before} (closes other _) stays_ = go (ltb other 3) refl
       where
@@ -82,15 +82,15 @@ mod _ {number : ℕ} where
     allowed_keeps (draws _ _ _) stays_ = stays_
     allowed_keeps (draws_nothing _ _) stays_ = stays_
     allowed_keeps (looks _ _ _) stays_ = stays_
-    allowed_keeps {before} {one} (binds_desk other _ _ is _) stays_ = if_worked (is_success one.result)
+    allowed_keeps {before} {one} (binds_desk other _ _ _ is _) stays_ = if_worked (is_success one.result)
         (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
     allowed_keeps {before} {one} (binds_door other _ _ is _) stays_ = if_worked (is_success one.result)
         (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
     allowed_keeps (hears _ _ _ _) stays_ = stays_
     allowed_keeps (replies _ _ _ _ _ _ _ _) stays_ = stays_
-    allowed_keeps {before} (takes_port other _ _ _ _ _ is _ _ _) stays_ =
+    allowed_keeps {before} (takes_port other _ _ _ _ _ _ is _ _ _) stays_ =
         other_put before.uses other _ _ is (λ never. cc only never) stays_
-    allowed_keeps {before} {one} (binds_any other _ _ _ _ is _ _ _) stays_ = if_worked (is_success one.result)
+    allowed_keeps {before} {one} (binds_any other _ _ _ _ _ is _ _ _) stays_ = if_worked (is_success one.result)
         (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
     allowed_keeps {before} {one} (joins other _ _ _ _ is _ _ _) stays_ = if_worked (is_success one.result)
         (other_put before.uses other _ _ is (λ never. cc only never) stays_) stays_
@@ -114,7 +114,7 @@ mod _ {number : ℕ} where
     allowed_keeps (reads _ _ _ _ _ _ _) stays_ = stays_
     allowed_keeps (writes _ _ _ _ _) stays_ = stays_
     allowed_keeps (reports _ _ _ _) stays_ = stays_
-    allowed_keeps (says _ _ _) stays_ = stays_
+    allowed_keeps (says _ _ _ _ _) stays_ = stays_
 
     starting_keeps : {path : List ℕ} {listen : Place} {calls : List Exchange} {ledger : Ledger}
         → Starting path listen calls ledger → Stays ledger.uses

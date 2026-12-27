@@ -408,7 +408,7 @@ impl<W: World> Shell<W> {
     {
         let is_four = address.is_four();
         let socket = if tcp { self.hub.open_stream(is_four)? } else { self.hub.open_datagrams(is_four)? };
-        let sent = if tcp { self.dial(socket, token) } else { self.ask(socket, token, is_four) };
+        let sent = if tcp { self.dial(socket, token) } else { self.ask(socket, token) };
         match sent {
             Ok(()) => {
                 self.upstreams.push(Upstream { token, socket, is_tcp: tcp });
@@ -422,7 +422,7 @@ impl<W: World> Shell<W> {
     }
 
     /// Epoll has to know the socket first. If it refuses, the query wasn't sent, and counts as failed.
-    fn ask(&mut self, socket: u32, token: u64, is_four: bool) -> Result<(), i32>
+    fn ask(&mut self, socket: u32, token: u64) -> Result<(), i32>
         always io {
             specs.Own (specs.Tells W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old) io.log
         }
@@ -430,7 +430,7 @@ impl<W: World> Shell<W> {
             specs.Keeps W W-World.settings W-World.happens W-World.cache_size self.old.hub io.old self.new.hub io.new
         }
     {
-        'trying: while !self.hub.take_port(socket, is_four)? {}
+        'trying: while !self.hub.take_port(socket)? {}
         self.hub.join(socket)?;
         self.hub.watch(self.poll, socket, IN, UPSTREAM | token, true)?;
         self.hub.ask(socket)

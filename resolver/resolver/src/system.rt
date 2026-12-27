@@ -43,10 +43,10 @@ impl Table {
     pub fn open_datagrams(&mut self, is_four: bool) -> Result<u32, i32>
         always io { specs.Own (specs.Turning (specs.uses_of self.old) io.old) io.log }
         ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
-        ensures added { (number : ℕ) → result ≡ Ok number → specs.uses_of self.new number ≡ Some (types.Datagram 0) }
+        ensures added { (number : ℕ) → result ≡ Ok number → specs.uses_of self.new number ≡ Some (types.Datagram is_four 0) }
     {
-        let answer = linux::socket(if is_four { AF_INET } else { AF_INET6 }, DATAGRAMS, 0);
-        self.add(answer, Use::Datagram(0))
+        let answer = linux::socket(family(is_four), DATAGRAMS, 0);
+        self.add(answer, Use::Datagram(is_four, 0))
     }
 
     pub fn open_stream(&mut self, is_four: bool) -> Result<u32, i32>
@@ -54,7 +54,7 @@ impl Table {
         ensures io { specs.Turns (specs.uses_of self.old) io.old (specs.uses_of self.new) io.new }
         ensures added { (number : ℕ) → result ≡ Ok number → specs.uses_of self.new number ≡ Some types.Stream }
     {
-        let answer = linux::socket(if is_four { AF_INET } else { AF_INET6 }, STREAM, 0);
+        let answer = linux::socket(family(is_four), STREAM, 0);
         self.add(answer, Use::Stream)
     }
 
@@ -138,6 +138,12 @@ impl Table {
         unsafe { linux::close(number) };
         self.put(number, None);
     }
+}
+
+fn family(is_four: bool) -> u32
+    ensures { result ≡ specs.family_of is_four }
+{
+    if is_four { AF_INET } else { AF_INET6 }
 }
 
 /// From here on SIGTERM waits, and epoll can tell of it through this descriptor. It isn't in the table, because the

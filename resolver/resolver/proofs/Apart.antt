@@ -90,8 +90,8 @@ allowed_none {before} {one} (opens_settings _ _) =
     open_none one.result types.Settings before.uses (λ _ _ never. cc only never)
 allowed_none (reads_settings _ _ _ _ _ _) = same
 allowed_none {before} {one} (opens_poll _) = open_none one.result types.Poll before.uses (λ _ _ never. cc only never)
-allowed_none {before} {one} (opens_datagram _ _ _) =
-    open_none one.result (types.Datagram 0) before.uses (λ _ _ never. cc only never)
+allowed_none {before} {one} (opens_datagram is_four _ _) =
+    open_none one.result (types.Datagram is_four 0) before.uses (λ _ _ never. cc only never)
 allowed_none {before} {one} (opens_stream _ _ _) =
     open_none one.result types.Stream before.uses (λ _ _ never. cc only never)
 allowed_none {before} (closes number _) =
@@ -102,19 +102,19 @@ allowed_none (reads_no_clock _ _ _) = same
 allowed_none (draws _ _ _) = same
 allowed_none (draws_nothing _ _) = same
 allowed_none (looks _ _ _) = same
-allowed_none {before} {one} (binds_desk number _ _ _ _) =
+allowed_none {before} {one} (binds_desk number _ _ _ _ _) =
     if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
 allowed_none {before} {one} (binds_door number _ _ _ _) =
     if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
 allowed_none (hears _ _ _ _) = same
 allowed_none (replies _ _ _ _ _ _ _ _) = same
-allowed_none {before} {one} (takes_port number refused _ _ _ _ _ _ _ _) =
+allowed_none {before} {one} (takes_port number is_four refused _ _ _ _ _ _ _ _) =
     put_none before.uses number _ (go (is_success one.result))
   where
-    go : (test : Bool) → IsNoClient (some (cond test types.Bound (types.Datagram (refused + 1))))
+    go : (test : Bool) → IsNoClient (some (cond test types.Bound (types.Datagram is_four (refused + 1))))
     go true _ _ never = cc only never
     go false _ _ never = cc only never
-allowed_none {before} {one} (binds_any number _ _ _ _ _ _ _ _) =
+allowed_none {before} {one} (binds_any number _ _ _ _ _ _ _ _ _) =
     if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
 allowed_none {before} {one} (joins number _ _ _ _ _ _ _ _) =
     if_worked (is_success one.result) (put_none before.uses number _ (λ _ _ never. cc only never)) same
@@ -138,7 +138,7 @@ allowed_none {before} {one} (dials number _ query others _ _ _ _ _) = go (is_sta
 allowed_none (reads _ _ _ _ _ _ _) = same
 allowed_none (writes _ _ _ _ _) = same
 allowed_none (reports _ _ _ _) = same
-allowed_none (says _ _ _) = same
+allowed_none (says _ _ _ _ _) = same
 
 brought_none : {connections : List Connection} {before : Ledger} {one : Exchange} {after : Ledger}
     {given : Option Given} → Brings connections before one after given → NoneNew before.uses after.uses

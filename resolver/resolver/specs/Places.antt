@@ -7,7 +7,7 @@ from Rattle.resolve.types use address-Address as Address
 from Rattle.std.specs.System.Net use SocketV4, SocketV6, of_octets
 from native.Bool use eqb, leb
 from native.List use drop, length, take
-from std.Bool use Bool, cond, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -36,18 +36,28 @@ place_in size (family ∷ high ∷ rest) =
       (cond (eqb family 2 && leb 16 size) (v4_of rest) (cond (eqb family 10 && leb 28 size) (v6_of rest) none)) none
 place_in _ _ = none
 
+abbrev pub is_long : (family size : ℕ) → Bool
+is_long family size = eqb size (cond (eqb family 2) 16 28)
+
+-- What the program gives Linux has exactly the length of its family. Linux refuses more than 128 bytes.
 abbrev pub place_of : List ℕ → Option Place
-place_of bytes = place_in (length bytes) bytes
+place_of [] = none
+place_of (family ∷ rest) =
+    cond (is_long family (length (family ∷ rest))) (place_in (length (family ∷ rest)) (family ∷ rest)) none
+
+-- The family of a socket: AF_INET or AF_INET6.
+abbrev pub family_of : (is_four : Bool) → ℕ
+family_of true = 2
+family_of false = 10
 
 -- A buffer after a call: what came in, and then what was there.
 abbrev pub filled : (old got : List ℕ) → List ℕ
 filled old got = got ++ drop (length got) old
 
--- Any address of the machine, with this port.
-abbrev pub IsAnywhere : (port : ℕ) → Place → Type 0
-IsAnywhere port it =
-    (it ≡ inl (record { ip = 0; port = port }))
-    ⊎ (it ≡ inr (record { ip = 0; port = port; flowinfo = 0; scope_id = 0 }))
+-- Any address of the machine, with this port. It has the family of the socket, because Linux refuses the other one.
+abbrev pub IsAnywhere : (is_four : Bool) (port : ℕ) → Place → Type 0
+IsAnywhere true port it = it ≡ inl (record { ip = 0; port = port })
+IsAnywhere false port it = it ≡ inr (record { ip = 0; port = port; flowinfo = 0; scope_id = 0 })
 
 -- Where the name server at this address listens.
 abbrev pub server_at : Address → Place

@@ -30,6 +30,7 @@ from Rattle.resolver.specs use
         put,
     reads_calendar, reads_clock, reads_no_clock, received, uses_of
 from Rattle.resolver.types use Datagram, Poll, Stream
+from RattleDenotation.Platform use SystemRequest
 from Rattle.std.specs.System.Linux use Appends, request
 from RattleStatements.Proofs.OwnCalls use own_steps
 from native.List use replicate
@@ -104,10 +105,15 @@ system-most_files-returns-in_err-checked known = record { plain = tt; io = quiet
 pub system-most_files-returns {𝓁} : system-most_files-returns-goal {𝓁}
 system-most_files-returns known = record { plain = tt; io = quietly known.prlimit64.ensures.io.0 refl }
 
+of_family : {asked : SystemRequest} {family wanted flags : ℕ} → asked ≡ request "socket" [ family, flags, 0 ] []
+    → family ≡ wanted → asked ≡ request "socket" [ wanted, flags, 0 ] []
+of_family {flags} is same = is ∙ ap (λ f. request "socket" [ f, flags, 0 ] []) same
+
 pub system-impl-Table-open_datagrams-socket-answer-always
     {𝓁} : system-impl-Table-open_datagrams-socket-answer-always-goal {𝓁}
 system-impl-Table-open_datagrams-socket-answer-always known = own_steps λ _ it.
-    (_, turns (opened it.call.result (Datagram 0)) it λ _ _ _ has. opens_datagram _ it.is_call.0 has)
+    (_, turns (opened it.call.result (Datagram known.args.is_four 0)) it
+      λ _ _ _ has. opens_datagram known.args.is_four (of_family it.is_call.0 known.family.ensures.value) has)
 
 pub system-impl-Table-open_datagrams-returns {𝓁} : system-impl-Table-open_datagrams-returns-goal {𝓁}
 system-impl-Table-open_datagrams-returns known =
@@ -115,8 +121,10 @@ system-impl-Table-open_datagrams-returns known =
     record {
       plain = record { added = known.add.ensures.added };
       io = subst (λ u. Turns (uses_of known.args.self.old) known.io.old u known.socket-answer.io)
-        (ap (λ r. opened r (Datagram 0) (uses_of known.args.self.old)) (sym gave.0) ∙ sym known.add.ensures.uses)
-        (turns (opened it.call.result (Datagram 0)) it λ _ _ _ has. opens_datagram _ it.is_call.0 has);
+        (ap (λ r. opened r (Datagram known.args.is_four 0) (uses_of known.args.self.old)) (sym gave.0)
+            ∙ sym known.add.ensures.uses)
+        (turns (opened it.call.result (Datagram known.args.is_four 0)) it
+          λ _ _ _ has. opens_datagram known.args.is_four (of_family it.is_call.0 known.family.ensures.value) has);
     }
 
 pub system-impl-Table-open_stream-socket-answer-always {𝓁} : system-impl-Table-open_stream-socket-answer-always-goal {𝓁}

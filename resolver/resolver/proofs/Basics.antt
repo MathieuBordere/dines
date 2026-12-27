@@ -11,15 +11,18 @@ from Rattle.resolver.crate.needs use
 from Rattle.resolver.crate.proofs.Stepping use nothing, speaks
 from Rattle.resolver.crate.proofs.Tables use one_free, one_set, past_the_end, there
 from Rattle.resolver.crate.proofs.Texts use at_the_end, found, goes_on
-from Rattle.resolver.specs use Leaves, contains, line_of, uses_of
+from Prim.Native.Nat use ℕ
+from Rattle.resolver.specs use Leaves, contains, is_warning, line_of, uses_of
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
-from Rattle.resolver.types use log-INVALID_KEYS as log-INVALID_KEYS-value, log-UNKNOWN_KEY as log-UNKNOWN_KEY-value
+from Rattle.resolver.types use
+    log-INVALID_KEYS as log-INVALID_KEYS-value, log-OF_INVALID_KEYS, log-OF_UNKNOWN_KEY,
+        log-UNKNOWN_KEY as log-UNKNOWN_KEY-value
 from RattleStatements.Proofs.OwnCalls use own_steps
 from native.Bool use eqb
 from native.List use get_elem?, get_or, length
-from std.Bool use cond
-from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Bool use cond, false, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use none
 from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -39,18 +42,33 @@ pub log-contains-returns {𝓁} : log-contains-returns-goal {𝓁}
 log-contains-returns known =
     known.starts_with-2.ensures.value ∙ at_the_end _ _ known.if-len-ge1.is ∙ known.loop-rest.invariant
 
+is_plain : {line one other : List ℕ} → line ≡ one → line ≡ other → contains log-OF_UNKNOWN_KEY one ≡ false
+    → contains log-OF_INVALID_KEYS other ≡ false → is_warning line ≡ false
+is_plain {line} {one} {other} is same first second =
+    let unknown : contains log-OF_UNKNOWN_KEY line ≡ false = ap (contains log-OF_UNKNOWN_KEY) is ∙ first in
+    let invalid : contains log-OF_INVALID_KEYS line ≡ false = ap (contains log-OF_INVALID_KEYS) same ∙ second in
+    λ i. unknown i || invalid i
+
 pub log-say-write-always {𝓁} : log-say-write-always-goal {𝓁}
 log-say-write-always known = own_steps λ _ it.
-    speaks it (grind_qf only (known.if-not-contains.is, known.contains.ensures.value, known.as_bytes-line.ensures.same,
-      known.contains-then-not-contains.ensures.value, known.if-not-contains-then-not-contains.is))
+    speaks {body = known.to_vec-line.result} it
+        (known.deref-then-not-contains-2.ensures.value ∙ known.push.ensures.value)
+      (is_plain (known.deref-then-not-contains-2.ensures.value ∙ sym known.deref.ensures.value)
+        (known.deref-then-not-contains-2.ensures.value ∙ sym known.deref-then-not-contains.ensures.value)
+        (sym known.contains.ensures.value ∙ known.if-not-contains.is)
+        (sym known.contains-then-not-contains.ensures.value ∙ known.if-not-contains-then-not-contains.is))
 
 pub log-say-returns {𝓁} : log-say-returns-goal {𝓁}
 log-say-returns known = record {
   plain = tt;
   io = elim known.after-if-not-contains.branch [
-    | inl way ↦ subst (Leaves known.io.old) (sym way.io-is) (speaks way.write.ensures.io.0
-        (grind_qf only (way.if-not-contains.is, known.contains.ensures.value, known.as_bytes-line.ensures.same,
-          way.contains-then-not-contains.ensures.value, way.if-not-contains-then-not-contains.is)))
+    | inl way ↦ subst (Leaves known.io.old) (sym way.io-is)
+        (speaks {body = known.to_vec-line.result} way.write.ensures.io.0
+          (way.deref-then-not-contains-2.ensures.value ∙ known.push.ensures.value)
+          (is_plain (way.deref-then-not-contains-2.ensures.value ∙ sym known.deref.ensures.value)
+            (way.deref-then-not-contains-2.ensures.value ∙ sym way.deref-then-not-contains.ensures.value)
+            (sym known.contains.ensures.value ∙ way.if-not-contains.is)
+            (sym way.contains-then-not-contains.ensures.value ∙ way.if-not-contains-then-not-contains.is)))
     | inr way ↦ subst (Leaves known.io.old) (sym way.io-is) nothing
   ];
 }
