@@ -131,10 +131,17 @@ impl<W: World> Question<W> {
             let one = &self.stack[i];
             let last = if one.pending.is_some() { &one.pending } else { &one.rejected };
             if let Some(last) = last {
+                // What was said about a name in between isn't an answer for the full name.
+                let (name, kind) = match &last.between {
+                    Some(between) => (between, A),
+                    None => (&one.name, last.kind),
+                };
                 if is_bogus {
-                    memory.vault.add(self.asked.arrived, &bogus(&one.name, last.kind, &last.heard));
+                    memory.vault.add(self.asked.arrived, &bogus(name, kind, &last.heard));
                 } else {
-                    memory.vault.add(self.asked.arrived, &unchecked(&one.name, last.kind, &last.heard));
+                    memory.vault.add(self.asked.arrived, &unchecked(name, kind, &last.heard));
+                }
+                if !is_bogus || last.between.is_some() {
                     memory.vault.add_failure(turn.moment.calendar, one.kind, &one.name, FAILURE_LIFE);
                 }
             }

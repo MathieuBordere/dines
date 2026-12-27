@@ -112,6 +112,31 @@ func TestMissingBetweenInSignedZone(t *testing.T) {
 	}
 }
 
+// The same if it can't be judged: neither a bogus denial nor one without evidence counts for the full name.
+func TestMissingBetweenWithoutVerdict(t *testing.T) {
+	const server = "192.0.2.1"
+	one := newZone("test.", true, "www.b.test. 60 A 192.0.2.80")
+	for _, isBogus := range []bool{true, false} {
+		t.Run(fmt.Sprint("bogus ", isBogus), func(t *testing.T) {
+			signedLab(t, dnstest.ScenarioConfig{}, []*zone{one}, func(l *lab) {
+				denies := hides(l.servers[server], "b.test.")
+				l.servers[server] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
+					if q.Question[0].Type == dnstest.TypeDS && !isBogus {
+						return quick, rcode(dnstest.RcodeRefused)(q).Pack()
+					}
+					return denies(network, q)
+				}
+				l.want("www.b.test.", dnstest.TypeA, dnstest.RcodeServFail, false, "")
+				l.quietly(func() { l.want("www.b.test.", dnstest.TypeA, dnstest.RcodeServFail, false, "") })
+				time.Sleep(11 * time.Second)
+				if m, _ := l.askFor("www.b.test.", dnstest.TypeA, false, true); m.Rcode != 0 || len(m.Answer) != 1 {
+					l.Errorf("without validation: %s", m)
+				}
+			})
+		})
+	}
+}
+
 // Names far below a missing one take at most one query for each of the 10 steps, and one for the full name.
 func TestDeepMissingName(t *testing.T) {
 	one := newZone("test.", false)
