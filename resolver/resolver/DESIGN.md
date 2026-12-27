@@ -87,3 +87,60 @@ In the code, [`hub.rt`](src/hub.rt) holds the server and the ledger, and makes n
 ## Effort
 
 The guess was 3,500 to 6,000 lines of specifications and proofs, and 2 to 3 hours with the reviews. It took about 5,000 lines, for 1,950 lines of code with contracts, and about 1 hour and 15 minutes with two reviews.
+
+## Second stage: TCP
+
+**This is a proposal.** Nothing of it is built or tried yet. It ties each connection of the run to its socket, so that the claim covers all that the program sends to the network.
+
+### What it would say
+
+Points 1 to 9 and 11 stay. New are:
+
+12. **Connections of clients.** Each connection of the run is one that `accept4` gave on the listening socket, from the address that this call named. Two connections of the run never share one. Nothing is read from a connection that the run refused, and nothing is sent to it. (N1)
+13. **Questions over TCP.** For each connection, the run got exactly the bytes that `read` gave on its socket, in the same order. It only hears that the client sends nothing more if `read` gave 0 bytes.
+14. **Replies over TCP.** What Linux took by `sendto` on that socket is exactly what the run wrote to this connection. By the first theorem, that is its replies in their order, each with its length in front, and nothing else. Only the last one may be cut off, until the client takes the rest or the connection ends. Whenever the program waits, all that is left for a client was offered to Linux since the last reply was added, and Linux didn't take all of it.
+15. **Queries over TCP.** Over the socket that was connected for a query goes only this query, with its length in front, at most once. It may be cut off if the connection fails.
+16. **What servers reply over TCP.** The run only gets a message if it is the next whole one in the bytes that `read` gave on the socket of that query, and the socket wasn't closed in between.
+
+Point 10 would then say: whatever else the program sends goes to standard output.
+
+Right after an `accept4`, `read` or `sendto` for a client, the run may not know yet what it gave. It has to get that before any other event and before the next call of any kind.
+
+Then "the client" of a reply and "the server said so" are true for TCP too, as far as Linux keeps connections apart.
+
+### What it still wouldn't say
+
+- That the program keeps a connection. It could hang up on any client or server at any time, or count any query as failed.
+- That each connection is accepted, or that all bytes and messages that came in are read and passed on. Those that are passed on are the next ones, so none is left out in the middle.
+- That a query over TCP is sent soon after its connection stands.
+- All the rest of the list above, but its first item.
+
+### What would change in the code
+
+| Change | Why |
+|---|---|
+| The hub reads from a client, writes to it or accepts it, and tells the server at once, in one method each | So nothing can come in between |
+| The hub keeps the bytes of connections to name servers, and `upstream.rt` goes | The claim is about them |
+| Messages of a name server are taken from these bytes one by one, and not collected first. More is only read when no whole one is left. | So the next message is always the first in the ledger, and at most 64 KB and one piece wait |
+| Before it waits, the program checks that each client with bytes left was offered all of them. If not, it only looks for events and goes on. | The end of point 14. The loop offers them already, but the proof would have to follow it through the loop. |
+
+Nothing of this should be visible from outside. All frozen tests run again.
+
+### How it would be stated
+
+- The table of descriptors says more: a connection that the run accepted has its number and how many bytes were left after the last `sendto`, and one to a name server has its query.
+- The ledger gets the bytes from and for each name server, and one place for what a call for a client just gave.
+- An event about a client has to be exactly what is in that place, and empties it. A message of a name server leaves the bytes in the same step in which the run gets it, so none can be dropped on the way.
+- The story gets one step more: sending to a client what waits for it in the server.
+- After 0, 1 or 2 was closed, no socket may be opened or accepted. Otherwise a client could get the number of standard output, and then the lines of the log. The program never does that, but the claim of the first stage would allow it.
+- `serve` and its theorem stay as they are. That already follows each connection byte by byte.
+
+### Choices
+
+- **M7.** Points 12 to 16 and the new point 10 are the theorem of the second stage.
+- **M8.** The program may hang up at any time, and the claim says so openly. To forbid it, the claim would have to say why each connection ends, and errors of Linux are among the reasons.
+- **M9.** M2, M5 and M6 hold here too: what Rattle's model doesn't say is checked and not assumed, a point that fails goes back to the owner, and the list in the main README is brought up to date.
+
+### Effort
+
+A guess: 1,500 to 2,500 more lines of specifications and proofs, and 45 to 75 minutes with the reviews, going by the first stage.
