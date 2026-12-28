@@ -217,6 +217,12 @@ grep -hE '^(server|strict-order|no-resolv)' /var/etc/dnsmasq.conf*; nslookup www
 - **Check:** `$IP#5300` is first each time, the fallback servers are still there, and the lookup works.
 - **Undo:** nothing to undo. If the order is wrong, use the undo of step 9.
 
+If `force_dns` is off, stopping `https-dns-proxy` drops the entry `/use-application-dns.net/`, and starting it doesn't bring it back. That entry tells Firefox not to turn on its own DNS over HTTPS, which would go around the router. To put it back:
+
+```sh
+uci add_list dhcp.@dnsmasq[0].server=/use-application-dns.net/; uci commit dhcp; /etc/init.d/dnsmasq restart
+```
+
 ### 11. Try the fallback
 
 On the host, stop the resolver. On the router, look up names that nobody asked before. Then start it again.
@@ -248,14 +254,19 @@ Do the undo of steps 9, 7, 6, 4, 5, 3 and 2, in this order. Then `rm /var/log/di
 
 ## What was tested
 
-On 28 December 2026, without a real Proxmox host:
+On 28 December 2026, on the real host and router, with Proxmox VE 9.3.1, pve-container 6.1.30, lxc-pve 7.0.0, OpenWrt 25.12.7, dnsmasq 2.93 and https-dns-proxy 2026.05.06:
+
+- All steps worked, with a disk on ZFS, the limits, AppArmor and the firewall. After a kill, the timer had the container running again in 18 seconds.
+- The restart of https-dns-proxy kept the resolver first, and the fallback answered while the resolver was down.
+
+**Not tested there:** a reboot of the host. A new version and removing everything only ran in the container below.
+
+Before that, without a real host:
 
 - `test.sh`, in Docker.
-- Steps 3 to 7, a new version and removing everything, in a container with Proxmox's own programs: pve-container 6.1.30, lxc-pve 7.0.0, pve-firewall 6.0.9 and systemd 257. A router and another computer had networks of their own. All checks gave what the steps say, except for the numbers of the user.
+- Steps 3 to 7, a new version and removing everything, in a container with Proxmox's own programs. The cluster file system and lxcfs had stand-ins, and AppArmor was off.
 - There, `lxc-start` ended without an error after a kill, so systemd's `Restart=on-failure` wouldn't notice. Hence the timer.
 - A start and a slow shutdown of systemd with the timer enabled, with stand-ins for `pct` and `pve-guests`. There was no ordering cycle, and the timer didn't start anything during the shutdown.
-- Steps 8 to 11 in a container with OpenWrt 25.12.7, dnsmasq 2.93 and https-dns-proxy 2026.05.06, with the image beside it.
+- Steps 8 to 11 in a container with OpenWrt.
 
-That container can't do everything that a host can. **Not tested** are therefore the cluster file system behind `/etc/pve` and lxcfs, which had stand-ins, AppArmor, which was off, the limits on devices, a disk on ZFS, the usual range of user numbers, and a reboot of the host.
-
-An earlier version of the image had no `/etc`, and `pct create` failed on the real host. The test before had only called the function that unpacks the image, and Docker hides the mistake, because it adds that folder itself.
+An earlier version of the image had no `/etc`, and `pct create` failed on the real host. Docker hides that mistake, because it adds the folder itself, so `test.sh` looks into the image.
