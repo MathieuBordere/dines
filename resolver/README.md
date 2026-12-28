@@ -277,6 +277,15 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 
 It found two mistakes that no other test had: names in between that servers wrongly deny (choice G), and unsigned zones that sign their data without having keys. `lookuptest` covers both now.
 
+## Speed and memory
+
+Measured on 28 December 2026 on a Ryzen 5 8500G, beside Unbound 1.26.3 from Debian with one thread. Both had 16 MB for their caches (Unbound 5 MB for messages and 11 MB for records) and only used IPv4. The load came from `dnsperf`.
+
+- **From the cache:** the A and AAAA records of 240 popular domains, asked once before. Each server had a core of its own. In three runs of 4 seconds, the resolver gave 121,000 to 122,000 answers per second, and Unbound 152,000 to 166,000. Both validated, and clients asked for signatures.
+- **Memory:** 0.8 MB resident after the start, and 4 MB with those domains. After 200,000 different names from a made-up root zone without signatures, more than the cache holds, it was 17 MB. Unbound had 14, 17 and 36 MB.
+
+This is one computer and one kind of load. The comparison above has the times for lookups on the internet.
+
 ## Running it
 
 Rattle's repository belongs in `rattle`, beside this one. In this folder, on x86-64 Linux:

@@ -3,7 +3,26 @@
 A recursive DNS resolver that validates DNSSEC, with machine-checked proofs that it keeps its main rules. Written from scratch for a home network, in [Rattle](https://github.com/anthropics/rattle), a language that looks like Rust and has proofs down to the program's bytes.
 
 > [!WARNING]
-> This is an experiment, and not in use anywhere yet. Rattle itself is an unmaintained research preview without a security audit.
+> This is an experiment. It has answered the lookups of one home since 28 December 2026, and that is all the practice it has. Rattle itself is an unmaintained research preview without a security audit.
+
+## Why you might want it
+
+A resolver reads packets from strangers all day, and your whole network believes what it says. Most of the common ones are written in C or C++, where one mistake in a parser can hand over the machine. In dines, no packet can cause a panic, and an answer marked as secure had valid signatures all the way up to the root key. A proof checker has verified both, for every possible input.
+
+It is also small. Next to Unbound 1.26.3, on one core of a Ryzen 5 8500G:
+
+| | dines | Unbound |
+|---|---|---|
+| Memory after the start | 0.8 MB | 14 MB |
+| Memory with a full cache of 16 MB | 17 MB | 36 MB |
+| Answers from the cache, per second | 120,000 | 150,000 to 165,000 |
+| Half of new `www` names answered within | 102 to 111 ms | 81 to 95 ms |
+
+So Unbound is faster, and it can use more cores, which dines can't. You won't notice at home. [How this was measured](resolver/README.md#speed-and-memory)
+
+The whole program is one static file of 633 kB. It needs no libraries and writes no files, so its [container](container/README.md) holds that file, a short configuration and nothing else.
+
+Use something else if you need encrypted DNS, block lists, local names or forwarding, because dines has none of them. It only runs on x86-64 Linux.
 
 ## What is proven
 
