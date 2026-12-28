@@ -1,7 +1,9 @@
-# Only the resolver and its configuration. The empty folders are where the
-# container runtime mounts its own; it can't make them on a read-only disk.
+# Only the resolver and its configuration. The empty folders are for Proxmox:
+# LXC mounts its own over /dev, /proc and /sys, and can't make them on a read-only
+# disk. In /etc it looks for the user below, even though that is a number.
 FROM scratch
 COPY empty /dev/
+COPY empty /etc/
 COPY empty /proc/
 COPY empty /sys/
 COPY resolver dines.conf /

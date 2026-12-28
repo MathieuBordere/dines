@@ -244,17 +244,18 @@ Create it as in step 4, wait 15 seconds, and check with `iptables -S | grep "vet
 
 ## Remove everything
 
-Do the undo of steps 9, 7, 6, 4, 5, 3 and 2, in this order.
+Do the undo of steps 9, 7, 6, 4, 5, 3 and 2, in this order. Then `rm /var/log/dines.log*` on the host.
 
 ## What was tested
 
-On 28 December 2026, without a Proxmox host:
+On 28 December 2026, without a real Proxmox host:
 
 - `test.sh`, in Docker.
-- Proxmox's own code (pve-container 6.1.30) unpacked the image, and its firewall (pve-firewall 6.0.9) compiled the rules of step 3 as described.
-- LXC 7.0.0 of Proxmox ran the image as described in step 6, without Proxmox's hooks. After a kill, `lxc-start` ends without an error, so systemd's `Restart=on-failure` wouldn't notice. Hence the timer.
-- systemd ran the timer with a stand-in for `pct`: 14 seconds after a kill, the program ran again.
-- systemd 257 started and stopped a container with the timer enabled, with stand-ins for `pct` and `pve-guests`. There was no ordering cycle, and during a shutdown of 20 seconds the timer didn't start anything.
+- Steps 3 to 7, a new version and removing everything, in a container with Proxmox's own programs: pve-container 6.1.30, lxc-pve 7.0.0, pve-firewall 6.0.9 and systemd 257. A router and another computer had networks of their own. All checks gave what the steps say, except for the numbers of the user.
+- There, `lxc-start` ended without an error after a kill, so systemd's `Restart=on-failure` wouldn't notice. Hence the timer.
+- A start and a slow shutdown of systemd with the timer enabled, with stand-ins for `pct` and `pve-guests`. There was no ordering cycle, and the timer didn't start anything during the shutdown.
 - Steps 8 to 11 in a container with OpenWrt 25.12.7, dnsmasq 2.93 and https-dns-proxy 2026.05.06, with the image beside it.
 
-**Not tested:** `pct create` and `pct start`, the limit of processes, turning the firewall on, and a reboot of the real host.
+That container can't do everything that a host can. **Not tested** are therefore the cluster file system behind `/etc/pve` and lxcfs, which had stand-ins, AppArmor, which was off, the limits on devices, a disk on ZFS, the usual range of user numbers, and a reboot of the host.
+
+An earlier version of the image had no `/etc`, and `pct create` failed on the real host. The test before had only called the function that unpacks the image, and Docker hides the mistake, because it adds that folder itself.

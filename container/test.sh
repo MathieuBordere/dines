@@ -40,8 +40,11 @@ done
 pid=$(docker inspect -f '{{.State.Pid}}' $name)
 awk '$1 == "Uid:" || $1 == "Gid:" { if ($2 != 1000 || $3 != 1000) exit 1 }
 	$1 == "CapEff:" || $1 == "CapPrm:" { if ($2 !~ /^0+$/) exit 1 }' "/proc/$pid/status" || fail "it has too many rights"
-[ "$(docker export $name | tar -t | grep -v '/$' | grep -Ev '^(\.dockerenv|dev/console|etc/(hostname|hosts|mtab|resolv\.conf))$' | sort | xargs)" = "dines.conf resolver" ] ||
-	fail "the image has other files"
+# Not from the running container, because Docker adds folders to that, such as /etc.
+mkdir "$build/image"
+tar -xf "$build/dines.tar" -C "$build/image"
+files=$(for blob in "$build"/image/blobs/sha256/*; do tar -tf "$blob" 2>/dev/null || true; done | LC_ALL=C sort -u | xargs)
+[ "$files" = "dev/ dines.conf etc/ proc/ resolver sys/" ] || fail "the image holds: $files"
 
 docker stop -t 10 $name >/dev/null
 [ "$(docker inspect -f '{{.State.ExitCode}}' $name)" = 0 ] || fail "it didn't stop by itself"
