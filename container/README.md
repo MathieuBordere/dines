@@ -90,7 +90,7 @@ cat /etc/pve/local/host.fw /etc/pve/firewall/$CT.fw; pve-firewall status
 ```
 
 - **Check:** the first line prints `free`; if not, stop, because the files would be overwritten. The files hold the right addresses, and the firewall is still `disabled`.
-- **Undo:** `rm /etc/pve/firewall/$CT.fw /etc/pve/local/host.fw`, but only after the undo of step 5.
+- **Undo:** `rm -f /etc/pve/firewall/$CT.fw /etc/pve/local/host.fw`, but only after the undo of step 5.
 
 The rules drop all IPv6, because the last two only allow IPv4.
 
@@ -254,6 +254,7 @@ On 28 December 2026, without a Proxmox host:
 - Proxmox's own code (pve-container 6.1.30) unpacked the image, and its firewall (pve-firewall 6.0.9) compiled the rules of step 3 as described.
 - LXC 7.0.0 of Proxmox ran the image as described in step 6, without Proxmox's hooks. After a kill, `lxc-start` ends without an error, so systemd's `Restart=on-failure` wouldn't notice. Hence the timer.
 - systemd ran the timer with a stand-in for `pct`: 14 seconds after a kill, the program ran again.
+- systemd 257 started and stopped a container with the timer enabled, with stand-ins for `pct` and `pve-guests`. There was no ordering cycle, and during a shutdown of 20 seconds the timer didn't start anything.
 - Steps 8 to 11 in a container with OpenWrt 25.12.7, dnsmasq 2.93 and https-dns-proxy 2026.05.06, with the image beside it.
 
-**Not tested:** `pct create` and `pct start`, the limit of processes, turning the firewall on, and a reboot of the host.
+**Not tested:** `pct create` and `pct start`, the limit of processes, turning the firewall on, and a reboot of the real host.
