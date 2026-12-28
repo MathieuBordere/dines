@@ -48,14 +48,14 @@ STORAGE=local-zfs BRIDGE=vmbr0 DIR=/root/dines
 Copy `dines.tar`, both `dines-watch@` files and `dines.logrotate` to `$DIR`. If they are in a container of the same host, `pct pull NUMBER /path/to/file $DIR/file` does it. Then:
 
 ```sh
-cp $DIR/dines.tar /var/lib/vz/template/cache/dines.tar
-sha256sum /var/lib/vz/template/cache/dines.tar
+install -m 644 $DIR/dines.tar /var/lib/vz/template/cache/dines.tar
+sha256sum /var/lib/vz/template/cache/dines.tar; ls -l /var/lib/vz/template/cache/dines.tar
 pveam list local | grep dines
 pct status $CT; qm status $CT
 ping -c 2 -W 1 $IP; ip neigh show $IP
 ```
 
-- **Check:** the checksum is that of `build.sh`, `pveam` lists the image, both `status` commands say that the configuration doesn't exist, and nobody answers at the address (`FAILED` or `INCOMPLETE`).
+- **Check:** the checksum is that of `build.sh`, everyone may read the file (`-rw-r--r--`), because Proxmox unpacks it as a user without rights, `pveam` lists the image, both `status` commands say that the configuration doesn't exist, and nobody answers at the address (`FAILED` or `INCOMPLETE`).
 - **Undo:** `rm -r $DIR /var/lib/vz/template/cache/dines.tar`
 
 ### 3. Firewall rules, before anything uses them

@@ -39,5 +39,6 @@ docker save -o "$build/dines.tar" dines
 for name in oci-layout index.json; do
 	tar -tf "$build/dines.tar" "$name" >/dev/null || { echo "build.sh: this Docker doesn't write OCI archives" >&2; exit 1; }
 done
-cp "$build/dines.tar" "$file"
+# Docker makes it private, but Proxmox unpacks it as a user without rights on the host.
+install -m 644 "$build/dines.tar" "$file"
 sha256sum "$file"

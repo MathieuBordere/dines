@@ -17,6 +17,7 @@ ask() { dig +tries=1 +time=2 "$@" -p 5300 "@$address" localhost A; }
 run() { # ROUTER
 	docker rm -f $name >/dev/null 2>&1 || true
 	"$here/build.sh" $address "$1" "$build/dines.tar" >"$build/log" 2>&1 || { cat "$build/log" >&2; fail "build.sh"; }
+	[ "$(stat -c %a "$build/dines.tar")" = 644 ] || fail "Proxmox can't read the image"
 	docker load -q -i "$build/dines.tar" >/dev/null
 	docker run -d --name $name --network $name --ip $address --read-only --cap-drop ALL \
 		--security-opt no-new-privileges --cpus 1 --memory 128m --memory-swap 128m --ulimit nofile=4096:4096 dines >/dev/null
