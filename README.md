@@ -7,7 +7,7 @@ A recursive DNS resolver that validates DNSSEC, with machine-checked proofs that
 
 ## Why you might want it
 
-A resolver reads packets from strangers all day, and your whole network believes what it says. Most of the common ones are written in C or C++, where one mistake in a parser can hand over the machine. In dines, no packet can cause a panic, and an answer marked as secure had valid signatures all the way up to the root key. A proof checker has verified both, for every possible input.
+A resolver reads packets from strangers all day, and your whole network believes what it says. Most of the common ones are written in C or C++, where one mistake in a parser can hand over the machine. In dines, no packet can cause a panic, and an answer is only marked as secure if a chain of valid signatures leads to it from a trust anchor. A proof checker has verified both, for every possible input. The proofs have limits, such as when a signature was valid, and [they are listed](#what-isnt-proven).
 
 It is also small. Next to Unbound 1.26.3, on one core of a Ryzen 5 8500G:
 
