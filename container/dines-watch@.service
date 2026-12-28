@@ -1,0 +1,11 @@
+[Unit]
+Description=Start container %i if it does not run
+After=pve-guests.service
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/sh -c '! systemctl is-active --quiet pve-container@%i.service'
+ExecStart=/usr/sbin/pct start %i
+# The journal gets what pct says, but not some lines for every check.
+SyslogLevel=notice
+LogLevelMax=notice

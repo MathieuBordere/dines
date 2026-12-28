@@ -143,6 +143,7 @@ Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux pro
 | [Plan](docs/PLAN.md) | The design, the order of work, and how long it took |
 | [Test plan](docs/TESTPLAN.md) | What is tested, how the tests themselves are checked, and what is frozen |
 | [Environment](docs/ENVIRONMENT.md) | Where the resolver will run |
+| [Container](container/README.md) | How to build its container, set it up on Proxmox and OpenWrt, and undo it |
 | [Scenarios](testdata/scenarios/README.md) | Where the imported tests come from, and which were left out |
 
 ## Layout
@@ -156,6 +157,7 @@ Add `-v` for the details of failures. `PROGRAM` is a statically linked Linux pro
 | `cmd/reference` | Makes Unbound and Knot Resolver follow the contract | Yes |
 | `docker` | The container image of the tests, and the program that simulates the calendar | Yes |
 | `testdata/scenarios` | Tests from Deckard and Unbound | Yes |
+| `container` | The container for daily use, its test and the steps to set it up | No |
 | `trial` | Drafts that tried out Rattle | No |
 | `review` | Lets another AI review commits | No |
 | `docs` | The documents above; the contract and the test plan are frozen | Partly |

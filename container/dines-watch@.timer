@@ -1,0 +1,13 @@
+[Unit]
+Description=Check every 15 seconds that container %i runs
+# At a shutdown, the order is reversed: this stops before Proxmox stops the
+# container, so it doesn't start it again.
+After=pve-guests.service
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

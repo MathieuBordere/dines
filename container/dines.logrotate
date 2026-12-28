@@ -1,0 +1,10 @@
+/var/log/dines.log {
+	weekly
+	maxsize 10M
+	rotate 8
+	compress
+	missingok
+	notifempty
+	# LXC keeps the file open, and appends to it.
+	copytruncate
+}
