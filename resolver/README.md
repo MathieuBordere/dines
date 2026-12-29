@@ -261,9 +261,9 @@ A `Server` gets events, such as a packet or a piece of a connection, and gives t
 
 `resolver` has one loop with `epoll`. It passes each event to `serve` and does what that says. The kernel only keeps some hundred UDP packets, so after each event the program moves them to a queue of its own, with at most 1,024 packets and about 1 MB.
 
-**Proven,** by [this design](resolver/DESIGN.md): after each system call, the calls so far fit a run of the server. So what comes in over UDP and TCP reaches the server as it came, and replies and queries go out once, unchanged and to the right address or connection. Only a connection that ends may cut one off. Queries get a random port and a random ID. The program only waits when nothing is left to do. It never panics.
+**Proven,** by [this design](resolver/DESIGN.md): after each system call, the calls so far fit a run of the server. So what comes in over UDP and TCP reaches the server as it came, and replies and queries are handed to Linux once, unchanged and for the right address or connection. Only a connection that ends may cut one off. Queries get a random port and a random ID. The program only waits when nothing is left to do. It never panics.
 
-**Not proven:** that it keeps a connection, and that it gets on. The [main README](../README.md#what-isnt-proven) lists what isn't proven of the whole program.
+**Not proven:** that Linux takes each reply over UDP, that the program keeps a connection, and that it gets on. The [main README](../README.md#what-isnt-proven) lists what isn't proven of the whole program.
 
 **Tested:** the frozen tests run the whole program, with a simulated internet and calendar. `resolvertest` checks what they don't: the limits for replies, connections, open questions and files (A5 to A8, A11), that every connection gets its turn, the log (A14), and how it starts.
 

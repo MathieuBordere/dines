@@ -20,7 +20,7 @@ It is also small. Next to Unbound 1.26.3, on one core of a Ryzen 5 8500G:
 
 So Unbound is faster, and it can use more cores, which dines can't. You won't notice at home. [How this was measured](resolver/README.md#speed-and-memory)
 
-The whole program is one static file of 633 kB. It needs no libraries and writes no files, so its [container](container/README.md) holds that file, a short configuration and nothing else.
+The whole program is one static file of 637 kB. It needs no libraries and writes no files, so its [container](container/README.md) holds that file, a short configuration and nothing else.
 
 Use something else if you need encrypted DNS, block lists, local names or forwarding, because dines has none of them. It only runs on x86-64 Linux.
 
@@ -54,12 +54,13 @@ Tests cover most of this, but never show that there are no mistakes.
 
 What the two [theorems](docs/THEOREM.md) say is proven, without axioms: one about the server for any series of events, and one that ties its events and replies to the system calls of the program. This is the whole list of what they leave out or assume. Tests can find mistakes there, but never show that there are none.
 
-**What the program does with connections.** For UDP and TCP it is proven that the server gets what came in as it came, that its replies go out once and to the right client, and that queries go only where they should. Not proven is:
+**What the program does with connections.** For UDP and TCP it is proven that the server gets what came in as it came, that the program hands each reply to Linux once and for the right client, and that queries go only where they should. Not proven is:
 
+- that each reply over UDP goes out. If Linux refuses one, for example because its buffer is full, the program doesn't try again. The client has to ask once more.
 - that it keeps a connection. It could hang up on any client or name server at any time, and then a reply over TCP is lost or cut off.
 - that it accepts each connection, and reads all that comes in. What it does read reaches the server in order, without gaps.
 
-The frozen tests and `resolvertest` test both.
+The frozen tests and `resolvertest` test all this, but not what happens when Linux refuses a reply.
 
 **What the program does with its time.** It is proven that it only waits when the server has nothing left to do, at most a second, and never past the time when the next question needs a reply. Not proven is:
 

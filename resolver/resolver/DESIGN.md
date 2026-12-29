@@ -10,7 +10,7 @@ After each system call that returned, either the program is still starting and s
 
 1. **Settings.** They are what `config::read` made of the bytes of the file that the first argument names. The listening sockets are bound to its `listen` address.
 2. **Questions over UDP.** The packets that the run got are exactly those that `recvfrom` gave on the listening socket: same bytes, same sender, same order. None is lost, changed or made up. At most 1,024 still wait for their turn.
-3. **Replies over UDP.** What `sendto` sent on that socket are exactly the replies of the run: none twice, whole, to its address. Those that the program is about to send may still be missing, but none is whenever it waits.
+3. **Replies over UDP.** The calls of `sendto` on that socket are exactly for the replies of the run: none twice, whole, to its address. Those that the program is about to send may still be missing, but none is whenever it waits.
 4. **Queries over UDP.** Each goes out at most once, unchanged, to the address that the run gave and port 53, over a new socket that sends nothing else. That was bound to port 1024 + r mod 64,512 for a random r, or to any port that Linux chose if ten such ports were refused. A query that isn't sent is reported to the run as failed.
 5. **What servers reply over UDP.** The run only gets such a packet if `recvfrom` gave it on the socket of that query, from the address and port that were asked, and the socket wasn't closed in between.
 6. **Every `connect`**, over UDP or TCP, is for one query of the run, and goes to its address and port 53.
@@ -33,6 +33,7 @@ And it never panics. The last call may have given something for points 12 to 14 
 - That each connection is accepted, or that all bytes and messages that came in are read and passed on. Those that are passed on are the next ones, so none is left out in the middle. A connection for which Linux gives no internet address is closed.
 - That a query over TCP is sent soon after its connection stands.
 - That the program gets on: Linux may let a call wait, and a program that is always busy never waits. So this is no promise that a reply comes, only that nobody waits too long whenever the program is idle.
+- That Linux takes a reply over UDP. If `sendto` fails, for example because the buffer is full, the reply is lost, and the ledger counts it as done.
 - That Linux delivers what is sent, writes all of a line, or tells of all that came in. A packet for which it gives no internet address as its sender is dropped.
 - That each query is tried. A program that reports all of them as failed would pass.
 - That the socket of each finished query is closed, or that sockets have the right options.

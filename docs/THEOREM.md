@@ -43,7 +43,7 @@ Only the last changes what a user could notice. A million numbers a second would
 
 The theorem above ends at `Server`. A second one is about `main`: **after each system call of the program, the calls so far fit a run of `Server`**, for which the seven points hold. Rattle carries this down to the executable. Its [design](../resolver/resolver/DESIGN.md) has the sixteen points that it says, and what it leaves out. In short:
 
-- Over UDP, the run got exactly the packets that came in, and all that it wanted to send went out once, unchanged and to the right address.
+- Over UDP, the run got exactly the packets that came in, and all that it wanted to send was handed to Linux once, unchanged and for the right address. A reply that Linux refuses is lost.
 - Over TCP, each connection of the run is one that Linux accepted. The run got its bytes as they came, and what went out is what it wrote to that connection. The same holds for queries and what servers reply to them. The program may hang up at any time.
 - Its clocks and random numbers are those of the kernel.
 - The program never panics, and only waits when nothing is left to do.
