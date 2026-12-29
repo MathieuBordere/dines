@@ -98,7 +98,10 @@ pub struct Question<W: World> {
     pub log: Log,
     /// The last one is worked on. Those before it wait for the address of a server.
     pub stack: Vec<Descent>,
+    /// The last one is the one whose turn it is. Those before it had theirs, or run beside it over TCP.
     pub queries: Vec<Open>,
+    /// When the latest query over TCP has had its time.
+    pub tcp_end: u64,
     /// Sockets that aren't needed anymore.
     pub closed: Vec<u64>,
     /// The aliases so far.
@@ -150,6 +153,7 @@ impl<W: World> Question<W> {
             log: Log::new(),
             stack,
             queries: Vec::new(),
+            tcp_end: 0,
             closed: Vec::new(),
             path,
             arrival: Arrival::new(moment.calendar),
@@ -300,10 +304,7 @@ impl<W: World> Question<W> {
     pub fn give_up(&mut self, token: u64, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
-        let is_last = match self.queries.last() {
-            Some(last) => last.token == token,
-            None => true,
-        };
+        let is_last = self.has_turn(token);
         self.close_token(token);
         if is_last {
             return self.work(settings, turn, memory);
@@ -327,7 +328,26 @@ impl<W: World> Question<W> {
         self.next_server(top, settings, turn, memory)
     }
 
-    pub fn send(&mut self, top: Descent, server: usize, tcp: bool, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+    /// Whether this is the query whose time `timer` limits.
+    pub fn has_turn(&self, token: u64) -> bool {
+        match self.queries.last() {
+            Some(last) => last.token == token,
+            None => true,
+        }
+    }
+
+    /// Until when a query over TCP still has time.
+    pub fn busy_until(&self, now: u64) -> Option<u64> {
+        for open in &self.queries {
+            if open.tcp && now < self.tcp_end {
+                return Some(self.tcp_end);
+            }
+        }
+        None
+    }
+
+    /// With `beside`, another server keeps its turn, and this query runs beside it.
+    pub fn send(&mut self, top: Descent, server: usize, tcp: bool, beside: bool, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         requires { server < length top.servers }
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
@@ -351,10 +371,18 @@ impl<W: World> Question<W> {
         self.stack.push(top);
         self.make_room(address);
         let token = turn.token;
-        self.queries.push(Open { token, address, id, tcp });
+        let open = Open { token, address, id, tcp };
         self.last_four = address.is_four();
-        let wait = if tcp { TCP_WAIT } else { turn_length(turns) };
-        self.timer = turn.moment.now.saturating_add(wait).min(self.asked.deadline);
+        let end = turn.moment.now.saturating_add(if tcp { TCP_WAIT } else { turn_length(turns) });
+        if tcp {
+            self.tcp_end = end;
+        }
+        if beside && !self.queries.is_empty() {
+            self.queries.insert(self.queries.len() - 1, open);
+        } else {
+            self.queries.push(open);
+            self.wait_until(end);
+        }
         Step::Ask(Query { token, address, tcp, packet })
     }
 
@@ -400,6 +428,12 @@ impl<W: World> Question<W> {
             self.closed.push(open.token);
         }
         self.queries.clear();
+    }
+
+    pub fn wait_until(&mut self, time: u64)
+        ensures same { specs.Same self.old self.new }
+    {
+        self.timer = time.min(self.asked.deadline);
     }
 
     /// Waits until another question got the reply that this one needs.

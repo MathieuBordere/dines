@@ -14,7 +14,7 @@ An event goes in: a question, a packet, a broken connection, or the time for whi
 ## Choices
 
 - **A.** A question fails 13 seconds after it arrived. Clients that join share its deadline.
-- **B.** The next address gets its turn after 0.5 s, in later rounds after 1 s and 2.5 s. Earlier queries stay open, so late replies count: at most 4 per question, and one per address. IPv4 and IPv6 take turns. TCP gets 3 s.
+- **B.** The next address gets its turn after 0.5 s, in later rounds after 1 s and 2.5 s. Earlier queries stay open, so late replies count: at most 4 per question, and one per address. IPv4 and IPv6 take turns. TCP gets 3 s. If a truncated reply comes while another server has its turn, that turn goes on beside TCP. Until the 3 s are over, only servers that weren't asked yet follow.
 - **C.** Addresses go in random order. Those that timed out or broke off TCP in the last minute go last, and at most 256 of them are remembered. Errors such as REFUSED aren't, because an address can serve other zones well.
 - **D.** An explicit error, a referral that doesn't lead down, or an empty reply without AA rules the address out for this exchange. An empty reply with AA counts as a missing type, but isn't remembered. Damaged or strange packets are skipped.
 - **E.** A question has at most 150 queries, 20 referrals per name, 16 aliases, and 10 lookups for addresses of servers, at most 4 deep. A server is skipped if it is being looked up already, or lies in the zone that it serves and came without an address.

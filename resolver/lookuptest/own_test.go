@@ -197,6 +197,72 @@ func TestLateReplyCounts(t *testing.T) {
 	})
 }
 
+// Choice B: the first server sends a truncated reply while the second has its
+// turn. Then TCP runs beside that turn, and only servers that weren't asked yet
+// go in between.
+func TestTruncatedReplyBesideAnotherServer(t *testing.T) {
+	ms := time.Millisecond
+	for _, x := range []struct {
+		name    string
+		servers int
+		tcp     time.Duration
+		want    []string
+		took    time.Duration
+	}{
+		{"a third server", 3, -1, []string{"0s udp 0", "500ms udp 1", "600ms tcp 0", "1s udp 2"}, 1010 * ms},
+		{"slow TCP", 2, 2900 * ms, []string{"0s udp 0", "500ms udp 1", "600ms tcp 0"}, 3500 * ms},
+		{"silent TCP", 2, -1, []string{"0s udp 0", "500ms udp 1", "600ms tcp 0", "3.6s"}, 0},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			var roots []netip.Addr
+			servers, order := map[string]server{}, map[string]int{}
+			for i := range x.servers {
+				at := netip.AddrFrom4([4]byte{198, 41, 0, byte(4 + i)})
+				roots = append(roots, at)
+				servers[at.String()] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
+					m := answers("a.test. 60 A 192.0.2.7")(q)
+					switch order[at.String()] {
+					case 0:
+						if network == "tcp" {
+							return x.tcp, m.Pack()
+						}
+						m.Answer, m.Flags = nil, m.Flags|dnstest.FlagTC
+						return 600 * ms, m.Pack()
+					case 1:
+						return -1, nil
+					}
+					return quick, m.Pack()
+				}
+			}
+			// The order is random, so the servers get their parts when they are asked.
+			for _, at := range roots {
+				f := servers[at.String()]
+				servers[at.String()] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
+					if _, ok := order[at.String()]; !ok {
+						order[at.String()] = len(order)
+					}
+					return f(network, q)
+				}
+			}
+			inLab(t, dnstest.ScenarioConfig{NoMinimisation: true, RootServers: roots}, servers, func(l *lab) {
+				m, took := l.ask("a.test.", dnstest.TypeA)
+				var got []string
+				for _, q := range l.queries() {
+					got = append(got, fmt.Sprintf("%v %s %d", q.at.Round(quick), q.network, order[q.server]))
+				}
+				for i, want := range x.want {
+					if i >= len(got) || !strings.HasPrefix(got[i], want) {
+						l.Fatalf("sent %v, expected %v", got, x.want)
+					}
+				}
+				if x.took != 0 && (len(m.Answer) != 1 || took.Round(quick) != x.took || len(got) != len(x.want)) {
+					l.Errorf("%v after %v and %v", m, took, got)
+				}
+			})
+		})
+	}
+}
+
 func TestServerWithoutEDNS(t *testing.T) {
 	old := func(_ string, q *dnstest.Msg) (time.Duration, []byte) {
 		if q.EDNS != nil {

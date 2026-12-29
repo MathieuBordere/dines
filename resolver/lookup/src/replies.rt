@@ -69,15 +69,17 @@ impl<W: World> Question<W> {
         if reply.flags / 512 % 2 == 1 {
             // Truncated.
             if !open.tcp {
+                let beside = !self.has_turn(open.token);
                 self.close_token(open.token);
-                return self.or_work(top, server, true, settings, turn, memory);
+                return self.or_work(top, server, true, beside, settings, turn, memory);
             }
             return self.useless(top, server, open.token, settings, turn, memory);
         }
         if code(&reply) == FORMAT_ERROR && !top.servers[server].plain {
             top.servers[server].plain = true;
+            let beside = open.tcp && !self.has_turn(open.token);
             self.close_token(open.token);
-            return self.or_work(top, server, open.tcp, settings, turn, memory);
+            return self.or_work(top, server, open.tcp, beside, settings, turn, memory);
         }
         let Some(exchange) = top.exchange.take() else {
             self.stack.push(top);
@@ -169,11 +171,11 @@ impl<W: World> Question<W> {
         self.give_up(token, settings, turn, memory)
     }
 
-    fn or_work(&mut self, top: Descent, server: usize, tcp: bool, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
+    fn or_work(&mut self, top: Descent, server: usize, tcp: bool, beside: bool, settings: &Settings<W>, turn: Turn, memory: &mut Memory<W>) -> Step<W>
         requires { server < length top.servers }
         ensures goes { specs.Goes self.old self.new settings.now.reach turn result }
     {
-        match self.send(top, server, tcp, settings, turn, memory) {
+        match self.send(top, server, tcp, beside, settings, turn, memory) {
             Step::Again => self.work(settings, turn, memory),
             other => other,
         }
