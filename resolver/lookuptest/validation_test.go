@@ -206,6 +206,40 @@ func TestOptOutInOneGap(t *testing.T) {
 	})
 }
 
+// The same for the gap with the wildcard. A server's reply counts as secure,
+// since that only depends on the next closer name (RFC 5155, section 9.2).
+func TestOptOutOverWildcard(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		t.Run(fmt.Sprint("opt-out ", open), func(t *testing.T) {
+			mix := newZone("mix.", true, "a.mix. 3600 A 192.0.2.80", "b.mix. 3600 A 192.0.2.80", "c.mix. 3600 A 192.0.2.80")
+			mix.nsec3 = true
+			signedLab(t, dnstest.ScenarioConfig{}, []*zone{mix}, func(l *lab) {
+				flag := func(name string) bool { return mix.spans(name)[0].Data[1] == 1 }
+				if open {
+					owners := mix.owners()
+					for i := 0; !flag("*.mix."); i++ {
+						mix.flagged = owners[i]
+					}
+				}
+				secure, reused := 0, 0
+				for i := range 60 {
+					name := fmt.Sprintf("n%d.mix.", i)
+					n := len(l.asked(func() { l.want(name, dnstest.TypeA, dnstest.RcodeNXDomain, !flag(name), "") }))
+					if !flag(name) {
+						secure++
+					}
+					if n == 0 {
+						reused++
+					}
+				}
+				if secure < 10 || open != (reused == 0) {
+					l.Errorf("%d of %d secure answers came from the cache", reused, secure)
+				}
+			})
+		})
+	}
+}
+
 // Choice O: a server that has a zone and one below it gives no referral, so
 // the resolver looks for the unsigned delegation itself.
 func TestZonesOnOneServer(t *testing.T) {

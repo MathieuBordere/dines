@@ -129,6 +129,13 @@ pub fn rebuilt<W: World>(
     let nature = if let Proof::Holds = judge_type(hashes, settings, &guess, name, kind) {
         Nature::MissingType
     } else if let Proof::Holds = judge_name(hashes, settings, &guess, name, kind) {
+        // For a server's reply it only matters whether the next closer name lies in an opt-out gap (D11.4). Here the
+        // wildcard may not lie in one either, since the gap could hide a delegation of that name (D15).
+        if let Some(encloser) = &found.encloser {
+            if let Proof::Open = guess.deny_closer(hashes, &star_over(encloser)?) {
+                return None;
+            }
+        }
         Nature::MissingName
     } else {
         return from_wildcard(vault, now, zone, name, kind, found);
