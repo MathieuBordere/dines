@@ -165,13 +165,10 @@ impl<W: World> Question<W> {
             Some(server) => top.servers[server].turns == 0,
             None => false,
         };
-        if !is_new {
-            // Anything else would close the query over TCP that may still succeed.
-            if let Some(time) = self.busy_until(turn.moment.now) {
-                self.stack.push(top);
-                self.wait_until(time);
-                return Step::Wait;
-            }
+        // Looking up more servers, or asking the same one again, would close a connection that may still bring the reply.
+        if !is_new && self.wait_for_tcp(turn.moment.now) {
+            self.stack.push(top);
+            return Step::Wait;
         }
         if !is_new && self.lookups < MOST_LOOKUPS && self.depth(&top) < MOST_DEPTH {
             if let Some(name) = top.unknown.pop() {

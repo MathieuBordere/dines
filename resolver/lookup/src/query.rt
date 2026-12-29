@@ -27,6 +27,15 @@ pub struct Open {
     pub address: Address,
     pub id: u16,
     pub tcp: bool,
+    /// When its time is over. A late reply still counts.
+    pub end: u64,
+}
+
+impl Open {
+    /// A connection takes longer than a packet, and closing it would waste what was done so far.
+    pub fn is_busy(&self, now: u64) -> bool {
+        self.tcp && now < self.end
+    }
 }
 
 /// Where a packet came from. The token names the socket that got it, so it stands for our own address and port.

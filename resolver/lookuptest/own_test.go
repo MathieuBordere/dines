@@ -197,21 +197,40 @@ func TestLateReplyCounts(t *testing.T) {
 	})
 }
 
-// Choice B: the first server sends a truncated reply while the second has its
-// turn. Then TCP runs beside that turn, and only servers that weren't asked yet
-// go in between.
+// Choice B: a truncated reply may come while another server has its turn. Then
+// TCP runs beside that turn, and only servers that weren't asked yet go in
+// between. The servers have numbers in the order in which they are asked.
 func TestTruncatedReplyBesideAnotherServer(t *testing.T) {
 	ms := time.Millisecond
+	type part struct {
+		wait time.Duration
+		does string
+	}
+	never := part{-1, ""}
+	late := part{600 * ms, "truncate"}
 	for _, x := range []struct {
 		name    string
 		servers int
-		tcp     time.Duration
-		want    []string
-		took    time.Duration
+		parts   map[string]part // Others answer.
+		sent    string
+		took    time.Duration // 0 if it doesn't matter, nor what is sent later.
 	}{
-		{"a third server", 3, -1, []string{"0s udp 0", "500ms udp 1", "600ms tcp 0", "1s udp 2"}, 1010 * ms},
-		{"slow TCP", 2, 2900 * ms, []string{"0s udp 0", "500ms udp 1", "600ms tcp 0"}, 3500 * ms},
-		{"silent TCP", 2, -1, []string{"0s udp 0", "500ms udp 1", "600ms tcp 0", "3.6s"}, 0},
+		{"a third server", 3, map[string]part{"udp 0": late, "tcp 0": never, "udp 1": never},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0, 1s udp 2", 1010 * ms},
+		{"slow TCP", 2, map[string]part{"udp 0": late, "tcp 0": {2900 * ms, ""}, "udp 1": never},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0", 3500 * ms},
+		{"silent TCP", 2, map[string]part{"udp 0": late, "tcp 0": never, "udp 1": never},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0, 3.6s ", 0},
+		{"broken TCP during the turn", 3, map[string]part{"udp 0": late, "tcp 0": {200 * ms, "break"}, "udp 1": never},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0, 1s udp 2", 1010 * ms},
+		{"broken TCP after the turn", 2, map[string]part{"udp 0": late, "tcp 0": {450 * ms, "break"}, "udp 1": never},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0, 1.05s ", 0},
+		{"useless TCP after the turn", 2, map[string]part{"udp 0": late, "tcp 0": {450 * ms, "truncate"}, "udp 1": never},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0, 1.05s udp 1", 0},
+		{"more servers than may be open", 6, map[string]part{"udp 0": late, "tcp 0": {2900 * ms, ""}, "udp 1": never, "udp 2": never, "udp 3": never, "udp 4": never, "udp 5": never},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0, 1s udp 2, 1.5s udp 3, 2s udp 4, 2.5s udp 5", 3500 * ms},
+		{"another TCP that breaks", 2, map[string]part{"udp 0": late, "tcp 0": never, "udp 1": {3000 * ms, "truncate"}, "tcp 1": {quick, "break"}},
+			"0s udp 0, 500ms udp 1, 600ms tcp 0, 3.5s tcp 1, 3.6s ", 0},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			var roots []netip.Addr
@@ -220,43 +239,34 @@ func TestTruncatedReplyBesideAnotherServer(t *testing.T) {
 				at := netip.AddrFrom4([4]byte{198, 41, 0, byte(4 + i)})
 				roots = append(roots, at)
 				servers[at.String()] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
-					m := answers("a.test. 60 A 192.0.2.7")(q)
-					switch order[at.String()] {
-					case 0:
-						if network == "tcp" {
-							return x.tcp, m.Pack()
-						}
-						m.Answer, m.Flags = nil, m.Flags|dnstest.FlagTC
-						return 600 * ms, m.Pack()
-					case 1:
-						return -1, nil
-					}
-					return quick, m.Pack()
-				}
-			}
-			// The order is random, so the servers get their parts when they are asked.
-			for _, at := range roots {
-				f := servers[at.String()]
-				servers[at.String()] = func(network string, q *dnstest.Msg) (time.Duration, []byte) {
 					if _, ok := order[at.String()]; !ok {
 						order[at.String()] = len(order)
 					}
-					return f(network, q)
+					m := answers("a.test. 60 A 192.0.2.7")(q)
+					does, ok := x.parts[fmt.Sprint(network, " ", order[at.String()])]
+					switch {
+					case !ok:
+						return quick, m.Pack()
+					case does.does == "break":
+						return does.wait, nil
+					case does.does == "truncate":
+						m.Answer, m.Flags = nil, m.Flags|dnstest.FlagTC
+					}
+					return does.wait, m.Pack()
 				}
 			}
 			inLab(t, dnstest.ScenarioConfig{NoMinimisation: true, RootServers: roots}, servers, func(l *lab) {
 				m, took := l.ask("a.test.", dnstest.TypeA)
-				var got []string
+				var all []string
 				for _, q := range l.queries() {
-					got = append(got, fmt.Sprintf("%v %s %d", q.at.Round(quick), q.network, order[q.server]))
+					all = append(all, fmt.Sprintf("%v %s %d", q.at.Round(quick), q.network, order[q.server]))
 				}
-				for i, want := range x.want {
-					if i >= len(got) || !strings.HasPrefix(got[i], want) {
-						l.Fatalf("sent %v, expected %v", got, x.want)
-					}
+				sent := strings.Join(all, ", ")
+				if !strings.HasPrefix(sent, x.sent) {
+					l.Errorf("sent %s", sent)
 				}
-				if x.took != 0 && (len(m.Answer) != 1 || took.Round(quick) != x.took || len(got) != len(x.want)) {
-					l.Errorf("%v after %v and %v", m, took, got)
+				if x.took != 0 && (len(m.Answer) != 1 || took.Round(quick) != x.took || sent != x.sent) {
+					l.Errorf("%v after %v, sent %s", m, took, sent)
 				}
 			})
 		})
