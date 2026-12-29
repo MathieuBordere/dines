@@ -5,7 +5,7 @@ use Rattle.dnssec.crate.needs {𝓁} as needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.dnssec.specs.Arcs use any_at, any_lacking, any_whole
 from Rattle.dnssec.specs.Proofs use
-    both, denies_closer, denies_name, denies_star, denies_type, encloser, encloser_of, gap_at, hash_in, without_star
+    are_sure, both, denies_closer, denies_name, denies_name_surely, denies_star, denies_type, encloser, encloser_of, gap_at, hash_in, is_sure, without_star
 from Rattle.dnssec.specs.Settings use is_over
 from Rattle.dnssec.specs.Signatures use Primitives
 from Rattle.dnssec.specs.Spans use deny_name, deny_type, star_of
@@ -14,7 +14,7 @@ from Rattle.packet.contracts use name-Name-read-Hidden
 from Rattle.packet.specs.Reader use if◌then◌else◌, ◌==◌
 from Rattle.packet.specs.Tree use above, is_same, is_within
 from native.List use length
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use some
@@ -158,6 +158,52 @@ proofs-impl-Proofs-deny_name-returns C known holds =
           ] in
           let gap_is = known.gap.ensures.value there ∙ ap (gap_at does self) star in
           way.value-is ∙ sym (all ∙ ap (both does self found.1) (sym gap_is) ∙ both_hold does self name found.1 known.gap.result there)
+    ]
+
+-- ---- deny_name_surely
+
+mod _ (does : Primitives) (self : Proofs) (name : List ℕ) (inside : is_within name self.zone ≡ true) where
+  sure_by_spans : deny_name self.spans name ≡ true → denies_name_surely does self name ≡ true
+  unfolding denies_name_surely
+  sure_by_spans is = rw (inside, is) refl
+
+  sure_by_arcs : {it : List ℕ × Proof} → encloser_of does self name ≡ some it → it.1 ≡ Holds
+      → gap_at does self (star_of it.0) ≡ Holds → denies_name_surely does self name ≡ true
+  unfolding denies_name_surely
+  sure_by_arcs {it} is first second = go (deny_name self.spans name) refl
+    where
+      sure : are_sure does self (encloser_of does self name) ≡ true
+      sure = ap (are_sure does self) is ∙ (λ i. is_sure does self (first i) && is_sure does self (second i))
+      go : (test : Bool) → deny_name self.spans name ≡ test
+          → (is_within name self.zone && (deny_name self.spans name || are_sure does self (encloser_of does self name))) ≡ true
+      go true so = rw (inside, so) refl
+      go false so = rw (inside, so, sure) refl
+
+pub proofs-impl-Proofs-deny_name_surely-returns-then-deny_name : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_name_surely-returns-then-deny_name-goal
+proofs-impl-Proofs-deny_name_surely-returns-then-deny_name C known _ =
+    let self = known.args.self.now in
+    let name = known.args.name.now in
+    let inside : is_within name self.zone ≡ true = sym (known.is_within.ensures.value
+      ∙ (λ i. is_within (known.bytes.ensures.same i) (known.bytes-2.ensures.same i))) ∙ known.if-not-is_within.is in
+    sure_by_spans C.C-Crypto.does self name inside (sym (known.deny_name.ensures.value
+      ∙ (λ i. deny_name (known.deref.ensures.value i) (known.bytes-3.ensures.same i))) ∙ known.if-deny_name.is)
+
+pub proofs-impl-Proofs-deny_name_surely-returns : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_name_surely-returns-goal
+proofs-impl-Proofs-deny_name_surely-returns C known holds =
+    let does = C.C-Crypto.does in
+    let self = known.args.self.now in
+    let name = known.args.name.now in
+    let inside : is_within name self.zone ≡ true = sym (known.is_within.ensures.value
+      ∙ (λ i. is_within (known.bytes.ensures.same i) (known.bytes-2.ensures.same i))) ∙ known.if-not-is_within.is in
+    let found = known.in-Some.field-0 in
+    let star = known.deref-2.ensures.value ∙ known.star_of.ensures.value ∙ ap star_of known.bytes-4.ensures.same in
+    elim known.match-gap.branch [
+      | inl way ↦
+          let there : known.gap.result ≢ Nothing = λ is. cc only (way.in-Holds-gap.is, is) in
+          let gap_is = known.gap.ensures.value there ∙ ap (gap_at does self) star in
+          sure_by_arcs does self name inside (known.encloser-encloser.ensures.value found known.in-Some.is) known.in-Holds.is
+            (sym gap_is ∙ way.in-Holds-gap.is)
+      | inr way ↦ absurd (cc only (way.value-is, holds))
     ]
 
 pub proofs-impl-Proofs-deny_type-returns-then-any_lacking : ⦃the-name-Name-read : name-Name-read-Hidden {𝓁}⦄ → needs.proofs-impl-Proofs-deny_type-returns-then-any_lacking-goal

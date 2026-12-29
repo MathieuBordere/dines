@@ -49,6 +49,20 @@ mod _ (does : Primitives) (proofs : Proofs) where
           else elim (encloser_of name) [ none ↦ Nothing | some it ↦ both it.1 (gap_at (star_of it.0)) ])
         else Nothing
 
+  abbrev pub is_sure : Proof → Bool
+  is_sure Nothing = false
+  is_sure Open = false
+  is_sure Holds = true
+
+  abbrev pub are_sure : Option (List ℕ × Proof) → Bool
+  are_sure none = false
+  are_sure (some it) = is_sure it.1 && is_sure (gap_at (star_of it.0))
+
+  -- D15: for proofs that answer another question, the wildcard may not lie in an opt-out gap either.
+  unfoldable pub denies_name_surely : (name : List ℕ) → Bool
+  denies_name_surely name =
+      is_within name proofs.zone && (deny_name proofs.spans name || are_sure (encloser_of name))
+
   abbrev pub denies_star : (encloser : List ℕ) (kind : ℕ) → Proof
   denies_star found kind =
       elim (any_lacking proofs.arcs (hash_in (star_of found)) kind false) [ true ↦ Holds | false ↦ Nothing ]

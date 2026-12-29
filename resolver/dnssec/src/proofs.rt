@@ -40,6 +40,25 @@ impl Proofs {
         }
     }
 
+    /// D15: whether the name doesn't exist, without help from a gap that may hide a delegation.
+    pub fn deny_name_surely<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &Name) -> bool
+        ensures { result ≡ true → specs.denies_name_surely C-Crypto.does self.now name.now ≡ true }
+    {
+        if !is_within(name.bytes(), self.zone.bytes()) {
+            return false;
+        }
+        if deny_name(&self.spans, name.bytes()) {
+            return true;
+        }
+        let Some((encloser, Proof::Holds)) = self.encloser(hashes, name) else {
+            return false;
+        };
+        match self.gap(hashes, &star_of(encloser.bytes())) {
+            Proof::Holds => true,
+            _ => false,
+        }
+    }
+
     /// D10: whether the name has no such type.
     pub fn deny_type<C: Crypto>(&self, hashes: &mut Hashes<C>, name: &Name, kind: u16) -> Proof
         ensures { result ≢ types.Nothing → result ≡ specs.denies_type C-Crypto.does self.now name.now kind }

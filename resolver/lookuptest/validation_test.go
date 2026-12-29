@@ -240,6 +240,36 @@ func TestOptOutOverWildcard(t *testing.T) {
 	}
 }
 
+// The same if the cache still has a wildcard that is gone, below a name that is
+// gone too. Then the closest name that exists is above both.
+func TestOptOutOverWildcardAndOldOne(t *testing.T) {
+	mix := newZone("mix.", true, "*.b.mix. 3600 A 192.0.2.80", "a83.mix. 3600 A 192.0.2.81")
+	mix.nsec3 = true
+	signedLab(t, dnstest.ScenarioConfig{}, []*zone{mix}, func(l *lab) {
+		l.want("x.b.mix.", dnstest.TypeA, 0, true, "192.0.2.80")
+		mix.records = slices.DeleteFunc(mix.records, func(rr dnstest.RR) bool { return rr.Name.String() == "*.b.mix." })
+		mix.flagged = "a83.mix."
+		for i := range 30 {
+			l.askFor(fmt.Sprintf("n%d.mix.", i), dnstest.TypeA, true, false)
+		}
+		gap := func(name string) string { return mix.spans(name)[0].Name.String() }
+		star, below := gap("a83.mix."), gap("mix.")
+		if gap("*.mix.") != star || gap("b.mix.") != below || gap("*.b.mix.") == star {
+			l.Fatal("the names lie in other gaps")
+		}
+		// The cache looks up the gaps with the name and the one above it, and then finds the old wildcard. For these
+		// names it has both gaps by then, so it can also deny the name.
+		for _, name := range []string{"c.d57.b.mix.", "c.d77.b.mix.", "c.d120.b.mix.", "c.d139.b.mix.", "c.d150.b.mix."} {
+			if one, other := gap(name), gap(name[2:]); (one != star || other != below) && (one != below || other != star) {
+				l.Fatalf("%s lies in other gaps", name)
+			}
+			if asked := l.asked(func() { l.want(name, dnstest.TypeA, dnstest.RcodeNXDomain, true, "") }); len(asked) == 0 {
+				l.Errorf("nobody was asked for %s", name)
+			}
+		}
+	})
+}
+
 // Choice O: a server that has a zone and one below it gives no referral, so
 // the resolver looks for the unsigned delegation itself.
 func TestZonesOnOneServer(t *testing.T) {
